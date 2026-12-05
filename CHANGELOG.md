@@ -1,5 +1,35 @@
 # Changelog
 
+## [v2.3.0] - 2026-12-05
+
+### Added
+- **Aged Meat Stamina Refill (`automation.stamina_meat`, `ui.cli`)**: Balanced Aged Meat (`S`/`M`/`L`) stamina refill flow with `--meat`/`--no-meat` CLI flags, new templates, and bilingual localization strings.
+- **Wireless ADB & Fast-Tap (`integrations.adb_client`)**: Wireless ADB discovery via mDNS/Bonjour, device pairing, and persistent shell fast-tap support.
+- **Granite 4 & Local AI Support (`ai.client`, `settings.yaml`)**: Added Granite 4 (`granite4:micro-h`) and `qwen3.5:9b` local AI support with configurable `num_ctx`, `think`, and `keep_alive` options.
+- **Regression Test Suites (`tests/`)**: Added new AI and automation regression suites for meat refill, ADB fast-tap, solver/parser regressions, and strict typing alignment.
+
+### Changed
+- **Fast Link-Level Farming Loop (`automation.tasks`, `settings.yaml`)**: Updated default configuration, `reset_on_confirm` friend flow, boost `0/3` depletion handling, and team slot badge templates.
+- **Strict Linting & Type Checking (`pyproject.toml`, `src/`, `scripts/`, `tools/`, `tests/`)**: Enabled strict Ruff (`select = ["ALL"]`) and Pyright (`strict`) enforcement across source, scripts, tools, and tests.
+- **Tactical Datasets (`data/`)**: Regenerated `data/cards_tactical_matrix.json` and `data/damage_simulation_benchmarks.json`.
+
+### Fixed
+- **EZA/SEZA & Super Attack Metadata (`ai.dokkandb_parser`, `integrations.dokkandb_client`, `automation.scanner`)**: Preserved `super_attack` metadata, EZA/SEZA step-based inference, and public scanner APIs.
+- **Passive/Leader Parsing & Slot 1 Survival (`ai.passive_parser`, `ai.solver`, `ai.synergy`)**: Fixed anchored dodge, orb-conditional and ally-guard passive parsing, multi-branch `LeaderSkillSpec` coverage, rainbow mission leader satisfaction, and Slot 1 endgame defensive guarantees.
+- **Toggle Detection (`automation.vision`)**: Added green HSV guard for Auto Map/Battle toggles.
+
+## [v2.2.0] - 2026-10-29
+
+### Added
+- **DokkanDB Art Variants & Hidden Potential (`ai.art_variants`, `automation.scanner.detail_evaluator`)**: Art variants resolution and canonical Hidden Potential milestones (`0/55/69/79/90/100%`) in solver and Screen 3 scanner.
+- **Fresh Scan & Multi-Model AI Wizard (`ui.wizards`, `__main__`)**: Added `--fresh` box scan mode and multi-model local AI wizard.
+
+### Changed
+- **Dynamic Aspect-Ratio Scanner Scaling (`automation.scanner.swipe_controller`, `catalog_matcher`)**: Dynamic 16:9 / 20:9 aspect-ratio scanner scaling.
+
+### Fixed
+- **Tactical Scores & Benchmarks (`data/cards_tactical_matrix.json`, `data/damage_simulation_benchmarks.json`)**: Fixed Supreme Kai tactical scores and challenge benchmarks.
+
 ## [v2.1.1] - 2026-10-28
 
 ### Fixed
