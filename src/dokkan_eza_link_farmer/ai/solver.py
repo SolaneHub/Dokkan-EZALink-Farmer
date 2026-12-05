@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -147,6 +148,9 @@ class CandidateEvaluation:
     estimated_damage_taken: int | None = None
     guard_type: str = "none"  # "passive_guard", "natural_guard", or "none"
     defensive_tier: str = ""
+    worst_phase_index: int | None = None
+    est_sot_def: int | None = None
+    worst_normal_damage: int | None = None
 
     @property
     def reasoning(self) -> str:
@@ -214,6 +218,170 @@ class DokkanConstraintSolver:
             is_super_vs_extreme=is_super_vs_extreme,
             variance=variance,
         )
+
+    @staticmethod
+    def estimate_sot_defense(
+        card: DokkanCard,
+        lead_pct: float = 170.0,
+        def_mech: dict[str, Any] | None = None,
+    ) -> int:
+        """Estimate Start-of-Turn (pre-SA) DEF from rarity, EZA/SEZA, HiPo %, leader skill, and passive SOT DEF%."""
+        raw_def = int(getattr(card, "defense", 0) or 0)
+        if raw_def >= 50_000:
+            return raw_def
+
+        if raw_def > 0:
+            base_def = raw_def
+        else:
+            eff_pot = get_effective_potential_percent(card)
+            is_lr = getattr(card, "rarity", 4) >= 5
+            is_eza = bool(getattr(card, "is_eza", False) or getattr(card, "has_eza", False))
+            is_seza = bool(getattr(card, "is_seza", False))
+            if is_lr:
+                raw_base = 12_200 if is_seza else (11_800 if is_eza else 11_300)
+                hipo_def = (
+                    int((eff_pot / 55.0) * 2_000)
+                    if eff_pot <= 55
+                    else int(2_000 + ((eff_pot - 55.0) / 45.0) * 2_800)
+                )
+            else:
+                raw_base = 9_000 if is_seza else (8_200 if is_eza else 7_200)
+                hipo_def = (
+                    int((eff_pot / 55.0) * 1_800)
+                    if eff_pot <= 55
+                    else int(1_800 + ((eff_pot - 55.0) / 45.0) * 2_200)
+                )
+            base_def = raw_base + hipo_def
+
+        lead_mult = 1.0 + 2.0 * (max(float(lead_pct), 0.0) / 100.0)
+        mech = (
+            def_mech
+            if def_mech is not None
+            else (
+                card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
+            )
+        )
+        sot_pct = float(mech.get("sot_def_pct", 0) or 0)
+        if sot_pct <= 0:
+            has_on_hit = bool(
+                getattr(card, "has_on_hit_defense", False) or mech.get("has_on_hit_def", False)
+            )
+            sot_pct = 60.0 if has_on_hit else 120.0
+
+        return int(base_def * lead_mult * (1.0 + sot_pct / 100.0))
+
+    @staticmethod
+    def get_phase_matchup_and_class(
+        unit_elem: int,
+        unit_class: str,
+        phase: Any,
+    ) -> tuple[int, bool]:
+        """Return (worst_type_matchup, is_super_vs_extreme) for a given boss phase."""
+        if getattr(phase, "is_rainbow", False):
+            return 0, True
+
+        u_cls = (unit_class or "").lower()
+        if not u_cls:
+            u_cls = "extreme" if unit_elem >= 20 else ("super" if 10 <= unit_elem < 20 else "")
+
+        bosses = getattr(phase, "bosses", None) or []
+        if getattr(phase, "is_multi_enemy", False) and bosses:
+            worst_pair: tuple[int, bool] | None = None
+            for b in bosses:
+                b_elem = int(getattr(b, "element", 0) or getattr(phase, "element", 0) or 0)
+                m = check_type_matchup(unit_elem, b_elem)
+                b_cls = (getattr(b, "card_class", "") or "").lower()
+                if not b_cls:
+                    b_cls = "extreme" if b_elem >= 20 else ("super" if 10 <= b_elem < 20 else "")
+                s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
+                cand = (m, s_vs_e)
+                if (
+                    worst_pair is None
+                    or cand[0] < worst_pair[0]
+                    or (cand[0] == worst_pair[0] and cand[1] and not worst_pair[1])
+                ):
+                    worst_pair = cand
+            if worst_pair is not None:
+                return worst_pair
+
+        p_elem = int(
+            getattr(phase, "element", 0) or (getattr(bosses[0], "element", 0) if bosses else 0) or 0
+        )
+        b_cls = (getattr(bosses[0], "card_class", "") or "").lower() if bosses else ""
+        if not b_cls:
+            b_cls = "extreme" if p_elem >= 20 else ("super" if 10 <= p_elem < 20 else "")
+        is_s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
+        return check_type_matchup(unit_elem, p_elem), is_s_vs_e
+
+    @staticmethod
+    def resolve_phase_timed_defenses(
+        card: DokkanCard,
+        def_mech: dict[str, Any],
+        phase: Any,
+        p_idx: int,
+        num_phases: int,
+        base_dr: int,
+        base_guard: bool,
+        base_dodge: int,
+        has_enemy_cond: bool,
+    ) -> tuple[int, bool, int]:
+        """Return (phase_dr, phase_guard, phase_dodge) accounting for turn limits and per-phase enemy conditions."""
+        turn_horizon = (p_idx + 1) * 2 if num_phases >= 3 else (p_idx * 2 + 1)
+        phase_dr = base_dr
+        phase_guard = base_guard
+        phase_dodge = 0 if getattr(phase, "cancels_dodge", False) else base_dodge
+
+        dr_limit = def_mech.get("dr_turns_limit") or getattr(card, "dr_turns_limit", None)
+        is_dr_perm = bool(def_mech.get("is_dr_permanent", False))
+        max_dr = int(def_mech.get("max_dr", 0) or getattr(card, "damage_reduction_percent", 0))
+        if (
+            not is_dr_perm
+            and dr_limit is not None
+            and not def_mech.get("is_once_only_dr")
+            and not getattr(card, "has_on_hit_defense", False)
+            and not def_mech.get("has_on_hit_dr")
+            and not getattr(card, "has_pre_attack_only_dr", False)
+        ):
+            if int(dr_limit) >= turn_horizon:
+                phase_dr = max(phase_dr, max_dr)
+            elif num_phases >= 2 and int(dr_limit) < turn_horizon:
+                phase_dr = int(def_mech.get("permanent_dr", 0) or 0)
+
+        guard_limit = def_mech.get("guard_turns_limit") or getattr(card, "guard_turns_limit", None)
+        is_guard_perm = bool(def_mech.get("is_guard_permanent", False))
+        if (
+            phase_guard
+            and not is_guard_perm
+            and guard_limit is not None
+            and int(guard_limit) < turn_horizon
+        ):
+            phase_guard = False
+
+        if has_enemy_cond:
+            matches_phase = (
+                card.check_enemy_conditions_match_phase(phase)
+                if hasattr(card, "check_enemy_conditions_match_phase")
+                else False
+            )
+            if matches_phase:
+                cond_dr = int(
+                    getattr(card, "enemy_conditional_dr", 0)
+                    or def_mech.get("enemy_conditional_dr", 0)
+                )
+                phase_dr = max(phase_dr, cond_dr)
+                if getattr(card, "enemy_conditional_guard", False) or def_mech.get(
+                    "enemy_conditional_guard", False
+                ):
+                    phase_guard = True
+                if not getattr(phase, "cancels_dodge", False):
+                    cond_dodge = int(
+                        getattr(card, "enemy_conditional_dodge", 0)
+                        or def_mech.get("enemy_conditional_dodge", 0)
+                    )
+                    if cond_dodge > 0:
+                        phase_dodge = max(phase_dodge, cond_dodge)
+
+        return phase_dr, phase_guard, phase_dodge
 
     @staticmethod
     def is_slot1_viable(
@@ -435,11 +603,113 @@ class DokkanConstraintSolver:
         if getattr(card, "pre_attack_dr_ki_req", None) is not None and not slot1_has_guard:
             return False
 
-        # 1. 100% Guaranteed Dodge always survives Slot 1 (unless dodge is cancelled)
-        if dodge >= 100:
+        is_orb_dependent = bool(
+            def_mech.get("has_orb_conditional_defense")
+            or getattr(card, "has_orb_conditional_defense", False)
+        )
+        base_uncond_dodge = (
+            0
+            if cancels_dodge
+            else max(
+                int(def_mech.get("base_dodge", dodge))
+                if (card.passive_skill or "").strip()
+                else dodge,
+                int(team_def.get("dodge", 0)),
+            )
+        )
+        effective_s1_dodge = base_uncond_dodge if (is_orb_dependent and not team_bypass) else dodge
+
+        # Orb-conditional defense (DR/Guard/Dodge requiring Ki Spheres) cannot anchor Slot 1
+        # against lethal endgame Super Attacks (>= 1.5M) without sufficient pre-hit Guard/DR.
+        if (
+            is_orb_dependent
+            and not team_bypass
+            and max_boss_sa >= 1_500_000
+            and not (slot1_has_guard and (dr >= 30 or base_uncond_dodge >= 50))
+            and dr < 75
+            and effective_s1_dodge < 100
+        ):
+            return False
+
+        # 1. 100% Guaranteed Dodge always survives Slot 1 (unless dodge is cancelled or orb-dependent)
+        if effective_s1_dodge >= 100:
             return True
 
-        # 2. Against Endgame Bosses with high SA damage (>= 1.8M up to 10M+):
+        # Worst-case per-phase Slot 1 survival check across all boss phases
+        if boss_stage and getattr(boss_stage, "phases", None):
+            phases_list = boss_stage.phases
+            num_p = len(phases_list)
+            for p_idx, phase in enumerate(phases_list):
+                p_dr, p_guard, p_dodge = DokkanConstraintSolver.resolve_phase_timed_defenses(
+                    card=card,
+                    def_mech=def_mech,
+                    phase=phase,
+                    p_idx=p_idx,
+                    num_phases=num_p,
+                    base_dr=dr,
+                    base_guard=slot1_has_guard,
+                    base_dodge=dodge,
+                    has_enemy_cond=has_enemy_cond,
+                )
+                if team_bypass and team_def.get("dr", 0) > p_dr:
+                    p_dr = max(p_dr, int(team_def.get("dr", 0)))
+                if team_bypass and bool(team_def.get("guard")):
+                    p_guard = True
+
+                phase_sa = getattr(phase, "estimated_sa_damage", 0) or (
+                    getattr(phase, "atk", 0) * 3
+                )
+                if max_boss_sa >= 1_800_000 or phase_sa >= 1_800_000:
+                    if p_dodge >= 100 and not is_orb_dependent:
+                        continue
+                    if not p_guard and p_dr >= 75:
+                        continue
+                    if not p_guard:
+                        return False
+                    team_shield_active = team_bypass and (
+                        (bool(team_def.get("guard")) and p_dr >= 30) or p_dr >= 75
+                    )
+                    if not team_shield_active and (
+                        getattr(card, "is_once_only_dr", False)
+                        or getattr(card, "has_on_hit_guard", False)
+                        or getattr(card, "has_on_hit_dr", False)
+                    ):
+                        return False
+                    if (
+                        not team_shield_active
+                        and getattr(card, "has_on_hit_defense", False)
+                        and not (slot1_exclusive and p_dr >= 30)
+                    ):
+                        return False
+                    if not (p_dr >= 30 or p_dodge >= 50 or getattr(card, "has_revive", False)):
+                        return False
+                else:
+                    if p_dr >= 60 or p_dodge >= 70:
+                        continue
+                    if p_guard:
+                        team_shield_active = team_bypass and (
+                            (bool(team_def.get("guard")) and p_dr >= 30) or p_dr >= 75
+                        )
+                        if not team_shield_active and (
+                            getattr(card, "is_once_only_dr", False)
+                            or getattr(card, "has_on_hit_guard", False)
+                            or getattr(card, "has_on_hit_dr", False)
+                        ):
+                            return False
+                        if not (
+                            team_shield_active
+                            or not (
+                                getattr(card, "has_on_hit_defense", False)
+                                and not (slot1_exclusive and p_dr >= 30)
+                            )
+                        ):
+                            return False
+                        continue
+                    if not (slot1_exclusive and p_dr >= 30):
+                        return False
+            return True
+
+        # 2. Fallback when boss_stage has no phases:
         if max_boss_sa >= 1_800_000:
             # Naked DR without Guard must be extremely high (>= 75%, e.g. Golden Frieza / SS3 Vegeta)
             if not slot1_has_guard and dr >= 75:
@@ -546,11 +816,43 @@ class DokkanConstraintSolver:
             card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
         )
         has_domain_only_guard = bool(def_mech.get("has_domain_only_guard", False))
+        has_enemy_cond = getattr(card, "has_enemy_conditional_defense", False) or bool(
+            def_mech.get("has_enemy_conditional_defense", False)
+            or (
+                card.base_form
+                and getattr(card.base_form.passive_tags, "has_enemy_conditional_defense", False)
+            )
+        )
+        enemy_cond_matched, failing_phases = (
+            card.check_enemy_conditions_match_all_phases(boss_stage)
+            if has_enemy_cond
+            else (False, [])
+        )
+        cond_dr = (
+            int(getattr(card, "enemy_conditional_dr", 0) or def_mech.get("enemy_conditional_dr", 0))
+            if enemy_cond_matched
+            else 0
+        )
+        cond_guard = (
+            bool(
+                getattr(card, "enemy_conditional_guard", False)
+                or def_mech.get("enemy_conditional_guard", False)
+            )
+            if enemy_cond_matched
+            else False
+        )
 
         num_phases = len(boss_stage.phases)
         cancels_dodge_any = any(p.cancels_dodge for p in boss_stage.phases)
         has_aoe_any = any(p.has_aoe for p in boss_stage.phases)
         locks_slots_any = any(p.locks_slots for p in boss_stage.phases)
+        max_boss_sa = max(
+            (
+                getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)
+                for p in boss_stage.phases
+            ),
+            default=0,
+        )
         is_multi_battle = getattr(boss_stage, "is_multi_battle", False)
         total_battles = getattr(boss_stage, "total_battles", 1)
 
@@ -558,9 +860,10 @@ class DokkanConstraintSolver:
         is_long_event = num_phases >= 3 or is_multi_battle
         card_dr = (
             card.permanent_damage_reduction_percent
-            if is_long_event
+            if (is_long_event or has_enemy_cond)
             else card.damage_reduction_percent
         )
+        card_dr = max(card_dr, cond_dr)
         if (
             not (card.passive_skill or "").strip()
             and card.base_form
@@ -571,10 +874,11 @@ class DokkanConstraintSolver:
             card_dr = card.base_form.passive_tags.dr_base_percent
 
         card_has_guard = (
-            (card.is_guard_permanent and card.is_guard_unconditional)
+            ((card.is_guard_permanent and card.is_guard_unconditional) or cond_guard)
             if is_long_event
             else (
-                (card.has_guard and not has_domain_only_guard)
+                (card.has_guard and not has_domain_only_guard and not has_enemy_cond)
+                or cond_guard
                 or (
                     not (card.passive_skill or "").strip()
                     and card.base_form is not None
@@ -679,11 +983,16 @@ class DokkanConstraintSolver:
                     else 0,
                 )
                 effective_dr = card.permanent_damage_reduction_percent if is_long_event else dr_base
+                if cond_dr > effective_dr:
+                    effective_dr = cond_dr
+                elif has_enemy_cond and not enemy_cond_matched and not is_long_event:
+                    effective_dr = card.permanent_damage_reduction_percent
                 has_guard_defense = (
-                    (card.is_guard_permanent and card.is_guard_unconditional)
+                    ((card.is_guard_permanent and card.is_guard_unconditional) or cond_guard)
                     if is_long_event
                     else (
-                        (card.has_guard and not has_domain_only_guard)
+                        (card.has_guard and not has_domain_only_guard and not has_enemy_cond)
+                        or cond_guard
                         or (
                             not (card.passive_skill or "").strip()
                             and card.base_form is not None
@@ -796,9 +1105,16 @@ class DokkanConstraintSolver:
 
         # 5. AoE Attacks Gimmick
         if has_aoe_any:
+            effective_aoe_dr = (
+                max(card.permanent_damage_reduction_percent, cond_dr)
+                if has_enemy_cond
+                else card.damage_reduction_percent
+            )
             has_sot_def = (
-                card.has_guard and not has_domain_only_guard
-            ) or card.damage_reduction_percent >= 40
+                (card.has_guard and not has_domain_only_guard and not has_enemy_cond)
+                or cond_guard
+                or effective_aoe_dr >= 40
+            )
             if not has_sot_def:
                 delta -= 22.0
                 penalties.append(
@@ -816,10 +1132,16 @@ class DokkanConstraintSolver:
                 counters.append(
                     "Slot locking immunity: unit is Slot 1 viable even if locked into position 1"
                 )
-            elif not card.has_guard and card.damage_reduction_percent < 30:
-                delta -= 15.0
+            elif not card_has_guard and card_dr < 40:
+                coercion_pen = 35.0 if (is_long_event or max_boss_sa >= 1_800_000) else 15.0
+                delta -= coercion_pen
                 penalties.append(
                     "Slot Lock Vulnerability: squishy unit lacks defensive kit if locked into Slot 1"
+                )
+            elif not card_has_guard and card_dr < 60:
+                delta -= 15.0
+                penalties.append(
+                    "Slot Lock Vulnerability: moderate defensive gap if locked into Slot 1 without permanent guard"
                 )
 
         # 7. Multi-Enemy and Rainbow Phase Gimmicks
@@ -880,17 +1202,12 @@ class DokkanConstraintSolver:
                 )
 
         # 8. Enemy Category / Class Conditional Defense Check
-        has_enemy_cond = getattr(card, "has_enemy_conditional_defense", False) or bool(
-            card.base_form
-            and getattr(card.base_form.passive_tags, "has_enemy_conditional_defense", False)
-        )
         if has_enemy_cond:
-            all_match, failing_phases = card.check_enemy_conditions_match_all_phases(boss_stage)
             req_cats = getattr(card, "enemy_conditional_categories", [])
             req_classes = getattr(card, "enemy_conditional_classes", [])
             req_desc = ", ".join(req_cats + req_classes)
 
-            if not all_match:
+            if not enemy_cond_matched:
                 # Disqualifying penalty for each phase where the enemy does not match
                 penalty_amount = 35.0 * len(failing_phases)
                 delta -= penalty_amount
@@ -1175,54 +1492,26 @@ class DokkanConstraintSolver:
         else:
             shared_links = []
 
-        # 9. Dokkan Damage Formula Simulation & Guard vs DR Analysis
+        # 9. Dokkan Damage Formula Simulation (Worst-Case Multi-Phase) & Guard vs DR Analysis
         # Damage = {[(Enemy ATK * Variance * Type Modifier) * (1 - DR%)] - Ally DEF} * Guard Reduction
-        benchmark_sa_atk = 0
-        final_phase_elem = 0
-        is_final_phase_present = False
-        is_super_boss = False
-
-        if boss_stage and boss_stage.phases:
-            final_p = boss_stage.phases[-1]
-            final_phase_elem = getattr(final_p, "element", 0)
-            is_final_phase_present = not getattr(final_p, "is_rainbow", False)
-            if getattr(final_p, "estimated_sa_damage", 0) > 0:
-                benchmark_sa_atk = final_p.estimated_sa_damage
-            elif getattr(final_p, "atk", 0) > 0:
-                benchmark_sa_atk = final_p.atk * 3
-            elif (
-                isinstance(getattr(boss_stage, "difficulty", 0), (int, float))
-                and getattr(boss_stage, "difficulty", 0) >= 8
-            ) or (
-                isinstance(getattr(boss_stage, "difficulty", 0), str)
-                and any(
-                    s in str(getattr(boss_stage, "difficulty", 0)).lower()
-                    for s in ("super", "z-hard", "extreme")
-                )
-            ):
-                benchmark_sa_atk = 2_500_000
-            is_super_boss = final_phase_elem >= 10 and final_phase_elem < 20
-
-        final_matchup = (
-            self.check_type_matchup(card.element, final_phase_elem) if is_final_phase_present else 0
-        )
-        is_s_vs_e = True
-        if card.card_class and is_final_phase_present:
-            is_s_vs_e = (card.card_class.lower() == "super" and not is_super_boss) or (
-                card.card_class.lower() == "extreme" and is_super_boss
-            )
-
         def_mech = (
             card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
         )
+        has_enemy_cond = getattr(card, "has_enemy_conditional_defense", False) or bool(
+            def_mech.get("has_enemy_conditional_defense", False)
+        )
+        enemy_cond_matched = False
+        if has_enemy_cond and boss_stage and getattr(boss_stage, "phases", None):
+            enemy_cond_matched, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
+
         if (card.passive_skill or "").strip():
-            pre_hit_dr = int(def_mech.get("pre_hit_dr", 0))
-            has_pass_guard = bool(
+            base_pre_hit_dr = int(def_mech.get("pre_hit_dr", 0))
+            base_pass_guard = bool(
                 def_mech.get("pre_hit_guard", False)
                 or (card.has_guard and not def_mech.get("has_domain_only_guard"))
             )
         else:
-            pre_hit_dr = int(
+            base_pre_hit_dr = int(
                 def_mech.get("pre_hit_dr", 0)
                 or (
                     card.base_form.passive_tags.permanent_dr_percent
@@ -1232,7 +1521,7 @@ class DokkanConstraintSolver:
                 )
                 or card.damage_reduction_percent
             )
-            has_pass_guard = bool(
+            base_pass_guard = bool(
                 def_mech.get("pre_hit_guard", False)
                 or (card.has_guard and not def_mech.get("has_domain_only_guard"))
                 or (
@@ -1241,29 +1530,36 @@ class DokkanConstraintSolver:
                     else False
                 )
             )
+
         if getattr(card, "has_on_hit_defense", False) or def_mech.get("has_on_hit_guard"):
-            has_pass_guard = False
-            pre_hit_dr = 0
+            base_pass_guard = False
+            base_pre_hit_dr = 0
 
-        # If defense is slot-1 restricted and the unit is NOT slot-1 viable for this boss,
-        # it cannot safely play in Slot 1, meaning its guard / DR is completely deactivated!
         if getattr(card, "has_slot_1_only_guard", False) and not base_s1:
-            has_pass_guard = False
+            base_pass_guard = False
         if getattr(card, "has_slot_1_only_dr", False) and not base_s1:
-            pre_hit_dr = 0
+            base_pre_hit_dr = 0
 
-        if has_pass_guard:
-            guard_type = "passive_guard"
-        elif final_matchup > 0:
-            guard_type = "natural_guard"
-        else:
-            guard_type = "none"
+        est_sot_def = self.estimate_sot_defense(card, lead_pct=lead_pct, def_mech=def_mech)
 
-        # In long fights (>= 3 phases), late-game transformations (Turn 4+, non-Exchange) fight the final phase
+        # Tier/display defensive attributes reflect sustained endgame survival + transformations
+        pre_hit_dr = base_pre_hit_dr
+        has_pass_guard = base_pass_guard
+        if enemy_cond_matched:
+            cond_dr = int(
+                getattr(card, "enemy_conditional_dr", 0) or def_mech.get("enemy_conditional_dr", 0)
+            )
+            pre_hit_dr = max(pre_hit_dr, cond_dr)
+            if getattr(card, "enemy_conditional_guard", False) or def_mech.get(
+                "enemy_conditional_guard", False
+            ):
+                has_pass_guard = True
+
         is_reversible_exchange = (
             "reversible" in (getattr(card, "active_skill_effect", "") or "").lower()
             or "reversible" in (getattr(card, "passive_skill", "") or "").lower()
         )
+        best_trans = None
         if (
             boss_stage
             and len(boss_stage.phases) >= 3
@@ -1280,68 +1576,183 @@ class DokkanConstraintSolver:
             if 1 < getattr(best_trans, "min_turn", 99) <= 4 and base_s1:
                 if getattr(best_trans.passive_tags, "has_guard", False):
                     has_pass_guard = True
-                    guard_type = "passive_guard"
                 if getattr(best_trans.passive_tags, "permanent_dr_percent", 0) > pre_hit_dr:
                     pre_hit_dr = best_trans.passive_tags.permanent_dr_percent
-                if getattr(best_trans, "element", 0) and is_final_phase_present:
-                    final_matchup = self.check_type_matchup(best_trans.element, final_phase_elem)
-                    if final_matchup > 0 and guard_type != "passive_guard":
-                        guard_type = "natural_guard"
 
-        est_sot_def = 300_000
-        if getattr(card, "has_on_hit_defense", False):
-            est_sot_def = 200_000
-        elif pre_hit_dr >= 40 and has_pass_guard:
-            est_sot_def = 400_000
+        worst_sa_damage = 0
+        worst_sa_phase_num: int | None = None
+        worst_sa_benchmark = 0
+        worst_sa_has_guard = has_pass_guard
+        worst_sa_dr = pre_hit_dr
+        worst_sa_matchup = 0
+        worst_normal_damage = 0
+        worst_normal_phase_num: int | None = None
+        worst_normal_dr = pre_hit_dr
+        masked_natural_guard_vulnerable = False
+        final_matchup = 0
+        is_final_phase_present = False
 
-        simulated_sa_damage = 0
-        if benchmark_sa_atk > 0:
-            simulated_sa_damage = self.calculate_damage_taken(
-                enemy_atk=benchmark_sa_atk,
-                type_matchup=final_matchup,
-                has_passive_guard=has_pass_guard,
-                dr_pct=pre_hit_dr,
-                def_stat=est_sot_def,
-                is_super_vs_extreme=is_s_vs_e,
+        if boss_stage and boss_stage.phases:
+            phases_list = boss_stage.phases
+            num_phases = len(phases_list)
+            final_p = phases_list[-1]
+            is_final_phase_present = not getattr(final_p, "is_rainbow", False)
+            final_matchup, _ = self.get_phase_matchup_and_class(
+                card.element, card.card_class, final_p
+            )
+            is_high_difficulty_stage = (
+                isinstance(getattr(boss_stage, "difficulty", 0), (int, float))
+                and getattr(boss_stage, "difficulty", 0) >= 8
+            ) or (
+                isinstance(getattr(boss_stage, "difficulty", 0), str)
+                and any(
+                    s in str(getattr(boss_stage, "difficulty", 0)).lower()
+                    for s in ("super", "z-hard", "extreme")
+                )
             )
 
-            # Damage mitigation impact on candidate score
-            if simulated_sa_damage >= 1_000_000:
-                score -= 40.0
-                penalty_points.append(
-                    f"Lethal SA Vulnerability: Takes simulated {simulated_sa_damage:,} damage from boss Super Attack (instant oneshot / wipes total team HP) (-40.0)"
+            max_stage_sa = max(
+                (
+                    getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)
+                    for p in phases_list
+                ),
+                default=0,
+            )
+            if max_stage_sa == 0 and is_high_difficulty_stage:
+                max_stage_sa = 2_500_000
+
+            for p_idx, phase in enumerate(phases_list):
+                p_num = int(getattr(phase, "phase_index", p_idx + 1))
+                is_final_p = p_idx == num_phases - 1
+
+                p_sa_atk = getattr(phase, "estimated_sa_damage", 0) or (
+                    getattr(phase, "atk", 0) * 3
                 )
+                if p_sa_atk <= 0 and is_final_p and is_high_difficulty_stage:
+                    p_sa_atk = 2_500_000
+                p_normal_atk = getattr(phase, "atk", 0) or (
+                    int(p_sa_atk / 3) if max_stage_sa >= 1_800_000 else 0
+                )
+
+                active_elem = card.element
+                active_class = card.card_class
+                trans_guard = False
+                trans_dr = 0
+                if (
+                    best_trans is not None
+                    and p_idx >= 1
+                    and 1 < getattr(best_trans, "min_turn", 99) <= 4
+                    and base_s1
+                ):
+                    trans_guard = bool(getattr(best_trans.passive_tags, "has_guard", False))
+                    trans_dr = int(getattr(best_trans.passive_tags, "permanent_dr_percent", 0))
+                    if getattr(best_trans, "element", 0):
+                        active_elem = best_trans.element
+                        if is_final_p and is_final_phase_present:
+                            final_matchup, _ = self.get_phase_matchup_and_class(
+                                active_elem, active_class, final_p
+                            )
+
+                p_dr, p_guard, p_dodge = self.resolve_phase_timed_defenses(
+                    card=card,
+                    def_mech=def_mech,
+                    phase=phase,
+                    p_idx=p_idx,
+                    num_phases=num_phases,
+                    base_dr=max(base_pre_hit_dr, trans_dr),
+                    base_guard=base_pass_guard or trans_guard,
+                    base_dodge=card.dodge_chance_percent,
+                    has_enemy_cond=has_enemy_cond,
+                )
+                p_matchup, p_s_vs_e = self.get_phase_matchup_and_class(
+                    active_elem, active_class, phase
+                )
+
+                if p_sa_atk > 0:
+                    p_sa_dmg = self.calculate_damage_taken(
+                        enemy_atk=p_sa_atk,
+                        type_matchup=p_matchup,
+                        has_passive_guard=p_guard,
+                        dr_pct=p_dr,
+                        def_stat=est_sot_def,
+                        is_super_vs_extreme=p_s_vs_e,
+                    )
+                    if not p_guard and p_matchup <= 0 and p_sa_dmg >= 1_000_000:
+                        masked_natural_guard_vulnerable = True
+                    if worst_sa_phase_num is None or p_sa_dmg >= worst_sa_damage:
+                        worst_sa_damage = p_sa_dmg
+                        worst_sa_phase_num = p_num
+                        worst_sa_benchmark = p_sa_atk
+                        worst_sa_has_guard = p_guard
+                        worst_sa_dr = p_dr
+                        worst_sa_matchup = p_matchup
+
+                if (
+                    max_stage_sa >= 1_800_000
+                    and p_normal_atk > 0
+                    and not p_guard
+                    and p_dr <= 55
+                    and p_dodge < 70
+                ):
+                    p_norm_dmg = self.calculate_damage_taken(
+                        enemy_atk=p_normal_atk,
+                        type_matchup=p_matchup,
+                        has_passive_guard=False,
+                        dr_pct=p_dr,
+                        def_stat=est_sot_def,
+                        is_super_vs_extreme=p_s_vs_e,
+                    )
+                    if p_norm_dmg >= worst_normal_damage:
+                        worst_normal_damage = p_norm_dmg
+                        worst_normal_phase_num = p_num
+                        worst_normal_dr = p_dr
+
+        if has_pass_guard:
+            guard_type = "passive_guard"
+        elif final_matchup > 0 and not masked_natural_guard_vulnerable:
+            guard_type = "natural_guard"
+        else:
+            guard_type = "none"
+
+        simulated_sa_damage = worst_sa_damage
+        phase_tag = f" [Phase {worst_sa_phase_num}]" if worst_sa_phase_num is not None else ""
+        if worst_sa_benchmark > 0:
+            # Damage mitigation impact on candidate score (progressive penalty above 1.0M)
+            if simulated_sa_damage >= 1_000_000:
+                log_extra = 22.0 * math.log10(max(1.0, simulated_sa_damage / 1_000_000.0))
+                ratio_extra = (
+                    20.0 * min(1.0, simulated_sa_damage / max(worst_sa_benchmark, 1))
+                    if worst_sa_benchmark >= 3_000_000
+                    else 0.0
+                )
+                sa_penalty = min(90.0, 40.0 + log_extra + ratio_extra)
+                score -= sa_penalty
+                penalty_points.append(
+                    f"Lethal SA Vulnerability: Takes simulated {simulated_sa_damage:,} damage from boss Super Attack{phase_tag} (instant oneshot / wipes total team HP) (-{sa_penalty:.1f})"
+                )
+                has_naked_or_nat_guard = worst_sa_has_guard or worst_sa_matchup > 0
+                if has_naked_or_nat_guard and worst_sa_dr < 30 and simulated_sa_damage >= 2_000_000:
+                    naked_pen = 15.0 * (1.0 - (worst_sa_dr / 30.0))
+                    score -= naked_pen
+                    penalty_points.append(
+                        f"Naked Guard Multi-Million Vulnerability: Guard with {worst_sa_dr}% DR still takes lethal {simulated_sa_damage:,} SA{phase_tag} (-{naked_pen:.1f})"
+                    )
             elif simulated_sa_damage >= 700_000:
                 score -= 20.0
                 penalty_points.append(
-                    f"Severe SA Vulnerability: Takes simulated {simulated_sa_damage:,} damage from boss Super Attack (exceeds typical ~650k-700k team HP pool) (-20.0)"
+                    f"Severe SA Vulnerability: Takes simulated {simulated_sa_damage:,} damage from boss Super Attack{phase_tag} (exceeds typical ~650k-700k team HP pool) (-20.0)"
                 )
             elif simulated_sa_damage <= 250_000:
                 score += 15.0
                 counter_points.append(
-                    f"Defensive Wall: Takes only simulated {simulated_sa_damage:,} damage from boss Super Attack (+15.0)"
+                    f"Defensive Wall: Takes only simulated {simulated_sa_damage:,} damage from boss Super Attack{phase_tag} (+15.0)"
                 )
 
-        # Check vulnerability to normal attacks in endgame (where boss normals exceed 1.5M - 4.0M)
-        if benchmark_sa_atk >= 1_800_000 and boss_stage and getattr(boss_stage, "phases", None):
-            known_normals = [
-                getattr(p, "atk", 0) for p in boss_stage.phases if getattr(p, "atk", 0) > 0
-            ]
-            max_normal_atk = max(known_normals) if known_normals else int(benchmark_sa_atk / 3)
-            if not has_pass_guard and pre_hit_dr <= 55 and card.dodge_chance_percent < 70:
-                simulated_normal_damage = self.calculate_damage_taken(
-                    enemy_atk=max_normal_atk,
-                    type_matchup=final_matchup,
-                    has_passive_guard=False,
-                    dr_pct=pre_hit_dr,
-                    def_stat=est_sot_def,
-                    is_super_vs_extreme=is_s_vs_e,
-                )
-                if simulated_normal_damage >= 500_000:
-                    score -= 35.0
-                    penalty_points.append(
-                        f"Lethal Normal Attack Vulnerability: Naked {pre_hit_dr}% DR without Guard takes simulated {simulated_normal_damage:,} damage per normal hit from endgame boss (lethal even as floater) (-35.0)"
-                    )
+        if worst_normal_damage >= 500_000 and worst_normal_phase_num is not None:
+            score -= 35.0
+            penalty_points.append(
+                f"Lethal Normal Attack Vulnerability: Naked {worst_normal_dr}% DR without Guard takes simulated {worst_normal_damage:,} damage per normal hit in Phase {worst_normal_phase_num} from endgame boss (lethal even as floater) (-35.0)"
+            )
 
         if has_pass_guard and pre_hit_dr >= 30:
             def_tier = f"God Tank (Passive Guard + {pre_hit_dr}% DR)"
@@ -1367,6 +1778,9 @@ class DokkanConstraintSolver:
             estimated_damage_taken=simulated_sa_damage,
             guard_type=guard_type,
             defensive_tier=def_tier,
+            worst_phase_index=worst_sa_phase_num,
+            est_sot_def=est_sot_def,
+            worst_normal_damage=worst_normal_damage if worst_normal_damage > 0 else None,
         )
 
     def get_shortlist(
@@ -1744,7 +2158,8 @@ class DokkanConstraintSolver:
                     count_200 = len(boosted_200)
 
                     kit_power, _ = evaluate_kit_power(c, conservative_potential_baseline=True)
-                    s1_bonus = 15.0 if self.is_slot1_viable(c, boss_stage) else 0.0
+                    leader_s1 = self.is_slot1_viable(c, boss_stage)
+                    s1_bonus = 15.0 if leader_s1 else -15.0
 
                     type_bonus = 0.0
                     if boss_stage and boss_stage.phases:
@@ -1773,8 +2188,37 @@ class DokkanConstraintSolver:
 
                         if total_weight > 0:
                             avg_matchup = weighted_sum / total_weight
-                            # Elemental type_bonus capped between -10.0 and +10.0 so it cannot override tier differences
+                            # Elemental type_bonus capped between -10.0 and +10.0 for average phase matchup
                             type_bonus = max(-10.0, min(10.0, avg_matchup * 10.0))
+
+                        final_p = boss_stage.phases[-1]
+                        if not getattr(final_p, "is_rainbow", False):
+                            final_sa = getattr(final_p, "estimated_sa_damage", 0) or (
+                                getattr(final_p, "atk", 0) * 3
+                            )
+                            if final_sa >= 3_000_000:
+                                f_is_multi = getattr(final_p, "is_multi_enemy", False) and bool(
+                                    getattr(final_p, "bosses", None)
+                                )
+                                if f_is_multi:
+                                    fm = [
+                                        self.check_type_matchup(c.element, getattr(b, "element", 0))
+                                        for b in final_p.bosses
+                                    ]
+                                    final_m = sum(fm) / len(fm) if fm else 0.0
+                                else:
+                                    final_m = float(
+                                        self.check_type_matchup(
+                                            c.element, getattr(final_p, "element", 0)
+                                        )
+                                    )
+                                if final_m < 0:
+                                    has_final_mitigation = (
+                                        c.is_guard_permanent and c.is_guard_unconditional
+                                    ) or c.permanent_damage_reduction_percent >= 60
+                                    type_bonus += -12.0 if has_final_mitigation else -25.0
+                                elif final_m > 0:
+                                    type_bonus += 10.0
 
                     boost_200_bonus = (30.0 if count_200 >= 5 else 0.0) + min(count_200, 300) * 0.1
                     priority_bonus = 0.0
@@ -1802,25 +2246,12 @@ class DokkanConstraintSolver:
                     leader_eval_adj = 0.0
                     if boss_stage is not None:
                         leader_ev = self.evaluate_card(c, c, boss_stage)
-                        lethal_markers = (
-                            "AoE Vulnerability",
-                            "Slot Lock Vulnerability",
-                            "Lethal SA Vulnerability",
-                            "Severe SA Vulnerability",
-                            "Severe Glass Cannon Vulnerability",
-                        )
-                        lethal_hits = sum(
-                            1
-                            for p in leader_ev.penalty_points
-                            if any(m in p for m in lethal_markers)
-                        )
+                        # Monotonic leader survivability scaling (deployed twice: Leader + Friend).
+                        # Avoid binary cliff jumps on warning labels that would invert higher self_ev leaders.
                         if leader_ev.score < 0:
-                            leader_eval_adj -= abs(leader_ev.score) * 2.0 + 40.0
-                        elif leader_ev.score < 50.0:
-                            leader_eval_adj -= (50.0 - leader_ev.score) * 0.5
-                        if lethal_hits > 0:
-                            # Deployed twice (Leader + Friend), so penalize lethal risk strongly
-                            leader_eval_adj -= lethal_hits * 30.0
+                            leader_eval_adj = leader_ev.score * 1.5 - 20.0
+                        else:
+                            leader_eval_adj = leader_ev.score * 0.65
 
                     l_score = (
                         max_boost * 0.2

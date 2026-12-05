@@ -294,6 +294,115 @@ def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> f
     return bonus
 
 
+def _has_coercion_lock(boss_stage: Any) -> bool:
+    """Return True if any phase of the boss stage enforces Slot Lock / Coercion."""
+    return bool(
+        boss_stage
+        and any(getattr(p, "locks_slots", False) for p in getattr(boss_stage, "phases", []))
+    )
+
+
+def _has_lethal_normal_risk(card: DokkanCard, boss_stage: Any) -> bool:
+    """Return True if the unit is exposed to lethal (>= 500k) endgame boss normal attacks in any phase."""
+    phases = getattr(boss_stage, "phases", None) if boss_stage else None
+    if not phases:
+        return False
+
+    max_stage_sa = max(
+        (getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3) for p in phases),
+        default=0,
+    )
+    if max_stage_sa < 1_800_000:
+        return False
+
+    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
+    has_on_hit = bool(
+        getattr(card, "has_on_hit_defense", False) or def_mech.get("has_on_hit_guard")
+    )
+    base_dr = 0 if has_on_hit else int(def_mech.get("pre_hit_dr", 0))
+    base_guard = False if has_on_hit else bool(def_mech.get("pre_hit_guard", False))
+    if not (card.passive_skill or "").strip() and not has_on_hit:
+        base_dr = max(base_dr, int(getattr(card, "damage_reduction_percent", 0)))
+        base_guard = bool(getattr(card, "has_guard", False))
+
+    has_enemy_cond = bool(getattr(card, "has_enemy_conditional_defense", False))
+    est_sot_def = DokkanConstraintSolver.estimate_sot_defense(card, def_mech=def_mech)
+    num_phases = len(phases)
+
+    for p_idx, phase in enumerate(phases):
+        p_sa = getattr(phase, "estimated_sa_damage", 0) or (getattr(phase, "atk", 0) * 3)
+        p_norm_atk = getattr(phase, "atk", 0) or int(p_sa / 3)
+        if p_norm_atk <= 0:
+            continue
+        p_dr, p_guard, p_dodge = DokkanConstraintSolver.resolve_phase_timed_defenses(
+            card=card,
+            def_mech=def_mech,
+            phase=phase,
+            p_idx=p_idx,
+            num_phases=num_phases,
+            base_dr=base_dr,
+            base_guard=base_guard,
+            base_dodge=getattr(card, "dodge_chance_percent", 0),
+            has_enemy_cond=has_enemy_cond,
+        )
+        if p_guard or getattr(card, "has_slot_2_3_guard", False) or p_dr > 55 or p_dodge >= 70:
+            continue
+        p_matchup, p_s_vs_e = DokkanConstraintSolver.get_phase_matchup_and_class(
+            getattr(card, "element", 0),
+            getattr(card, "card_class", ""),
+            phase,
+        )
+        sim_normal = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=p_norm_atk,
+            type_matchup=p_matchup,
+            has_passive_guard=False,
+            dr_pct=p_dr,
+            def_stat=est_sot_def,
+            is_super_vs_extreme=p_s_vs_e,
+            variance=1.0,
+        )
+        if sim_normal >= 500_000:
+            return True
+    return False
+
+
+def _is_coercion_safe(card: DokkanCard, boss_stage: Any = None) -> bool:
+    """Return True if a unit retains high pre-attack survivability when Slot-Locked."""
+    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+    if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+        return True
+
+    phases = getattr(boss_stage, "phases", []) if boss_stage else []
+    is_long_event = bool(
+        boss_stage and (len(phases) >= 3 or getattr(boss_stage, "is_multi_battle", False))
+    )
+    has_enemy_cond = getattr(card, "has_enemy_conditional_defense", False)
+    cond_dr = 0
+    cond_guard = False
+    if has_enemy_cond and boss_stage and hasattr(card, "check_enemy_conditions_match_all_phases"):
+        all_match, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
+        if all_match:
+            cond_dr = getattr(card, "enemy_conditional_dr", 0)
+            cond_guard = getattr(card, "enemy_conditional_guard", False)
+
+    eff_dr = max(
+        getattr(card, "permanent_damage_reduction_percent", 0)
+        if (is_long_event or has_enemy_cond)
+        else getattr(card, "damage_reduction_percent", 0),
+        cond_dr,
+    )
+    eff_guard = cond_guard or (
+        getattr(card, "is_guard_permanent", False)
+        and getattr(card, "is_guard_unconditional", False)
+        if is_long_event
+        else getattr(card, "has_guard", False)
+    )
+    return eff_dr >= 60 or (eff_guard and eff_dr >= 30)
+
+
 def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = None) -> float:
     """Evaluates suitability of a card to be locked as the Slot 2 partner in a main rotation.
 
@@ -319,9 +428,14 @@ def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = No
 
     weight = 0.0
     is_long_event = False
+    max_boss_sa = 0
     if boss_stage:
         phases = getattr(boss_stage, "phases", [])
         is_long_event = len(phases) >= 3 or getattr(boss_stage, "is_multi_battle", False)
+        max_boss_sa = max(
+            (getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3) for p in phases),
+            default=0,
+        )
 
         # Severe penalty if card depends on enemy conditions that are NOT met in this stage
         if getattr(card, "has_enemy_conditional_defense", False):
@@ -329,40 +443,58 @@ def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = No
             if not all_match:
                 weight -= 30.0
 
-    # 1. DEF Stacking: Crucial to keep in main rotation to stack every 2 turns
+    lethal_normal_risk = _has_lethal_normal_risk(card, boss_stage)
+    if lethal_normal_risk:
+        weight -= 24.0
+
+    # 1. DEF Stacking: Crucial to keep in main rotation, unless fragile against boss normals
     has_stacking = bool(
         getattr(card, "has_stacking_def", False)
         or (card.base_form and card.base_form.sa_tags and card.base_form.sa_tags.stacks_def)
     )
     if has_stacking:
-        weight += 16.0 if is_long_event else 12.0
+        if lethal_normal_risk:
+            weight += 4.0
+        else:
+            weight += 16.0 if is_long_event else 12.0
 
     # 2. Raises DEF on Super Attack (1-turn or multi-turn boost)
-    if getattr(card, "raises_def_on_sa", False) or has_stacking:
+    if not lethal_normal_risk and (getattr(card, "raises_def_on_sa", False) or has_stacking):
         weight += 6.0
 
-    # 3. On-Hit Defense: true on-hit DR/Guard needs Slot 2 strongly; bare on-hit DEF less so
+    # 3. On-Hit Defense: true on-hit DR/Guard needs Slot 2 strongly, unless killed by normals
     has_on_hit_mitigation = getattr(card, "has_on_hit_dr", False) or getattr(
         card, "has_on_hit_guard", False
     )
     has_on_hit_stat = getattr(card, "has_on_hit_defense", False) or getattr(
         card, "has_on_hit_def", False
     )
-    if has_on_hit_mitigation:
-        weight += 14.0
-        if has_stacking or getattr(card, "raises_def_on_sa", False):
-            weight += 6.0
-    elif has_on_hit_stat:
-        weight += 8.0
-        if has_stacking or getattr(card, "raises_def_on_sa", False):
-            weight += 4.0
+    if not lethal_normal_risk:
+        if has_on_hit_mitigation:
+            weight += 14.0
+            if has_stacking or getattr(card, "raises_def_on_sa", False):
+                weight += 6.0
+        elif has_on_hit_stat:
+            weight += 8.0
+            if has_stacking or getattr(card, "raises_def_on_sa", False):
+                weight += 4.0
 
     # 3b. Persistent Slot 2 defensive durability (permanent Guard + DR / high permanent DR)
     perm_dr = getattr(card, "permanent_damage_reduction_percent", 0)
-    if getattr(card, "is_guard_permanent", False) and perm_dr >= 30:
-        weight += 8.0
+    if (
+        getattr(card, "is_guard_permanent", False)
+        and getattr(card, "is_guard_unconditional", True)
+        and perm_dr >= 30
+    ):
+        weight += 18.0 if max_boss_sa >= 1_800_000 else 10.0
     elif perm_dr >= 50:
-        weight += 4.0
+        weight += 10.0 if max_boss_sa >= 1_800_000 else 6.0
+
+    if boss_stage is not None:
+        from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+        if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+            weight += 8.0
 
     # 4. Slot 2 specific passive bonus
     if getattr(card, "has_slot_2_3_guard", False):
@@ -377,6 +509,18 @@ def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = No
     # 6. Kit power / damage output in Slot 2
     kit_power, _ = card.evaluate_kit_power() if hasattr(card, "evaluate_kit_power") else (0.0, None)
     weight += min(kit_power * 0.15, 22.0)
+
+    # 7. Coercion (Slot Lock) survivability in Slot 2:
+    # Under locks_slots, Slot 2 units can be randomly dragged into Slot 1 before attacking.
+    if _has_coercion_lock(boss_stage):
+        from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+        if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+            weight += 14.0
+        elif _is_coercion_safe(card, boss_stage):
+            weight += 6.0
+        else:
+            weight -= 32.0
 
     return weight
 
@@ -478,6 +622,33 @@ def optimize_rotations_for_team(
     best_rot_b: RotationPair | None = None
     best_floaters: list[DokkanCard] = []
 
+    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+    solver = DokkanConstraintSolver()
+    locks_slots_any = _has_coercion_lock(boss_stage)
+    s1_map = {id(c): solver.is_slot1_viable(c, boss_stage) for c in cards}
+    fragile_normal_map = {id(c): _has_lethal_normal_risk(c, boss_stage) for c in cards}
+    coercion_safe_map = (
+        {id(c): _is_coercion_safe(c, boss_stage) for c in cards} if locks_slots_any else {}
+    )
+    ev_score_map: dict[int, float] = {}
+    if boss_stage is not None:
+        leader_card = cards[0]
+        has_valid_lead = bool(
+            getattr(leader_card, "leader_spec", None)
+            and getattr(leader_card.leader_spec, "main_category_ids", None)
+            and getattr(leader_card.leader_spec, "base_boost_pct", 0) >= 150.0
+        )
+        for c in cards:
+            if (
+                has_valid_lead
+                and hasattr(c, "is_covered_by_leader")
+                and getattr(c, "category_ids", None)
+                and c.is_covered_by_leader(leader_card)[1] >= 150.0
+            ):
+                ev_score_map[id(c)] = solver.evaluate_card(c, leader_card, boss_stage).score
+    team_s1_count = sum(1 for c in cards if s1_map[id(c)])
+
     n = len(cards)
     # Evaluate combinations of 4 card indices to form 2 rotation pairs
     for idxs in itertools.combinations(range(n), 4):
@@ -511,16 +682,27 @@ def optimize_rotations_for_team(
 
             # Defensive anchor balance: If the team possesses at least 2 Slot 1 viable units,
             # each rotation MUST have one in Slot 1. Heavy penalty if a rotation lacks a Slot 1 tank.
-            from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-            team_s1_count = sum(
-                1 for c in cards if DokkanConstraintSolver.is_slot1_viable(c, boss_stage)
-            )
             if team_s1_count >= 2:
-                s1_rot1 = DokkanConstraintSolver.is_slot1_viable(rot1.slot1, boss_stage)
-                s1_rot2 = DokkanConstraintSolver.is_slot1_viable(rot2.slot1, boss_stage)
+                s1_rot1 = s1_map[id(rot1.slot1)]
+                s1_rot2 = s1_map[id(rot2.slot1)]
                 if not s1_rot1 or not s1_rot2:
                     total -= 100.0
+
+            # Under Slot Lock (Coercion), keep pre-attack-fragile S1=False units out of
+            # fixed 2-turn main rotations whenever safer S1=True or high-DR units exist.
+            rot_units = [rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2]
+            if ev_score_map:
+                for u in rot_units:
+                    if id(u) in ev_score_map:
+                        total += ev_score_map[id(u)] * 0.25
+            if locks_slots_any:
+                for u in rot_units:
+                    if s1_map[id(u)]:
+                        continue
+                    if coercion_safe_map[id(u)]:
+                        total -= 6.0
+                    else:
+                        total -= 26.0
 
             # Orb Synergy & Ki-link / same-name consistency per rotation
             for rot in (rot1, rot2):
@@ -533,9 +715,9 @@ def optimize_rotations_for_team(
 
                 ki_count = len(rot.shared_ki_links)
                 if ki_count >= 2:
-                    total += 4.0
+                    total += 8.0
                 elif ki_count == 0:
-                    total -= 6.0
+                    total -= 16.0
 
                 u1, u2 = rot.slot1, rot.slot2
                 u1_hungry = getattr(u1, "is_orb_hungry", False) or getattr(
@@ -579,6 +761,9 @@ def optimize_rotations_for_team(
                 )
                 fl_slot1_or_3 = getattr(fl, "is_slot_1_or_3_only", False)
 
+                fl_is_fragile = fragile_normal_map[id(fl)] or (
+                    id(fl) in ev_score_map and ev_score_map[id(fl)] < 20.0
+                )
                 if fl_has_slot3 or fl_slot1_or_3:
                     # Slot 3 specialist / floater receives strong floater synergy bonus
                     total += 12.0
@@ -586,10 +771,13 @@ def optimize_rotations_for_team(
                     # Floating a unit whose guard/DR only works as 1st attacker disables its defense completely in Slot 3
                     total -= 35.0
                 elif fl_stacks:
-                    # Floating a stacking unit cuts its SA frequency by ~33-50%
-                    total -= 12.0
+                    # Floating a stacking unit cuts its SA frequency by ~33-50%,
+                    # except when it is fragile against boss normals/score or brittle under Coercion.
+                    if not (fl_is_fragile or (locks_slots_any and not coercion_safe_map[id(fl)])):
+                        total -= 12.0
                 elif (
                     fl_on_hit
+                    and not fl_is_fragile
                     and not getattr(fl, "has_support", False)
                     and not getattr(fl, "has_rainbow_orb_changing", False)
                 ):
@@ -597,7 +785,6 @@ def optimize_rotations_for_team(
 
             # Rotation consistency: Friend Leader should not displace a core unit if receiving lower boost
             leader_card = cards[0]
-            rot_units = [rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2]
             friend_in_rot = next(
                 (c for c in rot_units if getattr(c, "is_friend_leader", False)), None
             )

@@ -192,6 +192,177 @@ def is_ally_targeted_defense_line(line_clean: str) -> bool:
     )
 
 
+_SOT_DEF_PCT_RE = re.compile(
+    r"(?<!-)\bdef\b\s*(?:\+|by\s+)?(\d+)\s*%",
+    re.IGNORECASE,
+)
+
+_SOT_HEADER_ALLOWED_RE = re.compile(
+    r"^(?:basic\s+effects?(?:\(s\))?|(?:at\s+the\s+)?start\s+of\s+(?:the\s+)?(?:turn|battle)(?:\s+effects?)?)?$"
+)
+
+_SOT_DISQUALIFYING_PHRASES = (
+    "when attacking",
+    "upon attacking",
+    "when performing",
+    "after attacking",
+    "before attacking",
+    "before the character attacks",
+    "before launching",
+    "or more ki",
+    "when ki is",
+    "when receiving",
+    "after receiving",
+    "before receiving",
+    "before taking an attack",
+    "for every ",
+    "for each ",
+    "with each ",
+    "per ki sphere",
+    "per rainbow",
+    "ki sphere",
+    "spheres obtained",
+    "when guard is activated",
+    "after guard is activated",
+    "when evading",
+    "attack evaded",
+    "when the domain",
+    "while a domain",
+    "while the domain",
+    "domain is active",
+    "when activating the active skill",
+    "active skill",
+    "reversible exchange",
+    "after exchange",
+    "when exchanged",
+    "when switching",
+    "standby",
+    "revival",
+    "revive",
+    "when facing",
+    "when there is a",
+    "when there is another",
+    "when there are",
+    "category enemy",
+    "category enemies",
+    "class enemy",
+    "class enemies",
+    "enemy's",
+    "enemies'",
+    "lowers",
+    "reduces def",
+    "def -",
+    "when hp is",
+    "whenever hp is",
+    "if hp is",
+    "at the end of turn",
+    "starting from",
+    "up to ",
+    "chance of",
+    "chance to",
+    "1st attacker",
+    "2nd attacker",
+    "3rd attacker",
+    "2nd or 3rd",
+    "1st slot",
+    "2nd slot",
+    "3rd slot",
+    "2nd or 3rd slot",
+    "allies attacking",
+    "for allies",
+    "(self excluded)",
+)
+
+_SOT_COND_SPLIT_RE = re.compile(
+    r",\s*(?=(?:plus\s+(?:an\s+additional\s+)?|and\s+)?[^,]*"
+    r"(?:\bwhen\b|\bafter\b|\bwhile\b|\bif\b|\bbefore\b|\bper\b|\bfor\s+(?:every|each|allies)\b"
+    r"|\bwith\s+\d+|\bas\s+the\b|\bagainst\b))"
+)
+
+
+def extract_sot_def_percent(passive_text: str) -> int:
+    """Extract unconditional Start-of-Turn / Basic-effect DEF % active pre-attack.
+
+    Excludes post-attack, Ki-gated, on-hit, orb-dependent, ally-support, Domain-only,
+    enemy-conditional, and non-Turn-1 Exchange/Standby blocks.
+    """
+    passive = passive_text or ""
+    if not passive.strip():
+        return 0
+
+    blocks = re.split(r"\*([^*]+)\*", passive)
+    sections: list[tuple[str, str]] = []
+    if len(blocks) == 1:
+        sections.append(("", blocks[0].lower()))
+    else:
+        sections.append(("", blocks[0].lower()))
+        for i in range(1, len(blocks), 2):
+            header = blocks[i].lower().strip()
+            content = blocks[i + 1].lower().strip() if i + 1 < len(blocks) else ""
+            sections.append((header, content))
+
+    total_sot_def = 0
+    for header, content in sections:
+        header_clean = " ".join(header.split())
+        if not _SOT_HEADER_ALLOWED_RE.match(header_clean):
+            continue
+
+        raw_lines = [line.strip() for line in content.split("\n") if line.strip()]
+        lines: list[str] = []
+        for rline in raw_lines:
+            if rline.startswith("-") or not lines:
+                lines.append(rline)
+            else:
+                lines[-1] = f"{lines[-1]} {rline}"
+
+        for line in lines:
+            cleaned_line = re.sub(r"\{passiveimg:[^}]*\}", "", line)
+            for chunk in cleaned_line.split(";"):
+                chunk_clean = " ".join(chunk.split())
+                if not chunk_clean:
+                    continue
+                if any(
+                    p in chunk_clean for p in _SOT_DISQUALIFYING_PHRASES[:6]
+                ) and chunk_clean.startswith(
+                    (
+                        "when ",
+                        "after ",
+                        "if ",
+                        "while ",
+                        "before ",
+                        "for ",
+                        "with ",
+                        "as ",
+                        "against ",
+                    )
+                ):
+                    continue
+                sub_clauses = _SOT_COND_SPLIT_RE.split(chunk_clean)
+                for clause in sub_clauses:
+                    clause_clean = " ".join(clause.split())
+                    if not clause_clean:
+                        continue
+                    if is_ally_targeted_defense_line(clause_clean):
+                        continue
+                    if re.search(
+                        r"\ballies['\u2019]?\s*(?:\w+\s+)*(?:ki\b|atk\b|def\b|stats?\b|guard|damage|chance|evad|dodge)",
+                        clause_clean,
+                    ):
+                        continue
+                    if re.search(r"\b(?:super|extreme)\s+class\s+all(?:y|ies)\b", clause_clean):
+                        continue
+                    if re.search(r"\bfor\s+[1-7]\s+turns?\b|\bwithin\s+the\b", clause_clean):
+                        continue
+                    if any(p in clause_clean for p in _SOT_DISQUALIFYING_PHRASES):
+                        continue
+                    if extract_enemy_condition_targets(clause_clean)[0]:
+                        continue
+                    for m in _SOT_DEF_PCT_RE.finditer(clause_clean):
+                        total_sot_def += int(m.group(1))
+
+    return total_sot_def
+
+
 def extract_enemy_condition_targets(text_clean: str) -> tuple[bool, list[str], list[str]]:
     """Extracts enemy category/class conditions while ignoring enemy-count and ally-name clauses."""
     # Ignore pure count checks such as "when facing 3 or less enemies"
@@ -808,7 +979,10 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         max_dodge = once_only_dodge
     dodge_turns_limit = min(dodge_turn_limits) if dodge_turn_limits else None
 
+    sot_def_pct = extract_sot_def_percent(passive)
+
     res = {
+        "sot_def_pct": sot_def_pct,
         "max_dr": max_dr,
         "permanent_dr": permanent_dr,
         "pre_hit_dr": pre_hit_dr,
