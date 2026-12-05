@@ -864,22 +864,38 @@ class TestQwenTeamBuilderBlackBox:
         red_zone_two_phase_boss: BossStage,
         fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
-        """Verifies ingestion resilience when Qwen outputs card ID as string ("10007") instead of int."""
+        """Verifies ingestion resilience when Qwen outputs card ID as string instead of int."""
+        chosen_id: int | None = None
 
-        def mock_string_id_post(*_args: Any, **_kwargs: Any) -> MagicMock:
+        def mock_string_id_post(*_args: Any, **kwargs: Any) -> MagicMock:
+            nonlocal chosen_id
+            payload = kwargs.get("json", {})
+            messages = payload.get("messages", [])
+            last_message_content = messages[-1].get("content", "") if messages else ""
             mock_resp = MagicMock(spec=requests.Response)
             mock_resp.status_code = 200
             mock_resp.raise_for_status.return_value = None
-            mock_resp.json.return_value = {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "selected_card_id": "10007",
-                            "reasoning": "Selezionato SS Trunks tramite ID in formato stringa.",
-                        }
-                    )
+            if "TOP 5 CANDIDATES" in last_message_content:
+                candidate_ids = [
+                    int(cid) for cid in re.findall(r'"card_id":\s*(\d+)', last_message_content)
+                ]
+                chosen_id = (
+                    candidate_ids[1]
+                    if len(candidate_ids) > 1
+                    else (candidate_ids[0] if candidate_ids else 10011)
+                )
+                mock_resp.json.return_value = {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "selected_card_id": str(chosen_id),
+                                "reasoning": "Selezionato candidato tramite ID in formato stringa.",
+                            }
+                        )
+                    }
                 }
-            }
+            else:
+                mock_resp.json.return_value = {"message": {"content": "Piano rotazioni sintetico."}}
             return mock_resp
 
         def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
@@ -905,7 +921,8 @@ class TestQwenTeamBuilderBlackBox:
                 use_ai_advisor=True,
             )
 
-        assert 10007 in {c.id for c in team_rec.all_cards}
+        assert chosen_id is not None
+        assert chosen_id in {c.id for c in team_rec.all_cards}
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
 

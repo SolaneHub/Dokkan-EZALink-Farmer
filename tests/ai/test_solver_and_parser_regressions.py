@@ -4,11 +4,13 @@ anchored dodge & ally-guard passive parsing, and Slot 1 endgame survival checks.
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
 
 from dokkan_eza_link_farmer.ai.card_heuristics import get_effective_potential_percent
 from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
 from dokkan_eza_link_farmer.ai.models import (
+    BossEnemy,
     BossPhase,
     BossStage,
     CardForm,
@@ -641,3 +643,916 @@ class TestDomainExchangeAndRotationRegressions:
         assert rot_b.slot1.id != rot_b.slot2.id
         assert 1031471 in main_ids
         assert 1030021 in floater_ids
+
+
+_BOSS_FIXTURE_PATH = (
+    Path(__file__).resolve().parent.parent / "fixtures" / "boss_stages_fixture.json"
+)
+
+
+class TestEnemyConditionalDrRestorationRegressions:
+    """Regressions ensuring enemy-conditional DR applies when boss matches without leaking elsewhere."""
+
+    @staticmethod
+    def _build_teq_god_goku() -> DokkanCard:
+        return DokkanCard(
+            id=1016031,
+            name="Super Saiyan God Goku",
+            rarity=4,
+            element=11,
+            card_class="Super",
+            category_ids=[17, 29],
+            categories=["Pure Saiyans", "Movie Heroes"],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Ki +3\n"
+                "- ATK & DEF 150%\n"
+                "- Randomly changes Ki Spheres of a certain Type to Rainbow Ki Spheres\n"
+                '*When there is a "Movie Bosses" or "Pure Saiyans" Category enemy*\n'
+                "- Damage reduction rate 77%\n"
+            ),
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+
+    def test_teq_god_goku_gets_77_dr_against_matching_bosses_and_zero_against_zamasu(
+        self,
+    ) -> None:
+        from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
+
+        god_goku = self._build_teq_god_goku()
+        leader = DokkanCard(
+            id=1032881,
+            name="SSJ4 Duo",
+            rarity=5,
+            element=12,
+            category_ids=[17],
+            leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=200),
+        )
+        solver = DokkanConstraintSolver()
+
+        rz_broly = get_boss_stage("10101", file_path=_BOSS_FIXTURE_PATH)
+        smb_evo_ui = get_boss_stage("20103", file_path=_BOSS_FIXTURE_PATH)
+        rz_zamasu = get_boss_stage("10103", file_path=_BOSS_FIXTURE_PATH)
+
+        ev_broly = solver.evaluate_card(god_goku, leader, rz_broly)
+        ev_evo_ui = solver.evaluate_card(god_goku, leader, smb_evo_ui)
+        ev_zamasu = solver.evaluate_card(god_goku, leader, rz_zamasu)
+
+        assert "77% DR" in ev_broly.defensive_tier
+        assert ev_broly.estimated_damage_taken is not None
+        # Multi-phase worst-case catches Phase 3 Extreme STR (Type Neutral, 1.125M SA) with realistic 150% TUR DEF
+        assert ev_broly.worst_phase_index == 3
+        assert ev_broly.estimated_damage_taken < 250_000
+        assert "77% DR" in ev_evo_ui.defensive_tier
+        assert not any("Lethal Normal Attack Vulnerability" in p for p in ev_evo_ui.penalty_points)
+
+        assert "77% DR" not in ev_zamasu.defensive_tier
+        assert any("Conditional Defense Inactive" in p for p in ev_zamasu.penalty_points)
+        assert ev_zamasu.estimated_damage_taken is not None
+        assert ev_zamasu.estimated_damage_taken > 1_000_000
+
+    def test_ui_ssbe_remains_0_pre_hit_dr_with_conditional_dr_restored(self) -> None:
+        from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
+
+        ui_ssbe = DokkanCard(
+            id=1032921,
+            name="Goku (UI -Sign-) + SSBE Vegeta",
+            rarity=5,
+            element=14,
+            category_ids=[17],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 300%\n"
+                "- Great chance of evading enemy's attack\n"
+                "*Before receiving an attack within the turn*\n"
+                "- Damage reduction rate 60%\n"
+            ),
+        )
+        leader = DokkanCard(
+            id=1032881,
+            name="SSJ4 Duo",
+            rarity=5,
+            element=12,
+            category_ids=[17],
+            leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=200),
+        )
+        rz_broly = get_boss_stage("10101", file_path=_BOSS_FIXTURE_PATH)
+        ev = DokkanConstraintSolver().evaluate_card(ui_ssbe, leader, rz_broly)
+
+        assert ui_ssbe.permanent_damage_reduction_percent == 0
+        assert ui_ssbe.pre_hit_dr_percent == 0
+        assert "60% DR" not in ev.defensive_tier
+
+    def test_dokkandb_stage_boss_info_detects_aoe_sa_and_high_diff_multiplier(
+        self, tmp_path: Path
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
+
+        client = DokkanDBClient(cache_dir=str(tmp_path))
+        raw_stage_stats = [
+            {
+                "id": 17370765,
+                "name": "Ultimate Red Zone",
+                "quest_name": "Pure Saiyans Edition Stage 6",
+                "difficulty": 5,
+                "enemy_info": {
+                    "battles": [
+                        {
+                            "rounds": [
+                                {
+                                    "round_no": 1,
+                                    "enemies": [
+                                        {
+                                            "card_id": 9116001,
+                                            "hp": 25_000_000,
+                                            "attack": 850_000,
+                                            "defence": 100_000,
+                                            "multi_atk_num": 8,
+                                            "enemy_skill_ids": [19420],
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    ]
+                },
+            }
+        ]
+        summary_cards = [{"id": 9116001, "name": "Super Saiyan Broly", "element": 23}]
+        full_card = {
+            "id": 9116001,
+            "category_names": ["Movie Bosses", "Pure Saiyans"],
+            "category_ids": [16, 17],
+            "special_descriptions": ["Causes immense damage to all enemies"],
+        }
+        skills = [
+            {
+                "id": 19420,
+                "name": "Guaranteed Hit",
+                "description": "Disables Evasion and attacks guaranteed to hit",
+            }
+        ]
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = raw_stage_stats
+        with (
+            patch("requests.get", return_value=mock_resp),
+            patch.object(client, "get_cards_by_ids", return_value=summary_cards),
+            patch.object(client, "get_card", return_value=full_card),
+            patch.object(client, "get_enemy_skills_by_ids", return_value=skills),
+        ):
+            info = client.get_stage_boss_info(1737, 17370765, force_refresh=True)
+
+        assert info is not None
+        stage = BossStage.from_dokkandb(info)
+        phase = stage.phases[0]
+        assert phase.estimated_sa_damage == int(850_000 * 3.5)
+        assert phase.has_aoe is True
+        assert phase.cancels_dodge is True
+
+
+class TestBeastPassiveAndCoercionRegressions:
+    """Regressions for TEQ Beast Gohan (1034341) parsing and Coercion (locks_slots) rotation safety."""
+
+    def test_teq_beast_gohan_1034341_parses_permanent_pre_hit_dr_and_guard_cleanly(self) -> None:
+        beast_passive = (
+            "*Basic effect(s)*\n"
+            "- Ki +7 and ATK & DEF 350%\n"
+            "- Damage reduction rate 58%\n"
+            "- Guards all attacks\n"
+            "*When activating the Active Skill or when attacking with 18 or more Ki*\n"
+            "- ATK & DEF 350%\n"
+            "- Attacks are effective against all Types\n"
+            "- Launches an additional Super Attack\n"
+        )
+        beast = DokkanCard(
+            id=1034341,
+            name="Gohan (Beast)",
+            rarity=5,
+            element=11,
+            passive_skill=beast_passive,
+            super_attack="Raises ATK for 4 turns | Raises ATK & DEF by 58% for 1 turn",
+        )
+        mech = parse_defense_mechanics(beast)
+        tags = parse_passive_tags(beast_passive)
+
+        assert mech["permanent_dr"] == 58
+        assert mech["pre_hit_dr"] == 58
+        assert mech["is_dr_permanent"] is True
+        assert mech["dr_turns_limit"] is None
+        assert mech["has_guard"] is True
+        assert mech["pre_hit_guard"] is True
+        assert mech["is_guard_permanent"] is True
+        assert mech["is_guard_unconditional"] is True
+        assert mech["guard_turns_limit"] is None
+        assert tags.pre_hit_dr_percent == 58
+        assert tags.permanent_dr_percent == 58
+        assert beast.permanent_damage_reduction_percent == 58
+        assert beast.is_dr_permanent is True
+        assert beast.is_guard_permanent is True
+
+    def test_coercion_penalizes_timed_or_brittle_unit_and_floats_out_of_main_rotations(
+        self,
+    ) -> None:
+        broly_enemy = [
+            BossEnemy(
+                card_id=9628021,
+                name="Super Saiyan Broly",
+                card_class="Extreme",
+                categories=["Movie Bosses", "Pure Saiyans"],
+            )
+        ]
+        stage76_like = BossStage(
+            stage_id=17370765,
+            event_id=1737,
+            stage_name="Stage 76: Broly",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=21,
+                    atk=900_000,
+                    estimated_sa_damage=3_150_000,
+                    bosses=broly_enemy,
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=24,
+                    atk=1_050_000,
+                    estimated_sa_damage=3_675_000,
+                    locks_slots=True,
+                    bosses=broly_enemy,
+                ),
+                BossPhase(
+                    phase_index=3,
+                    element=20,
+                    atk=1_250_000,
+                    estimated_sa_damage=4_375_000,
+                    bosses=broly_enemy,
+                ),
+                BossPhase(
+                    phase_index=4,
+                    element=22,
+                    atk=1_200_000,
+                    estimated_sa_damage=4_200_000,
+                    cancels_dodge=True,
+                    bosses=broly_enemy,
+                ),
+            ],
+        )
+
+        saiyan_links = [
+            "Super Saiyan",
+            "Prepared for Battle",
+            "Fused Fighter",
+            "Kamehameha",
+            "Fierce Battle",
+            "Legendary Power",
+        ]
+        leader = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            links=saiyan_links,
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            super_attack="Raises ATK & DEF",
+            leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200),
+        )
+        friend = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            links=saiyan_links,
+            passive_skill=leader.passive_skill,
+            super_attack=leader.super_attack,
+            is_friend_leader=True,
+        )
+        beast = DokkanCard(
+            id=1034341,
+            name="Gohan (Beast)",
+            rarity=5,
+            element=11,
+            links=["Prepared for Battle", "Shocking Speed", "Fierce Battle", "Legendary Power"],
+            passive_skill="*Basic effect(s)*\n- Damage reduction rate 58%\n- Guards all attacks\n",
+            super_attack="Raises ATK & DEF by 58% for 1 turn",
+        )
+        frieza_gogeta = DokkanCard(
+            id=1031721,
+            name="Golden Frieza + Gogeta",
+            rarity=5,
+            element=21,
+            links=[
+                "Super Saiyan",
+                "Fused Fighter",
+                "Shocking Speed",
+                "Fierce Battle",
+                "Legendary Power",
+            ],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Damage reduction rate 70%\n"
+                "- Guards all attacks for 5 turn(s) from the character's entry turn\n"
+            ),
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        ssg_goku = DokkanCard(
+            id=1016031,
+            name="Super Saiyan God Goku",
+            rarity=4,
+            element=11,
+            links=["Prepared for Battle", "Super Saiyan", "Warrior Gods", "Fierce Battle"],
+            passive_skill=(
+                '*When there is a "Movie Bosses" or "Pure Saiyans" Category enemy*\n'
+                "- Damage reduction rate 77%\n"
+            ),
+            super_attack="Seals Super Attack",
+        )
+        teq_gods = DokkanCard(
+            id=1022381,
+            name="SSG Goku & SSG Vegeta",
+            rarity=5,
+            element=11,
+            links=saiyan_links,
+            passive_skill=(
+                "*For 1 turn from the character's entry turn*\n"
+                "- {passiveImg:once}Damage reduction rate 77%\n"
+                "*For 7 turn(s) from the character's entry turn*\n"
+                "- {passiveImg:once}Guards all attacks\n"
+            ),
+            super_attack="Raises ATK & DEF",
+        )
+        filler = DokkanCard(
+            id=1022191,
+            name="Goku (Angel) & Vegeta (Angel)",
+            rarity=5,
+            element=11,
+            links=["Super Saiyan", "Prepared for Battle", "Fierce Battle"],
+            passive_skill="*Basic effect(s)*\n- Damage reduction rate 40%\n",
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+
+        solver = DokkanConstraintSolver()
+        assert solver.is_slot1_viable(teq_gods, stage76_like) is False
+        assert solver.is_slot1_viable(ssg_goku, stage76_like) is True
+
+        gods_gimmick_delta, _, gods_penalties = solver.evaluate_boss_gimmicks(
+            teq_gods, stage76_like
+        )
+        assert gods_gimmick_delta <= -35.0
+        assert any("Slot Lock Vulnerability" in p for p in gods_penalties)
+
+        frieza_delta, _, frieza_penalties = solver.evaluate_boss_gimmicks(
+            frieza_gogeta, stage76_like
+        )
+        assert frieza_delta > gods_gimmick_delta
+        assert not any("Slot Lock Vulnerability" in p for p in frieza_penalties)
+
+        rot_a, rot_b, floaters = optimize_rotations_for_team(
+            [leader, friend, beast, frieza_gogeta, ssg_goku, teq_gods, filler],
+            boss_stage=stage76_like,
+        )
+        main_ids = {rot_a.slot1.id, rot_a.slot2.id, rot_b.slot1.id, rot_b.slot2.id}
+        floater_ids = {c.id for c in floaters}
+        assert 1022381 not in main_ids
+        assert 1022381 in floater_ids
+
+
+class TestModernGeneralizationRegressions:
+    """Regressions for progressive multi-million SA penalties, monotonic leader selection,
+
+    Coercion-free rotation prioritization (Gogeta over Buu Duo), and orb-conditional Slot 1 locks.
+    """
+
+    def test_progressive_sa_penalty_and_naked_guard_scaling_above_1m(self) -> None:
+        leader = DokkanCard(
+            id=99100,
+            name="Test Leader",
+            rarity=5,
+            element=12,
+            category_ids=[1],
+            leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=220),
+        )
+        ultra_boss = BossStage(
+            stage_id=17460015,
+            event_id=1746,
+            stage_name="Vs. Fighters of Universe 7",
+            event_name="SMB USS",
+            phases=[
+                BossPhase(phase_index=1, element=12, atk=1_600_000, estimated_sa_damage=5_600_000),
+                BossPhase(phase_index=2, element=11, atk=2_400_000, estimated_sa_damage=8_400_000),
+                BossPhase(
+                    phase_index=3,
+                    element=14,
+                    atk=6_650_000,
+                    estimated_sa_damage=23_275_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+
+        god_tank = DokkanCard(
+            id=99101,
+            name="God Tank 50DR",
+            rarity=5,
+            element=10,
+            category_ids=[1],
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+        )
+        naked_guard = DokkanCard(
+            id=99102,
+            name="Naked Guard 0DR",
+            rarity=5,
+            element=13,
+            category_ids=[1],
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n",
+        )
+        unshielded = DokkanCard(
+            id=99103,
+            name="Fragile 0DR",
+            rarity=5,
+            element=14,
+            category_ids=[1],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 300%\n",
+        )
+
+        solver = DokkanConstraintSolver()
+        ev_god = solver.evaluate_card(god_tank, leader, ultra_boss)
+        ev_naked = solver.evaluate_card(naked_guard, leader, ultra_boss)
+        ev_fragile = solver.evaluate_card(unshielded, leader, ultra_boss)
+
+        assert ev_god.estimated_damage_taken is not None
+        assert ev_naked.estimated_damage_taken is not None
+        assert ev_fragile.estimated_damage_taken is not None
+        assert (
+            ev_god.estimated_damage_taken
+            < ev_naked.estimated_damage_taken
+            < ev_fragile.estimated_damage_taken
+        )
+        assert ev_god.score > ev_naked.score > ev_fragile.score
+        assert ev_god.score - ev_naked.score >= 30.0
+        assert any("Naked Guard Multi-Million Vulnerability" in p for p in ev_naked.penalty_points)
+        assert any("Lethal SA Vulnerability" in p for p in ev_fragile.penalty_points)
+
+    def test_select_leader_is_monotonic_on_self_ev_and_avoids_s1_false_inversion(self) -> None:
+        stage_a_like = BossStage(
+            stage_id=17370805,
+            event_id=1737,
+            stage_name="Artificial Life Forms Edition Stage 1",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(phase_index=1, element=20, atk=1_000_000, estimated_sa_damage=3_500_000),
+                BossPhase(phase_index=2, element=24, atk=1_100_000, estimated_sa_damage=3_850_000),
+                BossPhase(phase_index=3, element=22, atk=2_000_000, estimated_sa_damage=7_000_000),
+            ],
+        )
+
+        lead_spec = LeaderSkillSpec(main_category_ids=[1], base_boost_pct=220)
+        frieza_gogeta = DokkanCard(
+            id=1031721,
+            name="Golden Frieza + Gogeta",
+            rarity=5,
+            element=21,
+            card_class="Extreme",
+            category_ids=[1],
+            leader_spec=lead_spec,
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 250%\n"
+                "- Damage reduction rate 70%\n"
+                "- Guards all attacks for 5 turn(s) from the character's entry turn\n"
+            ),
+        )
+        ssj4_duo = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            card_class="Super",
+            category_ids=[1],
+            leader_spec=lead_spec,
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 400%\n"
+                "- Guards all attacks\n"
+                "- Damage reduction rate 40%\n"
+            ),
+            super_attack="Raises ATK & DEF",
+        )
+        subs = [
+            DokkanCard(
+                id=99200 + i,
+                name=f"Safe Sub {i}",
+                rarity=5,
+                element=14,
+                card_class="Super",
+                category_ids=[1],
+                passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            )
+            for i in range(6)
+        ]
+
+        solver = DokkanConstraintSolver()
+        ev_frieza = solver.evaluate_card(frieza_gogeta, frieza_gogeta, stage_a_like)
+        ev_ssj4 = solver.evaluate_card(ssj4_duo, ssj4_duo, stage_a_like)
+        assert ev_ssj4.score > ev_frieza.score
+        assert solver.is_slot1_viable(frieza_gogeta, stage_a_like) is False
+        assert solver.is_slot1_viable(ssj4_duo, stage_a_like) is True
+
+        res = solver.solve(candidate_pool=[frieza_gogeta, ssj4_duo, *subs], boss_stage=stage_a_like)
+        assert res.leader.id == 1032881
+
+    def test_rotation_optimizer_keeps_ssj4_gogeta_over_fragile_buu_duo_on_stage_b(self) -> None:
+        stage_b_like = BossStage(
+            stage_id=17460015,
+            event_id=1746,
+            stage_name="Vs. Fighters of Universe 7",
+            event_name="SMB USS",
+            phases=[
+                BossPhase(phase_index=1, element=12, atk=1_600_000, estimated_sa_damage=5_600_000),
+                BossPhase(phase_index=2, element=11, atk=2_400_000, estimated_sa_damage=8_400_000),
+                BossPhase(
+                    phase_index=3,
+                    element=14,
+                    atk=6_650_000,
+                    estimated_sa_damage=23_275_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+
+        lead_spec = LeaderSkillSpec(main_category_ids=[1], base_boost_pct=220)
+        ssj4_duo = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            category_ids=[1],
+            links=[
+                "Super Saiyan",
+                "Royal Lineage",
+                "Saiyan Roar",
+                "Shocking Speed",
+                "GT",
+                "Fierce Battle",
+                "Legendary Power",
+            ],
+            leader_spec=lead_spec,
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 40%\n",
+            super_attack="Raises ATK & DEF",
+        )
+        ssj4_duo_friend = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            category_ids=[1],
+            links=list(ssj4_duo.links),
+            leader_spec=lead_spec,
+            passive_skill=ssj4_duo.passive_skill,
+            super_attack=ssj4_duo.super_attack,
+            is_friend_leader=True,
+        )
+        ssj4_gogeta = DokkanCard(
+            id=1031471,
+            name="Super Saiyan 4 Gogeta",
+            rarity=5,
+            element=10,
+            category_ids=[1],
+            links=[
+                "Super Saiyan",
+                "Kamehameha",
+                "Saiyan Roar",
+                "Shocking Speed",
+                "GT",
+                "Fierce Battle",
+                "Legendary Power",
+            ],
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        buu_duo = DokkanCard(
+            id=1025731,
+            name="SSJ3 Goku & SSJ2 Vegeta",
+            rarity=5,
+            element=14,
+            category_ids=[1],
+            links=["Experienced Fighters", "Golden Warrior", "Fierce Battle", "Legendary Power"],
+            passive_skill=(
+                "*Basic effect(s)*\n- ATK & DEF 300%\n*For every attack received*\n- DEF +20%\n"
+            ),
+            super_attack="Raises DEF",
+        )
+        broly = DokkanCard(
+            id=1029441,
+            name="Legendary Super Saiyan Broly",
+            rarity=5,
+            element=22,
+            category_ids=[1],
+            links=["Super Saiyan", "Shocking Speed", "Fierce Battle", "Legendary Power"],
+            passive_skill="*Basic effect(s)*\n- Damage reduction rate 60%\n",
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        tank_partner = DokkanCard(
+            id=1034341,
+            name="Gohan (Beast)",
+            rarity=5,
+            element=11,
+            category_ids=[1],
+            links=["Shocking Speed", "Prepared for Battle", "Fierce Battle", "Legendary Power"],
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 58%\n",
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        floater_unit = DokkanCard(
+            id=1026611,
+            name="Bulma (Youth)",
+            rarity=5,
+            element=13,
+            category_ids=[1],
+            links=["Fierce Battle", "Legendary Power"],
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n",
+            super_attack="Raises DEF for 1 turn",
+        )
+
+        rot_a, rot_b, floaters = optimize_rotations_for_team(
+            [ssj4_duo, ssj4_gogeta, tank_partner, broly, floater_unit, buu_duo, ssj4_duo_friend],
+            boss_stage=stage_b_like,
+        )
+        main_ids = {rot_a.slot1.id, rot_a.slot2.id, rot_b.slot1.id, rot_b.slot2.id}
+        floater_ids = {c.id for c in floaters}
+        assert 1031471 in main_ids
+        assert 1025731 not in main_ids
+        assert 1025731 in floater_ids
+
+    def test_orb_conditional_unit_like_broly_trio_is_not_slot1_viable_against_lethal_sa(
+        self,
+    ) -> None:
+        stage_a_like = BossStage(
+            stage_id=17370805,
+            event_id=1737,
+            stage_name="Artificial Life Forms Edition Stage 1",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(phase_index=1, element=20, atk=1_000_000, estimated_sa_damage=3_500_000),
+                BossPhase(phase_index=2, element=24, atk=1_100_000, estimated_sa_damage=3_850_000),
+                BossPhase(phase_index=3, element=22, atk=2_000_000, estimated_sa_damage=7_000_000),
+            ],
+        )
+        broly_trio = DokkanCard(
+            id=1019001,
+            name="Broly & Cheelai & Lemo",
+            rarity=5,
+            element=24,
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Receives an additional Ki +2 per Ki Sphere obtained\n"
+                "- High chance of evading enemy's attack\n"
+                "*For every Ki Sphere obtained*\n"
+                "- ATK & DEF 30%\n"
+                "*7 or more Ki Spheres obtained*\n"
+                "- Evades enemy's attack\n"
+            ),
+            super_attack="Greatly raises ATK & DEF for 1 turn",
+        )
+        ssj4_duo = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Guards all attacks\n"
+                "- Damage reduction rate 40%\n"
+                "*3 or more Rainbow Ki Spheres obtained*\n"
+                "- Damage reduction rate 25%\n"
+            ),
+            super_attack="Raises ATK & DEF",
+        )
+
+        solver = DokkanConstraintSolver()
+        assert broly_trio.has_orb_conditional_defense is True
+        assert solver.is_slot1_viable(broly_trio, stage_a_like) is False
+        assert solver.is_slot1_viable(ssj4_duo, stage_a_like) is True
+
+
+class TestMultiPhaseWorstCaseAndSotDefRegressions:
+    """Regressions for multi-phase worst-case damage evaluation and SOT DEF% passive scaling."""
+
+    def test_multiphase_worst_case_catches_phase2_over_final_natural_guard(self) -> None:
+        stage_a_like = BossStage(
+            stage_id=17370805,
+            event_id=1737,
+            stage_name="Artificial Life Forms Edition Stage 1",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=20,
+                    atk=1_000_000,
+                    estimated_sa_damage=3_500_000,
+                    bosses=[
+                        BossEnemy(
+                            card_id=9205921, name="General Rilldo", element=20, card_class="Extreme"
+                        )
+                    ],
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=24,
+                    atk=1_100_000,
+                    estimated_sa_damage=3_850_000,
+                    bosses=[
+                        BossEnemy(
+                            card_id=9305931,
+                            name="Hyper Meta-Rilldo",
+                            element=24,
+                            card_class="Extreme",
+                        )
+                    ],
+                ),
+                BossPhase(
+                    phase_index=3,
+                    element=22,
+                    atk=2_000_000,
+                    estimated_sa_damage=7_000_000,
+                    bosses=[
+                        BossEnemy(
+                            card_id=9005941, name="Meta-Rilldo", element=22, card_class="Extreme"
+                        )
+                    ],
+                ),
+            ],
+        )
+        leader = DokkanCard(
+            id=1032881,
+            name="SSJ4 Duo",
+            rarity=5,
+            element=12,
+            category_ids=[1],
+            leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=220),
+        )
+        great_saiyaman = DokkanCard(
+            id=1009481,
+            name="Great Saiyaman (SS2)",
+            rarity=4,
+            element=14,
+            card_class="Super",
+            is_eza=True,
+            potential_percent=100,
+            category_ids=[1],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 180%\n"
+                "*When there is an Extreme Class enemy*\n"
+                "- ATK 180%\n"
+                "- Damage reduction rate 30%\n"
+            ),
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+
+        # Also test INT Broly (Extreme INT, 60% DR) against an earlier Extreme PHY phase vs final TEQ advantage
+        stage_phy_trap = BossStage(
+            stage_id=99801,
+            event_id=998,
+            stage_name="PHY Trap",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=20,
+                    atk=1_000_000,
+                    estimated_sa_damage=3_500_000,
+                    bosses=[
+                        BossEnemy(card_id=901, name="Boss AGL", element=20, card_class="Extreme")
+                    ],
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=24,
+                    atk=1_300_000,
+                    estimated_sa_damage=4_500_000,
+                    bosses=[
+                        BossEnemy(card_id=902, name="Boss PHY", element=24, card_class="Extreme")
+                    ],
+                ),
+                BossPhase(
+                    phase_index=3,
+                    element=21,
+                    atk=1_300_000,
+                    estimated_sa_damage=4_500_000,
+                    bosses=[
+                        BossEnemy(card_id=903, name="Boss TEQ", element=21, card_class="Extreme")
+                    ],
+                ),
+            ],
+        )
+        int_broly = DokkanCard(
+            id=1029441,
+            name="Legendary Super Saiyan Broly",
+            rarity=5,
+            element=22,
+            card_class="Extreme",
+            potential_percent=79,
+            category_ids=[1],
+            passive_skill=(
+                "*Activates the Entrance Animation upon the character's entry*\n"
+                "- Extreme Class allies' DEF 40% for 4 turns\n"
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 260%\n"
+                "- Damage reduction rate 60%\n"
+                "*When attacking*\n"
+                "- ATK 100%\n"
+                '*When the Domain "Molten Lava of Natade Village" is active*\n'
+                "- Guards all attacks\n"
+            ),
+        )
+
+        solver = DokkanConstraintSolver()
+        ev_gs = solver.evaluate_card(great_saiyaman, leader, stage_a_like)
+        assert ev_gs.worst_phase_index == 2
+        assert ev_gs.estimated_damage_taken is not None
+        assert ev_gs.estimated_damage_taken > 2_500_000
+        assert ev_gs.guard_type != "natural_guard"
+        assert "Natural Guard Tank" not in ev_gs.defensive_tier
+        assert any("Lethal Normal Attack Vulnerability" in p for p in ev_gs.penalty_points)
+
+        ev_broly_trap = solver.evaluate_card(int_broly, leader, stage_phy_trap)
+        assert ev_broly_trap.worst_phase_index == 2
+        assert ev_broly_trap.estimated_damage_taken is not None
+        assert ev_broly_trap.estimated_damage_taken > 1_800_000
+        assert "Natural Guard Tank" not in ev_broly_trap.defensive_tier
+        assert ev_broly_trap.guard_type == "none"
+        assert parse_defense_mechanics(int_broly)["has_domain_only_guard"] is True
+
+    def test_sot_def_pct_and_est_sot_def_scale_realistically(self) -> None:
+        beast = DokkanCard(
+            id=1034341,
+            name="Gohan (Beast)",
+            rarity=5,
+            element=11,
+            potential_percent=55,
+            category_ids=[1],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Ki +7 and ATK & DEF 350%\n"
+                "- Damage reduction rate 58%\n"
+                "- Guards all attacks\n"
+                '- ATK & DEF 58% and damage reduction rate 10% for allies whose names include "Piccolo"\n'
+                "*When activating the Active Skill or when attacking with 18 or more Ki*\n"
+                "- ATK & DEF 350%\n"
+                "*For every attack performed*\n"
+                "- Ki +2 (up to +16)\n"
+            ),
+        )
+        ssj4_duo = DokkanCard(
+            id=1032881,
+            name="SSJ4 Vegeta + SSJ4 Goku",
+            rarity=5,
+            element=12,
+            potential_percent=55,
+            category_ids=[1],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 400%\n"
+                "- Guards all attacks\n"
+                "- Damage reduction rate 40%\n"
+                "*After receiving or evading an attack*\n"
+                "- All allies' Ki +2 and DEF 20% (self excluded)\n"
+                "*When attacking with 24 Ki*\n"
+                "- ATK & DEF 100%\n"
+            ),
+        )
+        old_tur = DokkanCard(
+            id=1009481,
+            name="Great Saiyaman (SS2)",
+            rarity=4,
+            element=14,
+            is_eza=True,
+            potential_percent=100,
+            category_ids=[1],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 180%\n",
+        )
+
+        beast_mech = parse_defense_mechanics(beast)
+        duo_mech = parse_defense_mechanics(ssj4_duo)
+        tur_mech = parse_defense_mechanics(old_tur)
+
+        assert beast_mech["sot_def_pct"] == 350
+        assert duo_mech["sot_def_pct"] == 400
+        assert tur_mech["sot_def_pct"] == 180
+
+        solver = DokkanConstraintSolver()
+        beast_def_220 = solver.estimate_sot_defense(beast, lead_pct=220.0)
+        beast_def_170 = solver.estimate_sot_defense(beast, lead_pct=170.0)
+        duo_def_220 = solver.estimate_sot_defense(ssj4_duo, lead_pct=220.0)
+        tur_def_220 = solver.estimate_sot_defense(old_tur, lead_pct=220.0)
+
+        assert 250_000 <= beast_def_220 <= 450_000
+        assert 250_000 <= duo_def_220 <= 450_000
+        assert beast_def_220 > beast_def_170
+        assert beast_def_220 - tur_def_220 >= 100_000
+        assert duo_def_220 > beast_def_220 > tur_def_220

@@ -906,3 +906,197 @@ class TestUITerminalCLI:
         engine.is_task_running.side_effect = KeyboardInterrupt
         cli.monitor_task(poll_interval=0.01)
         engine.stop_task.assert_called_once()
+
+    def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(self) -> None:
+        from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
+
+        console, buf = _create_test_console()
+        engine = MagicMock()
+        lead = DokkanCard(
+            id=101,
+            name="Goku",
+            element=10,
+            element_name="Super AGL",
+            categories=["Pure Saiyans"],
+            category_ids=[17],
+            leader_skill="Pure Saiyans +200%",
+            leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=200.0),
+            base_form=CardForm(
+                form_index=0, form_name="Goku", passive_tags=PassiveTags(slot1_viable=True)
+            ),
+        )
+        pool = [lead] + [
+            DokkanCard(
+                id=102 + i,
+                name=f"Partner {i}",
+                element=10 + (i % 5),
+                categories=["Pure Saiyans"],
+                category_ids=[17],
+                base_form=CardForm(
+                    form_index=0,
+                    form_name=f"Partner {i}",
+                    passive_tags=PassiveTags(slot1_viable=(i == 0)),
+                ),
+            )
+            for i in range(6)
+        ]
+        engine.team_builder.load_user_box.return_value = pool
+        stage = BossStage(
+            stage_id=17370765,
+            event_id=1737,
+            event_name="Ultimate Red Zone",
+            stage_name="Pure Saiyans Edition Stage 6",
+            phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
+        )
+        friend = copy.copy(lead)
+        friend.is_friend_leader = True
+        mock_rec = TeamRecommendation(
+            leader=lead,
+            friend_leader=friend,
+            rotation_a=RotationPair(
+                slot1=lead,
+                slot2=pool[1],
+                shared_links=["Prepared for Battle"],
+                shared_ki_links=["Prepared for Battle"],
+                synergy_score=10.0,
+            ),
+            rotation_b=RotationPair(
+                slot1=pool[2],
+                slot2=pool[3],
+                shared_links=["Fierce Battle"],
+                shared_ki_links=[],
+                synergy_score=6.0,
+            ),
+            floaters=[pool[4], pool[5], friend],
+            all_cards=pool[:6],
+            tactical_analysis="### 🛡️ Piano Tattico Deterministico - Rotazioni\n- OK",
+            boss_stage=stage,
+        )
+        engine.team_builder.select_best_team_for_boss.return_value = (mock_rec, [])
+
+        with (
+            patch(
+                "dokkan_eza_link_farmer.ai.boss_catalog.resolve_stage_input",
+                return_value=stage,
+            ) as mock_resolve,
+            patch("dokkan_eza_link_farmer.ui.wizards.prompt_stage_missions") as mock_prompt,
+        ):
+            wizards.handle_ai_interactive(
+                engine,
+                console,
+                args=["--stage", "https://www.dokkandb.com/events/challenge/1737/17370765"],
+            )
+            mock_resolve.assert_called_once_with(
+                "https://www.dokkandb.com/events/challenge/1737/17370765", dokkandb=engine.dokkandb
+            )
+            mock_prompt.assert_not_called()
+            _, kw = engine.team_builder.select_best_team_for_boss.call_args
+            assert kw["use_ai_advisor"] is False
+            assert kw["generate_tactics"] is False
+
+            engine.team_builder.select_best_team_for_boss.reset_mock()
+            wizards.handle_ai_interactive(
+                engine, console, args=["build", "1737/17370765", "--with-llm"]
+            )
+            _, kw_llm = engine.team_builder.select_best_team_for_boss.call_args
+            assert kw_llm["use_ai_advisor"] is True
+            assert kw_llm["generate_tactics"] is True
+        out = buf.getvalue()
+        assert "link=1" in out
+        assert "Ki=1" in out
+        assert "syn=10.0" in out
+
+    def test_render_team_summary_table_rich_6_plus_1_columns(self) -> None:
+        from dokkan_eza_link_farmer.ai.formatters import render_team_summary_table_rich
+        from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
+
+        lead = DokkanCard(
+            id=101,
+            name="Goku Lead",
+            element=10,
+            element_name="Super AGL",
+            categories=["Pure Saiyans"],
+            category_ids=[17],
+            leader_skill="Pure Saiyans +200%",
+            leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=200.0),
+            base_form=CardForm(
+                form_index=0,
+                form_name="Goku Lead",
+                passive_tags=PassiveTags(
+                    has_guard=True, is_guard_permanent=True, slot1_viable=True
+                ),
+            ),
+        )
+        team = [lead] + [
+            DokkanCard(
+                id=102 + i,
+                name=f"Sub {i}",
+                element=10 + (i % 5),
+                element_name="Super TEQ",
+                categories=["Pure Saiyans"],
+                category_ids=[17],
+            )
+            for i in range(5)
+        ]
+        friend = copy.copy(lead)
+        friend.is_friend_leader = True
+        stage = BossStage(
+            stage_id=17370765,
+            event_id=1737,
+            stage_name="Stage 6",
+            event_name="Red Zone",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=24,
+                    element_name="Extreme PHY",
+                    atk=500_000,
+                    estimated_sa_damage=1_500_000,
+                )
+            ],
+        )
+
+        rich_table = render_team_summary_table_rich(
+            team,
+            leader=lead,
+            boss_stage=stage,
+            language="it",
+            friend_leader=friend,
+        )
+        headers = [c.header for c in rich_table.columns]
+        assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
+        assert len(rich_table.rows) == 7
+
+    def test_cli_team_declarative_flags_and_ai_run_with_llm(self) -> None:
+        engine = MagicMock()
+        engine.is_task_running.return_value = False
+        with patch("dokkan_eza_link_farmer.ui.wizards.handle_ai_interactive") as mock_ai:
+            cli_team = TerminalCLI(
+                engine,
+                args=[
+                    "--team",
+                    "--stage",
+                    "https://www.dokkandb.com/events/challenge/1737/17370765",
+                ],
+            )
+            cli_team.run()
+            mock_ai.assert_called_once()
+            passed_args = mock_ai.call_args[0][2]
+            assert "--stage" in passed_args
+            assert "https://www.dokkandb.com/events/challenge/1737/17370765" in passed_args
+            engine.start_stage_farm.assert_not_called()
+
+        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_endgame:
+            cli_run = TerminalCLI(
+                engine,
+                args=["--ai-run", "--stage", "1737/17370765", "--dry-run", "--with-llm"],
+            )
+            cli_run.run()
+            mock_endgame.assert_called_once_with(
+                target_stage="1737/17370765",
+                dry_run=True,
+                force_solve=False,
+                max_attempts=None,
+                use_ai_advisor=True,
+                generate_tactics=True,
+            )

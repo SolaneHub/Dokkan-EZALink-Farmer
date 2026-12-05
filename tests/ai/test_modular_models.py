@@ -529,6 +529,19 @@ class TestSchemaSerializationImmutability:
         assert "dokkan_eza_link_farmer.ai.support_catalog" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.endgame" in hidden_imports
 
+        from dokkan_eza_link_farmer.ai import boss_catalog
+
+        assert not hasattr(boss_catalog, "DEFAULT_BOSS_CATALOG_PATH")
+        static_catalog_path = (
+            Path(__file__).resolve().parents[2]
+            / "src"
+            / "dokkan_eza_link_farmer"
+            / "assets"
+            / "config"
+            / "boss_stages.json"
+        )
+        assert not static_catalog_path.exists()
+
     def test_dokkan_card_full_skill_fidelity(self) -> None:
         """Ensures active skill, standby skill, and friend leader fields roundtrip without data loss."""
         card = card_models.DokkanCard(

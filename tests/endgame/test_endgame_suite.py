@@ -18,13 +18,18 @@ from __future__ import annotations
 import ast
 import inspect
 import json
-from typing import TYPE_CHECKING, Any, Literal
+from pathlib import Path
+from typing import Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from dokkan_eza_link_farmer import ai
-from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage, list_boss_stages
+from dokkan_eza_link_farmer.ai.boss_catalog import (
+    get_boss_stage,
+    list_boss_stages,
+    resolve_stage_input,
+)
 from dokkan_eza_link_farmer.ai.endgame import (
     CombatRingBuffer,
     EndgameResult,
@@ -63,8 +68,9 @@ from dokkan_eza_link_farmer.automation.tasks import (
 from dokkan_eza_link_farmer.core import bot_engine
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 
-if TYPE_CHECKING:
-    from pathlib import Path
+_BOSS_FIXTURE_PATH = (
+    Path(__file__).resolve().parent.parent / "fixtures" / "boss_stages_fixture.json"
+)
 
 
 def make_card(
@@ -1171,7 +1177,7 @@ class TestEndgameRunnerEdgeCases:
         self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
     ) -> None:
         _cards, _, box_path, memory_path = test_box_and_stage
-        broly_stage = get_boss_stage("rz_broly")
+        broly_stage = get_boss_stage("rz_broly", file_path=_BOSS_FIXTURE_PATH)
 
         def instant_win_sim(
             _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
@@ -1553,36 +1559,331 @@ class TestDiscordBotIsolation:
 
 
 class TestBossCatalogLoading:
-    """Verifies boss catalog JSON and helper functions."""
+    """Verifies offline test fixture loading and dynamic DokkanDB stage caching."""
 
     def test_load_all_catalog_stages(self) -> None:
-        stages = list_boss_stages()
-        assert len(stages) >= 8
+        stages = list_boss_stages(file_path=_BOSS_FIXTURE_PATH)
+        assert len(stages) == 4
 
         stage_ids = {s.stage_id for s in stages}
         assert 10101 in stage_ids  # Broly
-        assert 10102 in stage_ids  # Cell Max
         assert 10103 in stage_ids  # Fusion Zamasu
-        assert 10104 in stage_ids  # Kid Buu
-        assert 10105 in stage_ids  # Omega Shenron
-
         assert 20101 in stage_ids  # Beast Gohan
-        assert 20102 in stage_ids  # Super Gogeta
         assert 20103 in stage_ids  # Evo Blue & UI Goku
 
     def test_get_boss_stage_by_slug_and_id(self) -> None:
-        broly = get_boss_stage("rz_broly")
+        broly = get_boss_stage("rz_broly", file_path=_BOSS_FIXTURE_PATH)
         assert broly.stage_id == 10101
         assert len(broly.phases) == 4
         assert broly.phases[-1].cancels_dodge is True
         assert broly.phases[2].has_aoe is True
 
-        beast = get_boss_stage("smb_beast_gohan")
+        beast = get_boss_stage("smb_beast_gohan", file_path=_BOSS_FIXTURE_PATH)
         assert beast.stage_id == 20101
         assert beast.phases[-1].cancels_dodge is True
         assert beast.phases[-1].locks_slots is True
 
     def test_get_boss_stage_not_found(self) -> None:
         with pytest.raises(KeyError) as exc_info:
-            get_boss_stage("non_existent_stage_xyz")
+            get_boss_stage("non_existent_stage_xyz", file_path=_BOSS_FIXTURE_PATH)
         assert "not found in catalog" in str(exc_info.value)
+
+    def test_dynamic_stage_cache_and_legacy_alias_persistence(self, tmp_path: Path) -> None:
+        mock_dokkandb = MagicMock()
+        mock_dokkandb.get_stage_boss_info.return_value = {
+            "event_id": 1737,
+            "stage_id": 17370765,
+            "event_name": "Ultimate Red Zone",
+            "stage_name": "Pure Saiyans Edition Stage 6",
+            "difficulty": 5,
+            "phases": [
+                {
+                    "phase_index": 1,
+                    "atk": 620_000,
+                    "estimated_sa_damage": 2_170_000,
+                    "bosses": [
+                        {
+                            "name": "Broly",
+                            "card_id": 9116061,
+                            "element": 20,
+                            "type_name": "Extreme AGL",
+                            "categories": ["Pure Saiyans", "Movie Bosses"],
+                        }
+                    ],
+                }
+            ],
+        }
+
+        stage_first = get_boss_stage("stage_76", dokkandb=mock_dokkandb, cache_dir=tmp_path)
+        assert stage_first.stage_id == 17370765
+        assert stage_first.stage_name == "Pure Saiyans Edition Stage 6"
+        assert (tmp_path / "stage_17370765.json").exists()
+        mock_dokkandb.get_stage_boss_info.assert_called_once_with(1737, 17370765)
+
+        mock_dokkandb.reset_mock()
+        stage_cached = get_boss_stage(
+            "rz_pure_saiyans_6", dokkandb=mock_dokkandb, cache_dir=tmp_path
+        )
+        assert stage_cached.stage_id == 17370765
+        assert mock_dokkandb.get_stage_boss_info.call_count == 0
+
+    def test_resolve_stage_input_urls_and_event_stage_pairs(self, tmp_path: Path) -> None:
+        mock_dokkandb = MagicMock()
+        mock_dokkandb.get_event_details.return_value = {
+            "id": 1737,
+            "name": "Ultimate Red Zone",
+            "quests": [
+                {
+                    "quest_id": 76,
+                    "quest_name": "Stage 76",
+                    "stages": [{"stage_id": 17370765, "difficulty": 5}],
+                }
+            ],
+        }
+        mock_dokkandb.get_stage_boss_info.return_value = {
+            "event_id": 1737,
+            "stage_id": 17370765,
+            "event_name": "Ultimate Red Zone",
+            "stage_name": "Pure Saiyans Edition Stage 6",
+            "difficulty": 5,
+            "phases": [
+                {
+                    "phase_index": 1,
+                    "atk": 620_000,
+                    "estimated_sa_damage": 2_170_000,
+                    "bosses": [
+                        {
+                            "name": "Broly",
+                            "card_id": 9116061,
+                            "element": 20,
+                            "type_name": "Extreme AGL",
+                            "categories": ["Pure Saiyans", "Movie Bosses"],
+                        }
+                    ],
+                }
+            ],
+        }
+
+        url_stage = resolve_stage_input(
+            "https://www.dokkandb.com/events/challenge/1737/17370765/",
+            dokkandb=mock_dokkandb,
+            cache_dir=tmp_path,
+        )
+        assert url_stage.stage_id == 17370765
+        assert mock_dokkandb.get_stage_boss_info.call_count == 1
+
+        mock_dokkandb.reset_mock()
+        for ref in (
+            "https://dokkandb.com/events/challenge/1737/17370765?tab=boss",
+            "1737/17370765",
+            "1737 : 17370765",
+            "1737/76",
+        ):
+            resolved = resolve_stage_input(ref, dokkandb=mock_dokkandb, cache_dir=tmp_path)
+            assert resolved.stage_id == 17370765
+        assert mock_dokkandb.get_stage_boss_info.call_count == 0
+
+
+class TestDeterministicModeAndTacticalNotes:
+    """Verifies zero-Ollama default execution and complete deterministic tactical guides."""
+
+    def test_default_teambuilder_and_endgame_make_zero_ollama_http_calls(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
+        from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+        from dokkan_eza_link_farmer.ai.models import AIConfig
+        from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+
+        _cards, stage, box_path, memory_path = test_box_and_stage
+        ai_client = DokkanAIClient(
+            config=AIConfig(enabled=True, base_url="http://localhost:11434/v1")
+        )
+
+        def win_first_try(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
+            snap = TurnSnapshot(
+                turn_number=3,
+                boss_phase_index=1,
+                boss_element=24,
+                boss_element_name="Extreme PHY",
+                boss_hp_percent=0.0,
+                player_hp_percent=85.0,
+                active_rotation=[current_team[0], current_team[1], current_team[2]],
+            )
+            return ("victory", snap, [])
+
+        with (
+            patch("requests.get", side_effect=AssertionError("HTTP GET forbidden")),
+            patch("requests.post", side_effect=AssertionError("HTTP POST forbidden")),
+            patch("dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True),
+        ):
+            tb = TeamBuilder(ai_client=ai_client)
+            rec, _shortlist = tb.select_best_team_for_boss(
+                candidate_pool=_cards,
+                boss_stage=stage,
+            )
+            assert len(rec.all_cards) == 6
+            assert "Piano Tattico Deterministico" in rec.tactical_analysis
+            assert rec.ai_reasoning is None
+
+            runner = EndgameRunner(
+                ai_client=ai_client,
+                user_box_path=box_path,
+                memory_path=memory_path,
+                boss_stage=stage,
+                max_attempts=3,
+                dry_run=True,
+                force_solve=True,
+                battle_simulator=win_first_try,
+            )
+            res = runner.run(stage)
+            assert res.success is True
+            assert runner.last_recommendation is not None
+            assert "Piano Tattico Deterministico" in runner.last_recommendation.tactical_analysis
+
+    def test_deterministic_tactical_notes_include_gimmicks_timers_and_matchup(self) -> None:
+        from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
+        from dokkan_eza_link_farmer.ai.models import RotationPair
+
+        lead = DokkanCard(
+            id=1,
+            name="Beast Lead",
+            element=13,
+            element_name="Super STR",
+            leader_skill="Pure Saiyans Ki +3 and HP, ATK & DEF +200%",
+            passive_skill="Guards all attacks; reduces damage received by 80%; DEF +250%",
+            links=["Prepared for Battle", "Fierce Battle"],
+            base_form=CardForm(
+                form_index=0,
+                form_name="Beast Lead",
+                passive_tags=PassiveTags(
+                    has_guard=True,
+                    is_guard_permanent=True,
+                    dr_base_percent=80,
+                    is_dr_permanent=True,
+                    slot1_viable=True,
+                ),
+            ),
+        )
+        friend = DokkanCard(
+            id=1,
+            name="Beast Lead",
+            element=13,
+            element_name="Super STR",
+            is_friend_leader=True,
+            leader_skill="Pure Saiyans Ki +3 and HP, ATK & DEF +200%",
+            passive_skill="Guards all attacks; reduces damage received by 80%; DEF +250%",
+            links=["Prepared for Battle", "Fierce Battle"],
+            base_form=CardForm(
+                form_index=0,
+                form_name="Beast Lead",
+                passive_tags=PassiveTags(
+                    has_guard=True,
+                    is_guard_permanent=True,
+                    dr_base_percent=80,
+                    is_dr_permanent=True,
+                    slot1_viable=True,
+                ),
+            ),
+        )
+        temp_tank = DokkanCard(
+            id=2,
+            name="Temp Guard Tank",
+            element=10,
+            element_name="Super AGL",
+            passive_skill="Guards all attacks for 3 turns from start of turn; DEF +200%",
+            links=["Prepared for Battle", "Fierce Battle"],
+            base_form=CardForm(
+                form_index=0,
+                form_name="Temp Guard Tank",
+                passive_tags=PassiveTags(
+                    has_guard=True,
+                    guard_turns_limit=3,
+                    is_guard_permanent=False,
+                    slot1_viable=True,
+                ),
+            ),
+        )
+        s2_a = DokkanCard(
+            id=3,
+            name="Partner A",
+            element=11,
+            element_name="Super TEQ",
+            links=["Prepared for Battle", "Fierce Battle"],
+        )
+        s2_b = DokkanCard(
+            id=4,
+            name="Partner B",
+            element=13,
+            element_name="Super STR",
+            links=["Prepared for Battle", "Fierce Battle"],
+        )
+        fl_int = DokkanCard(
+            id=5,
+            name="Fragile INT Floater",
+            element=12,
+            element_name="Super INT",
+        )
+        fl_str = DokkanCard(
+            id=6,
+            name="Floater STR",
+            element=13,
+            element_name="Super STR",
+        )
+
+        rot_a = RotationPair(
+            slot1=lead,
+            slot2=s2_a,
+            shared_links=["Prepared for Battle", "Fierce Battle"],
+            shared_ki_links=["Prepared for Battle"],
+            synergy_score=14.5,
+        )
+        rot_b = RotationPair(
+            slot1=temp_tank,
+            slot2=s2_b,
+            shared_links=["Prepared for Battle"],
+            shared_ki_links=["Prepared for Battle"],
+            synergy_score=9.0,
+        )
+        stage = BossStage(
+            stage_id=17370765,
+            event_id=1737,
+            event_name="Red Zone",
+            stage_name="Stage 76",
+            phases=[
+                BossPhase(phase_index=1, element=23, element_name="Extreme STR", locks_slots=True),
+                BossPhase(
+                    phase_index=2,
+                    element=21,
+                    element_name="Extreme TEQ",
+                    cancels_dodge=True,
+                    has_aoe=True,
+                ),
+                BossPhase(
+                    phase_index=3,
+                    element=24,
+                    element_name="Extreme PHY",
+                    atk=600_000,
+                    estimated_sa_damage=2_100_000,
+                    locks_slots=True,
+                ),
+            ],
+        )
+
+        guide = generate_deterministic_tactical_guide(
+            rot_a=rot_a,
+            rot_b=rot_b,
+            floaters=[fl_int, fl_str, friend],
+            leader=lead,
+            friend=friend,
+            boss_stage=stage,
+            language="it",
+        )
+        assert "Anchor S1=True" in guide
+        assert "syn=14.5" in guide
+        assert "Coercion / Lock Slot (Fasi 1, 3)" in guide
+        assert "Nullifica Evasione (Fasi 2)" in guide
+        assert "Attacchi AoE (Fasi 2)" in guide
+        assert "Guard (3T)" in guide
+        assert "svantaggio di tipo vs F3" in guide
