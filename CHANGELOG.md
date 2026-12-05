@@ -1,5 +1,18 @@
 # Changelog
 
+## [v2.4.0] - 2026-12-05
+
+### Added
+- **Dynamic DokkanDB Stage Resolver & Cache (`ai.boss_catalog`, `integrations.dokkandb_client`)**: Added URL, `event/stage`, and alias stage resolution with persistent disk cache, AoE Super Attack detection, and difficulty-scaled SA estimates.
+- **Deterministic CLI & Briefing (`__main__`, `ui.cli`, `ui.wizards`, `ai.formatters`)**: Added `--team`, `--with-llm`/`--ai-tactics`, and `--yes`/`-y` flags, compact 6+1 Rich team summary table, and deterministic tactical guide generation.
+- **SoT Defense & Coercion Safety (`ai.passive_parser`, `ai.solver`, `ai.synergy`)**: Added `extract_sot_def_percent`, `estimate_sot_defense`, multi-phase worst-case survival analysis, and boss coercion lock protection.
+
+### Changed
+- **Deterministic-First Team Builder (`ai.team_builder`, `ai.endgame.runner`, `core.bot_engine`)**: Switched `use_ai_advisor` and `generate_tactics` to opt-in (`False` by default) and removed the static `assets/config/boss_stages.json` catalog in favor of dynamic stage resolution and test fixtures.
+
+### Fixed
+- **Solver Generalization & Conditional DR (`ai.solver`, `ai.synergy`)**: Restored enemy-conditional DR matching, enforced orb-conditional Slot 1 guardrails, prevented leader selection inversions on self-EV, and preserved rotation stability under coercion.
+
 ## [v2.3.0] - 2026-12-05
 
 ### Added
