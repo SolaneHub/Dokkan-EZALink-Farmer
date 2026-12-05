@@ -6,6 +6,7 @@ import importlib.util
 import io
 import sys
 import time
+from typing import Any
 
 if sys.platform == "win32":
     with contextlib.suppress(Exception):
@@ -149,6 +150,30 @@ def main() -> None:
         help="Open AI Team Builder & Tactical Advisor",
     )
     parser.add_argument(
+        "--team",
+        type=str,
+        nargs="?",
+        const="",
+        default=None,
+        help="Run deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector",
+    )
+    parser.add_argument(
+        "--with-llm",
+        "--ai-tactics",
+        dest="with_llm",
+        action="store_true",
+        default=False,
+        help="Opt-in to local Ollama LLM advisor and tactical generation (default: 100%% deterministic)",
+    )
+    parser.add_argument(
+        "--yes",
+        "-y",
+        dest="auto_confirm",
+        action="store_true",
+        default=False,
+        help="Skip interactive confirmation and mission selection prompts",
+    )
+    parser.add_argument(
         "--ai-run",
         dest="ai_run",
         type=str,
@@ -214,6 +239,8 @@ def main() -> None:
         return
 
     engine = BotEngine(config_path=args.config)
+    if args.lang:
+        set_language(args.lang)
 
     if args.doctor:
         cli = TerminalCLI(engine)
@@ -325,6 +352,13 @@ def main() -> None:
                 or ("--force-solve" in (args.subcommand_args or []))
                 or ("--force" in (args.subcommand_args or []))
             )
+            is_with_llm = bool(
+                getattr(args, "with_llm", False)
+                or any(
+                    a in (args.subcommand_args or [])
+                    for a in ("--with-llm", "--ai-tactics", "--llm")
+                )
+            )
             if not is_dry:
                 try:
                     engine.connect()
@@ -332,12 +366,15 @@ def main() -> None:
                     print(f"[Warning] Device connection: {e}")
 
             cli = TerminalCLI(engine)
-            kwargs = {
+            kwargs: dict[str, Any] = {
                 "dry_run": is_dry,
                 "max_attempts": args.max_attempts,
             }
             if is_force:
                 kwargs["force_solve"] = True
+            if is_with_llm:
+                kwargs["use_ai_advisor"] = True
+                kwargs["generate_tactics"] = True
             cli.handle_ai_endgame_run(
                 stage_target,
                 **kwargs,
@@ -384,19 +421,28 @@ def main() -> None:
                 cli.monitor_task()
             return
 
-        if cmd in ("ai", "team") or args.ai is not None:
+        if cmd in ("ai", "team") or args.ai is not None or getattr(args, "team", None) is not None:
             cli = TerminalCLI(engine)
+            raw_ai_val = args.ai if args.ai is not None else getattr(args, "team", None)
             sub_args = (
                 list(args.subcommand_args)
                 if args.subcommand_args
-                else ([args.ai] if args.ai else [])
+                else ([raw_ai_val] if raw_ai_val else [])
             )
             if (
                 args.stage
                 and "--stage" not in sub_args
-                and not any(a.startswith("--stage=") for a in sub_args)
+                and not any(a.startswith(("--stage=", "-s=")) for a in sub_args)
             ):
                 sub_args.extend(["--stage", str(args.stage).strip()])
+            if getattr(args, "with_llm", False) and not any(
+                a in sub_args for a in ("--with-llm", "--ai-tactics", "--llm")
+            ):
+                sub_args.append("--with-llm")
+            if getattr(args, "auto_confirm", False) and not any(
+                a in sub_args for a in ("-y", "--yes")
+            ):
+                sub_args.append("-y")
             cli.handle_ai_interactive(sub_args)
             return
 

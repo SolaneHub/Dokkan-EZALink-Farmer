@@ -1090,13 +1090,18 @@ def ai_build_team_for_stage(
     console: Console,
     stage: Any,
     on_render: Callable[..., Any] | None = None,
+    use_ai_advisor: bool = False,
+    generate_tactics: bool = False,
+    prompt_missions: bool = True,
 ) -> None:
     """Solves and optimizes the best team against a specific Challenge BossStage using the AI Teambuilder."""
     with _ui_boundary(console):
         from dokkan_eza_link_farmer.ai.models import DokkanCard
 
         render_ai_stage_synthesis_header(stage, console=console)
-        mission_batch = prompt_stage_missions(stage, engine.dokkandb, console)
+        mission_batch = (
+            prompt_stage_missions(stage, engine.dokkandb, console) if prompt_missions else None
+        )
 
         candidate_pool = engine.team_builder.load_user_box()
         if len(candidate_pool) < 6:
@@ -1112,11 +1117,18 @@ def ai_build_team_for_stage(
                     candidate_pool=candidate_pool,
                     boss_stage=stage,
                     language=get_language(),
+                    use_ai_advisor=use_ai_advisor,
+                    generate_tactics=generate_tactics,
                     mission_batch=mission_batch,
                 )
         except Exception as e:
             console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
-            rec = engine.team_builder.build_team_plan(candidate_pool[:6], language=get_language())
+            rec = engine.team_builder.build_team_plan(
+                candidate_pool[:6],
+                language=get_language(),
+                generate_tactics=generate_tactics,
+                boss_stage=stage,
+            )
 
         (on_render or render_team_presentation)(
             rec,
@@ -1132,9 +1144,13 @@ def ai_build_team(
     on_build_for_stage: Callable[..., Any] | None = None,
     on_render: Callable[..., Any] | None = None,
     on_select_stage: Callable[..., Any] | None = None,
+    use_ai_advisor: bool = False,
+    generate_tactics: bool = False,
+    prompt_missions: bool = True,
 ) -> None:
-    """Builds an optimized team and gets Qwen/DeepSeek-R1 tactical breakdown."""
+    """Builds an optimized team and optional LLM/deterministic tactical breakdown."""
     with _ui_boundary(console):
+        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
         from dokkan_eza_link_farmer.ai.models import DokkanCard
 
         if not query:
@@ -1161,11 +1177,35 @@ def ai_build_team(
                     if on_build_for_stage is not None:
                         on_build_for_stage(stage)
                     else:
-                        ai_build_team_for_stage(engine, console, stage, on_render=on_render)
+                        ai_build_team_for_stage(
+                            engine,
+                            console,
+                            stage,
+                            on_render=on_render,
+                            use_ai_advisor=use_ai_advisor,
+                            generate_tactics=generate_tactics,
+                            prompt_missions=prompt_missions,
+                        )
                 return
 
             query = questionary.text(t("cli.ai.query_prompt")).ask()
             if not query:
+                return
+        else:
+            # Check if query directly references a DokkanDB URL, event/stage pair, or stage alias
+            resolved_stage = None
+            with contextlib.suppress(Exception):
+                resolved_stage = resolve_stage_input(query.strip(), dokkandb=engine.dokkandb)
+            if resolved_stage is not None:
+                ai_build_team_for_stage(
+                    engine,
+                    console,
+                    resolved_stage,
+                    on_render=on_render,
+                    use_ai_advisor=use_ai_advisor,
+                    generate_tactics=generate_tactics,
+                    prompt_missions=prompt_missions,
+                )
                 return
 
         console.print(f"[dim]{t('cli.ai.searching')}[/dim]")
@@ -1207,7 +1247,9 @@ def ai_build_team(
             sub_units.append(candidate_pool.pop(0))
 
         team_cards = [leader_card, *sub_units[:5]]
-        rec = engine.team_builder.build_team_plan(team_cards, language=get_language())
+        rec = engine.team_builder.build_team_plan(
+            team_cards, language=get_language(), generate_tactics=generate_tactics
+        )
         (on_render or render_team_presentation)(rec, title=f"🔄 {t('cli.ai.rotations_title')}")
 
 
@@ -1281,14 +1323,69 @@ def handle_ai_interactive(
     on_endgame: Callable[..., Any] | None = None,
     on_select_stage: Callable[[], Any] | None = None,
 ) -> None:
-    """Interactive AI Team Builder & Tactical Advisor (Qwen / DeepSeek-R1)."""
+    """Interactive AI Team Builder & Tactical Advisor (Deterministic by default, opt-in LLM)."""
     with _ui_boundary(console):
+        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
+
         args_raw = list(args) if args else []
         filtered = [a for a in args_raw if str(a).lower() not in ("--ai", "--team", "ai", "team")]
-        sub = (str(filtered[0]).lower() if filtered else "").strip()
-        query = " ".join(str(a) for a in filtered[1:]) if len(filtered) > 1 else ""
 
-        action = sub
+        with_llm = any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in filtered)
+        wants_missions = any(str(a).lower() == "--missions" for a in filtered)
+
+        explicit_stage: str | None = None
+        positional: list[str] = []
+        skip_next = False
+        for idx, raw_tok in enumerate(filtered):
+            if skip_next:
+                skip_next = False
+                continue
+            tok = str(raw_tok)
+            low_tok = tok.lower()
+            if low_tok in ("--stage", "-s") and idx + 1 < len(filtered):
+                explicit_stage = str(filtered[idx + 1]).strip()
+                skip_next = True
+            elif low_tok.startswith(("--stage=", "-s=")):
+                explicit_stage = tok.split("=", 1)[1].strip()
+            elif low_tok in ("--with-llm", "--ai-tactics", "--llm", "-y", "--yes", "--missions"):
+                continue
+            elif not tok.startswith("-"):
+                positional.append(tok)
+
+        known_actions = (
+            "status",
+            "check",
+            "partner",
+            "link",
+            "links",
+            "build",
+            "team",
+            "config",
+            "switch",
+            "run",
+            "endgame",
+            "ai-run",
+        )
+        sub = positional[0].lower().strip() if positional else ""
+        if sub in known_actions:
+            action = sub
+            remaining = positional[1:]
+            query = " ".join(remaining)
+        elif explicit_stage is not None:
+            action = "build"
+            remaining = positional
+            query = explicit_stage
+        elif positional:
+            # Direct positional stage ref (DokkanDB URL, event/stage, alias, ID) or card query
+            action = "build"
+            remaining = positional
+            explicit_stage = positional[0].strip()
+            query = " ".join(positional)
+        else:
+            action = ""
+            remaining = []
+            query = ""
+
         if not action:
             choices = [
                 questionary.Choice(title=t("cli.ai.opt_build"), value="build"),
@@ -1317,31 +1414,59 @@ def handle_ai_interactive(
             else:
                 ai_find_partners(engine, console, query=query)
         elif action in ("build", "team"):
-            if on_build is not None:
+            stage_ref = explicit_stage or (remaining[0].strip() if remaining else None)
+            if stage_ref:
+                resolved_stage = None
+                try:
+                    resolved_stage = resolve_stage_input(stage_ref, dokkandb=engine.dokkandb)
+                except Exception as exc:
+                    # Only fail hard if user explicitly passed --stage or URL / ev:st
+                    if "--stage" in [str(x).lower() for x in filtered] or any(
+                        token in stage_ref for token in ("dokkandb.com", "/", ":")
+                    ):
+                        console.print(
+                            f"[bold red]{t('cli.challenge.stage_not_found', stage=stage_ref)} ({exc})[/bold red]"
+                        )
+                        return
+
+                if resolved_stage is not None:
+
+                    def _render_resolved(rec: Any, **kw: Any) -> None:
+                        render_team_presentation(rec, console=console, **kw)
+
+                    ai_build_team_for_stage(
+                        engine,
+                        console,
+                        resolved_stage,
+                        on_render=_render_resolved,
+                        use_ai_advisor=with_llm,
+                        generate_tactics=with_llm,
+                        prompt_missions=wants_missions,
+                    )
+                    return
+
+            if on_build is not None and not with_llm:
                 on_build(query)
             else:
-                ai_build_team(engine, console, query=query)
+                ai_build_team(
+                    engine,
+                    console,
+                    query=query,
+                    on_select_stage=on_select_stage,
+                    use_ai_advisor=with_llm,
+                    generate_tactics=with_llm,
+                    prompt_missions=wants_missions or not stage_ref,
+                )
         elif action in ("config", "switch"):
             (on_config or (lambda: ai_configure_model(engine, console, on_status=on_status)))()
         elif action in ("run", "endgame", "ai-run"):
-            stage_target = None
-            skip_s = False
-            for idx, a in enumerate(filtered[1:], 1):
-                if skip_s:
-                    skip_s = False
-                    continue
-                low_a = str(a).lower()
-                if low_a in ("--stage", "-s") and idx + 1 < len(filtered):
-                    stage_target = filtered[idx + 1]
-                    skip_s = True
-                elif low_a.startswith(("--stage=", "-s=")):
-                    stage_target = a.split("=", 1)[1]
-                elif not a.startswith("-"):
-                    stage_target = a
-                    break
+            stage_target = explicit_stage or (remaining[0] if remaining else None)
             stage = (
                 stage_target
                 or (on_select_stage or (lambda: select_challenge_boss_stage(engine, console)))()
             )
             if stage and on_endgame:
-                on_endgame(stage)
+                if with_llm:
+                    on_endgame(stage, use_ai_advisor=True, generate_tactics=True)
+                else:
+                    on_endgame(stage)

@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import logging
+import os
 import sys
 import time
 from typing import TYPE_CHECKING, Any
@@ -42,7 +43,7 @@ def _get_flag_val(flags: list[str], *flag_names: str) -> str | None:
 def _resolve_boss_stage(
     dokkandb: Any, target_stage: Any, difficulty: int | str | None = None
 ) -> Any | None:
-    from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
+    from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
     from dokkan_eza_link_farmer.ai.models import BossStage
 
     if isinstance(target_stage, BossStage):
@@ -50,7 +51,7 @@ def _resolve_boss_stage(
     if target_stage is None:
         return None
     with contextlib.suppress(Exception):
-        return get_boss_stage(target_stage, dokkandb=dokkandb, difficulty=difficulty)
+        return resolve_stage_input(target_stage, dokkandb=dokkandb, difficulty=difficulty)
     query = str(target_stage).strip().lower()
     with contextlib.suppress(Exception):
         for ev in dokkandb.get_challenge_events(active_only=False):
@@ -93,7 +94,13 @@ class TerminalCLI:
 
     def __init__(self, engine: BotEngine, args: list[str] | None = None) -> None:
         self.engine = engine
-        self.console = Console()
+        cols_raw = os.environ.get("COLUMNS", "").strip()
+        if cols_raw.isdigit() and int(cols_raw) >= 40:
+            self.console = Console(width=int(cols_raw))
+        elif not sys.stdout.isatty():
+            self.console = Console(width=128)
+        else:
+            self.console = Console()
         self.cli_args = list(args) if args else []
 
         # Route bot logs into Rich console
@@ -168,19 +175,27 @@ class TerminalCLI:
                     if (
                         not a.startswith("-")
                         and a.lower() not in ("ai-run", "endgame", "ai_run")
-                        and (idx == 0 or f_list[idx - 1].lower() != "--max-attempts")
+                        and (
+                            idx == 0
+                            or f_list[idx - 1].lower() not in ("--max-attempts", "--stage", "-s")
+                        )
                     ):
                         target_stage = a
                         break
             max_att = (
                 int(m) if (m := _get_flag_val(f_list, "--max-attempts")) and m.isdigit() else None
             )
-            self.handle_ai_endgame_run(
-                target_stage=target_stage,
-                dry_run=any(f in ("--dry-run", "-d") for f in lows),
-                force_solve=any(f in ("--force-solve", "--force", "-f") for f in lows),
-                max_attempts=max_att,
-            )
+            with_llm = any(f in ("--with-llm", "--ai-tactics", "--llm") for f in lows)
+            run_kwargs: dict[str, Any] = {
+                "target_stage": target_stage,
+                "dry_run": any(f in ("--dry-run", "-d") for f in lows),
+                "force_solve": any(f in ("--force-solve", "--force", "-f") for f in lows),
+                "max_attempts": max_att,
+            }
+            if with_llm:
+                run_kwargs["use_ai_advisor"] = True
+                run_kwargs["generate_tactics"] = True
+            self.handle_ai_endgame_run(**run_kwargs)
             return True
 
         # 3. EZA Continuous Grinder
@@ -301,6 +316,8 @@ class TerminalCLI:
         dry_run: bool = False,
         force_solve: bool = False,
         max_attempts: int | None = None,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
     ) -> None:
         """Runs the autonomous AI Endgame Trial & Error loop on target stage."""
         stage = (
@@ -315,7 +332,11 @@ class TerminalCLI:
                 )
             return
 
-        mission_batch = self._prompt_stage_missions(stage)
+        skip_prompts = any(
+            str(a).lower() in ("-y", "--yes", "--no-missions")
+            for a in getattr(self, "cli_args", [])
+        )
+        mission_batch = None if skip_prompts else self._prompt_stage_missions(stage)
         briefing.render_endgame_header(
             stage,
             dry_run=dry_run,
@@ -329,6 +350,8 @@ class TerminalCLI:
             force_solve=force_solve,
             mission_batch=mission_batch,
             max_attempts=max_attempts,
+            use_ai_advisor=use_ai_advisor,
+            generate_tactics=generate_tactics,
         )
         briefing.render_endgame_result(res, console=self.console)
 
@@ -361,9 +384,21 @@ class TerminalCLI:
     def _prompt_stage_missions(self, stage: Any) -> Any | None:
         return wizards.prompt_stage_missions(stage, self.engine.dokkandb, self.console)
 
-    def _ai_build_team_for_stage(self, stage: Any) -> None:
+    def _ai_build_team_for_stage(
+        self,
+        stage: Any,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
+        prompt_missions: bool = True,
+    ) -> None:
         wizards.ai_build_team_for_stage(
-            self.engine, self.console, stage, on_render=self._render_team_presentation
+            self.engine,
+            self.console,
+            stage,
+            on_render=self._render_team_presentation,
+            use_ai_advisor=use_ai_advisor,
+            generate_tactics=generate_tactics,
+            prompt_missions=prompt_missions,
         )
 
     def _render_team_presentation(
@@ -584,11 +619,14 @@ class TerminalCLI:
                 elif not a.startswith("-"):
                     st = a
                     break
-            self.handle_ai_endgame_run(
-                st,
-                dry_run="--dry-run" in cmd_args or "-d" in cmd_args,
-                force_solve=any(a in cmd_args for a in ("--force-solve", "--force", "-f")),
-            )
+            endgame_kwargs: dict[str, Any] = {
+                "dry_run": "--dry-run" in cmd_args or "-d" in cmd_args,
+                "force_solve": any(a in cmd_args for a in ("--force-solve", "--force", "-f")),
+            }
+            if any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in cmd_args):
+                endgame_kwargs["use_ai_advisor"] = True
+                endgame_kwargs["generate_tactics"] = True
+            self.handle_ai_endgame_run(st, **endgame_kwargs)
         else:
             return False
         return True

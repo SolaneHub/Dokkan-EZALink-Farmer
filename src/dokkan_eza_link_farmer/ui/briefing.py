@@ -219,11 +219,22 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
     st_name = getattr(stage, "stage_name", "Stage")
     st_id = getattr(stage, "stage_id", "?")
 
+    worst_sa = max(
+        (
+            int(p.get("estimated_sa_damage", 0) or 0)
+            if isinstance(p, dict)
+            else int(getattr(p, "estimated_sa_damage", 0) or 0)
+            for p in raw_phases
+        ),
+        default=0,
+    )
+    sa_summary = f" | Worst SA: ~{worst_sa / 1_000_000:.2f}M" if worst_sa > 0 else ""
+
     c.print(
         Panel.fit(
             f"[bold cyan]{t('cli.briefing.ai_synthesis_for', name=ev_name)}[/bold cyan]\n"
             f"[bold yellow]{t('cli.briefing.stage_label')}[/bold yellow] {st_name} (ID: {st_id})\n"
-            f"[bold yellow]{t('cli.briefing.structure_label')}[/bold yellow] {battles_str} ({phases_text}){gimmicks_str}{stack_warn}\n"
+            f"[bold yellow]{t('cli.briefing.structure_label')}[/bold yellow] {battles_str} ({phases_text}){sa_summary}{gimmicks_str}{stack_warn}\n"
             f"[dim]{t('cli.briefing.consulting_solver')}[/dim]",
             border_style="cyan",
         )
@@ -264,10 +275,16 @@ def render_team_presentation(
             )
         )
 
-    # 1. 6-Card Team Summary Table with Dokkan Colors
+    # 1. 6+1 Team Summary Table with Dokkan Colors
     c.print(
         render_team_summary_table_rich(
-            rec.all_cards, rec.leader, boss_stage=getattr(rec, "boss_stage", None)
+            rec.all_cards,
+            rec.leader,
+            boss_stage=getattr(rec, "boss_stage", None),
+            friend_leader=getattr(rec, "friend_leader", None) if rec.all_cards else None,
+            rotation_a=getattr(rec, "rotation_a", None),
+            rotation_b=getattr(rec, "rotation_b", None),
+            floaters=getattr(rec, "floaters", None),
         )
     )
 
@@ -381,13 +398,15 @@ def render_team_presentation(
     all_team = getattr(rec, "all_cards", None)
 
     # Rotazione A
+    rot_a_ki = list(getattr(rec.rotation_a, "shared_ki_links", []) or [])
+    rot_a_links = list(getattr(rec.rotation_a, "shared_links", []) or [])
     t_team.add_row(
         t("cli.briefing.rotation_a"),
         f"[bold red]{t('cli.briefing.slot1_tank')}[/bold red]",
         _get_card_badge(rec.rotation_a.slot1, rec.leader, rec.friend_leader, is_floater=False),
         _get_card_tactical_role(rec.rotation_a.slot1, is_slot1=True, team=all_team),
-        f"🔗 {', '.join(rec.rotation_a.shared_links[:4])}"
-        if rec.rotation_a.shared_links
+        f"🔗 {', '.join(rot_a_links[:4])} (⚡ {len(rot_a_ki)} Ki)"
+        if rot_a_links
         else t("cli.briefing.main_defender"),
     )
     t_team.add_row(
@@ -395,23 +414,21 @@ def render_team_presentation(
         f"[bold yellow]{t('cli.briefing.slot2_dps')}[/bold yellow]",
         _get_card_badge(rec.rotation_a.slot2, rec.leader, rec.friend_leader, is_floater=False),
         _get_card_tactical_role(rec.rotation_a.slot2, is_slot1=False, team=all_team),
-        t(
-            "cli.briefing.synergy_summary",
-            score=f"{rec.rotation_a.synergy_score:.1f}",
-            count=len(rec.rotation_a.shared_links),
-        ),
+        f"link={len(rot_a_links)}, Ki={len(rot_a_ki)}, syn={rec.rotation_a.synergy_score:.1f}",
     )
 
     t_team.add_section()
 
     # Rotazione B
+    rot_b_ki = list(getattr(rec.rotation_b, "shared_ki_links", []) or [])
+    rot_b_links = list(getattr(rec.rotation_b, "shared_links", []) or [])
     t_team.add_row(
         t("cli.briefing.rotation_b"),
         f"[bold red]{t('cli.briefing.slot1_tank')}[/bold red]",
         _get_card_badge(rec.rotation_b.slot1, rec.leader, rec.friend_leader, is_floater=False),
         _get_card_tactical_role(rec.rotation_b.slot1, is_slot1=True, team=all_team),
-        f"🔗 {', '.join(rec.rotation_b.shared_links[:4])}"
-        if rec.rotation_b.shared_links
+        f"🔗 {', '.join(rot_b_links[:4])} (⚡ {len(rot_b_ki)} Ki)"
+        if rot_b_links
         else t("cli.briefing.main_defender"),
     )
     t_team.add_row(
@@ -419,11 +436,7 @@ def render_team_presentation(
         f"[bold yellow]{t('cli.briefing.slot2_dps')}[/bold yellow]",
         _get_card_badge(rec.rotation_b.slot2, rec.leader, rec.friend_leader, is_floater=False),
         _get_card_tactical_role(rec.rotation_b.slot2, is_slot1=False, team=all_team),
-        t(
-            "cli.briefing.synergy_summary",
-            score=f"{rec.rotation_b.synergy_score:.1f}",
-            count=len(rec.rotation_b.shared_links),
-        ),
+        f"link={len(rot_b_links)}, Ki={len(rot_b_ki)}, syn={rec.rotation_b.synergy_score:.1f}",
     )
 
     t_team.add_section()
