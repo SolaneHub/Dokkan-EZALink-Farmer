@@ -4,11 +4,13 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.boss_catalog import (
-    DEFAULT_BOSS_CATALOG_PATH,
-    get_boss_catalog_path,
+    DEFAULT_STAGE_CACHE_TTL_SECONDS,
+    LEGACY_STAGE_ALIASES,
     get_boss_stage,
+    get_stage_cache_dir,
     list_boss_stages,
     load_boss_catalog,
+    resolve_stage_input,
 )
 from dokkan_eza_link_farmer.ai.boss_models import (
     TYPE_NAMES,
@@ -136,9 +138,10 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
-    "DEFAULT_BOSS_CATALOG_PATH",
     "DEFAULT_BOX_SCAN_LOG_PATH",
     "DEFAULT_MEMORY_CACHE_PATH",
+    "DEFAULT_STAGE_CACHE_TTL_SECONDS",
+    "LEGACY_STAGE_ALIASES",
     "TYPE_NAMES",
     "AIConfig",
     "AIModelFamily",
@@ -186,8 +189,8 @@ __all__ = [
     "calculate_damage_taken",
     "create_failure_report",
     "endgame",
-    "get_boss_catalog_path",
     "get_boss_stage",
+    "get_stage_cache_dir",
     "infer_boss_categories_from_name",
     "is_debug_telemetry_enabled",
     "list_boss_stages",
@@ -196,5 +199,6 @@ __all__ = [
     "parse_leader_spec",
     "parse_passive_tags",
     "parse_sa_tags",
+    "resolve_stage_input",
     "set_debug_telemetry",
 ]
