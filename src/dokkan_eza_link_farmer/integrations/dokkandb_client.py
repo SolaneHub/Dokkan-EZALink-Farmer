@@ -711,13 +711,25 @@ class DokkanDBClient:
 
         for cid in all_card_ids:
             card = cards_map.get(cid)
-            if card and not card.get("category_names") and not card.get("categories"):
+            if card and (
+                (not card.get("category_names") and not card.get("categories"))
+                or not card.get("special_descriptions")
+            ):
                 try:
                     full_card: Any = self.get_card(cid, region=region)
                     if full_card and isinstance(full_card, dict):
-                        card["category_names"] = full_card.get("category_names") or []
-                        card["category_ids"] = full_card.get("category_ids") or []
-                        card["categories"] = full_card.get("category_names") or []
+                        if not card.get("category_names") and not card.get("categories"):
+                            card["category_names"] = full_card.get("category_names") or []
+                            card["category_ids"] = full_card.get("category_ids") or []
+                            card["categories"] = full_card.get("category_names") or []
+                        if not card.get("special_descriptions"):
+                            card["special_descriptions"] = (
+                                full_card.get("special_descriptions") or []
+                            )
+                        if not card.get("special_descriptions_eza"):
+                            card["special_descriptions_eza"] = (
+                                full_card.get("special_descriptions_eza") or []
+                            )
                 except Exception:
                     pass
 
@@ -769,6 +781,42 @@ class DokkanDBClient:
                         b_cats = infer_boss_categories_from_name(card.get("name", ""))
                     b_class = "Extreme" if elem >= 20 else ("Super" if elem >= 10 else "")
 
+                    boss_mechanics = [
+                        {
+                            "id": s.get("id"),
+                            "name": s.get("name"),
+                            "description": s.get("description") or s.get("effect", ""),
+                        }
+                        for s in skills
+                        if s.get("name")
+                    ]
+                    sa_descs = list(card.get("special_descriptions") or []) + list(
+                        card.get("special_descriptions_eza") or []
+                    )
+                    already_has_aoe = any(
+                        any(
+                            tok in f"{m.get('name', '')} {m.get('description', '')}".lower()
+                            for tok in ("all enemies", "all targets", "entire party", "aoe")
+                        )
+                        for m in boss_mechanics
+                    )
+                    if not already_has_aoe:
+                        for sa_desc in sa_descs:
+                            sa_clean = " ".join(str(sa_desc or "").split())
+                            sa_low = sa_clean.lower()
+                            if any(
+                                tok in sa_low
+                                for tok in ("all enemies", "all targets", "entire party", "aoe")
+                            ):
+                                boss_mechanics.append(
+                                    {
+                                        "id": 0,
+                                        "name": "AoE Super Attack",
+                                        "description": sa_clean,
+                                    }
+                                )
+                                break
+
                     bosses.append(
                         {
                             "name": card.get("name", "Unknown Boss"),
@@ -785,15 +833,7 @@ class DokkanDBClient:
                             "categories": b_cats,
                             "category_ids": card.get("category_ids") or [],
                             "card_class": b_class,
-                            "mechanics": [
-                                {
-                                    "id": s.get("id"),
-                                    "name": s.get("name"),
-                                    "description": s.get("description") or s.get("effect", ""),
-                                }
-                                for s in skills
-                                if s.get("name")
-                            ],
+                            "mechanics": boss_mechanics,
                         }
                     )
 
@@ -808,6 +848,16 @@ class DokkanDBClient:
                 else:
                     phase_element_name = ""
 
+                stage_diff = int(stage_data.get("difficulty") or 1)
+                if phase_atk <= 0:
+                    est_sa_damage = 0
+                elif stage_diff >= 5 or phase_atk >= 1_000_000:
+                    est_sa_damage = int(phase_atk * 3.5)
+                elif stage_diff >= 4 or phase_atk >= 600_000:
+                    est_sa_damage = int(phase_atk * 3.2)
+                else:
+                    est_sa_damage = int(phase_atk * 2.5)
+
                 phase_entry: dict[str, Any] = {
                     "phase_index": total_phase_index,
                     "phase": total_phase_index,
@@ -820,7 +870,7 @@ class DokkanDBClient:
                     "atk": phase_atk,
                     "def_stat": phase_def,
                     "actions_per_turn": phase_actions,
-                    "estimated_sa_damage": int(phase_atk * 2.5) if phase_atk > 0 else 0,
+                    "estimated_sa_damage": est_sa_damage,
                     "bosses": bosses,
                 }
                 summary["phases"].append(phase_entry)
