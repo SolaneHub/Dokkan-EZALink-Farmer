@@ -1,5 +1,5 @@
 import os
-from typing import Any
+from typing import Any, ClassVar
 
 import cv2
 import numpy as np
@@ -10,19 +10,23 @@ from dokkan_eza_link_farmer.core.system_tools import get_resource_path
 class Vision:
     """Handles Computer Vision, template matching, and UI element detection for Dokkan."""
 
-    def __init__(self, template_dir: str = "templates/glb", default_threshold: float = 0.78):
+    def __init__(
+        self, template_dir: str = "templates/glb", default_threshold: float = 0.78
+    ) -> None:
         self.template_dir = (
             template_dir if os.path.isabs(template_dir) else get_resource_path(template_dir)
         )
         self.default_threshold = default_threshold
         self._template_cache: dict[str, np.ndarray | None] = {}
+        self._template_small_cache: dict[str, np.ndarray | None] = {}
         self._template_map: dict[str, str] = {}
         os.makedirs(self.template_dir, exist_ok=True)
         self.refresh_template_index()
 
-    def refresh_template_index(self):
+    def refresh_template_index(self) -> None:
         """Scans the template directory recursively and maps template names to file paths."""
         self._template_map.clear()
+        self._template_small_cache.clear()
         if not os.path.exists(self.template_dir):
             return
 
@@ -98,7 +102,7 @@ class Vision:
 
     # Prior vertical regions of interest (ymin_ratio, ymax_ratio) for common templates
     # to avoid scanning unnecessary parts of tall mobile screens (e.g. 1080x2400)
-    TEMPLATE_VERTICAL_ROIS: dict[str, tuple[float, float]] = {
+    TEMPLATE_VERTICAL_ROIS: ClassVar[dict[str, tuple[float, float]]] = {
         "button_start": (0.60, 0.98),
         "button_confirm_formation": (0.50, 0.98),
         "button_deck_remove_all": (0.15, 0.45),
@@ -111,24 +115,32 @@ class Vision:
         "button_attempt_again": (0.60, 0.95),
         "button_cancel": (0.45, 0.85),
         "button_close": (0.45, 0.85),
+        "button_back_green": (0.70, 0.98),
         "button_dont_send": (0.50, 0.85),
         "popup_friend_request": (0.20, 0.50),
-        "popup_stamina_empty": (0.25, 0.55),
-        "header_restore_sta": (0.25, 0.55),
-        "button_use_meat": (0.40, 0.80),
+        "popup_stamina_empty": (0.18, 0.55),
+        "header_restore_sta": (0.18, 0.45),
+        "header_select_sta_item": (0.20, 0.45),
+        "button_use_meat": (0.40, 0.70),
+        "button_change_sta_item": (0.35, 0.55),
+        "button_meat_minus": (0.45, 0.62),
+        "button_meat_plus": (0.45, 0.62),
+        "icon_meat_s": (0.35, 0.60),
+        "icon_meat_m": (0.35, 0.60),
+        "icon_meat_l": (0.35, 0.60),
         "popup_game_over": (0.25, 0.60),
         "header_character_list": (0.05, 0.25),
         "header_team_formation": (0.05, 0.25),
         "header_clear": (0.10, 0.40),
         "header_rewards": (0.10, 0.40),
         "header_select_friend": (0.05, 0.25),
-        "button_friend_refresh": (0.10, 0.35),
-        "button_friend_auto": (0.10, 0.35),
+        "button_friend_refresh": (0.10, 0.75),
+        "button_friend_auto": (0.10, 0.75),
         "diff_super": (0.25, 0.65),
         "diff_z_hard": (0.30, 0.70),
         "diff_super2": (0.20, 0.60),
         "stage_saiyan_training": (0.20, 0.55),
-        "button_boost_off": (0.45, 0.75),
+        "button_boost_off": (0.45, 0.95),
         "button_battle_menu": (0.0, 0.20),
         "button_auto_battle": (0.0, 0.20),
         "battle_auto_on": (0.0, 0.20),
@@ -136,12 +148,12 @@ class Vision:
         "button_item": (0.75, 1.0),
         "battle_speed_2x": (0.75, 1.0),
         "battle_speed_1x": (0.75, 1.0),
-        "btn_auto_map_off": (0.05, 0.25),
-        "btn_auto_map_on": (0.05, 0.25),
-        "btn_auto_battle_off": (0.05, 0.25),
-        "btn_auto_battle_on": (0.05, 0.25),
-        "map_auto_on": (0.05, 0.25),
-        "map_auto_off": (0.05, 0.25),
+        "btn_auto_map_off": (0.78, 0.96),
+        "btn_auto_map_on": (0.78, 0.96),
+        "btn_auto_battle_off": (0.78, 0.96),
+        "btn_auto_battle_on": (0.78, 0.96),
+        "map_auto_on": (0.78, 0.96),
+        "map_auto_off": (0.78, 0.96),
         "button_eza_battle_info": (0.60, 0.95),
         "button_eza_select_lv": (0.60, 0.95),
         "button_eza_fight": (0.70, 0.98),
@@ -195,6 +207,65 @@ class Vision:
                 y_offset = y1
 
         curr_h, curr_w = search_img.shape[:2]
+
+        # 0. Fast downscaled pyramid candidate check on large frames (< 15ms)
+        if curr_h >= 240 and curr_w >= 400 and t_w >= 30 and t_h >= 30:
+            if clean_name not in self._template_small_cache:
+                self._template_small_cache[clean_name] = cv2.resize(
+                    template, (t_w // 2, t_h // 2), interpolation=cv2.INTER_LINEAR
+                )
+            tmpl_s = self._template_small_cache[clean_name]
+            if (
+                tmpl_s is not None
+                and tmpl_s.shape[0] <= curr_h // 2
+                and tmpl_s.shape[1] <= curr_w // 2
+            ):
+                img_s = cv2.resize(
+                    search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
+                )
+                res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                _, max_s, _, loc_s = cv2.minMaxLoc(res_s)
+                if max_s >= thresh - 0.20:
+                    cand_x = loc_s[0] * 2
+                    cand_y = loc_s[1] * 2
+                    pad = 16
+                    sub_x1 = max(0, cand_x - pad)
+                    sub_y1 = max(0, cand_y - pad)
+                    sub_x2 = min(curr_w, cand_x + t_w + pad)
+                    sub_y2 = min(curr_h, cand_y + t_h + pad)
+                    patch = search_img[sub_y1:sub_y2, sub_x1:sub_x2]
+                    if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
+                        res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
+                        _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
+                        if max_val >= thresh:
+                            center_x = sub_x1 + max_loc[0] + t_w // 2
+                            center_y = sub_y1 + y_offset + max_loc[1] + t_h // 2
+                            return (int(center_x), int(center_y), float(max_val))
+                elif y_offset > 0 and s_h >= 240 and s_w >= 400:
+                    img_s_full = cv2.resize(
+                        screen, (s_w // 2, s_h // 2), interpolation=cv2.INTER_LINEAR
+                    )
+                    res_s_full = cv2.matchTemplate(img_s_full, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                    _, max_s_full, _, loc_s_full = cv2.minMaxLoc(res_s_full)
+                    if max_s_full >= thresh - 0.20:
+                        cand_x = loc_s_full[0] * 2
+                        cand_y = loc_s_full[1] * 2
+                        pad = 16
+                        sub_x1 = max(0, cand_x - pad)
+                        sub_y1 = max(0, cand_y - pad)
+                        sub_x2 = min(s_w, cand_x + t_w + pad)
+                        sub_y2 = min(s_h, cand_y + t_h + pad)
+                        patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
+                        if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
+                            res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
+                            _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
+                            if max_val >= thresh:
+                                center_x = sub_x1 + max_loc[0] + t_w // 2
+                                center_y = sub_y1 + max_loc[1] + t_h // 2
+                                return (int(center_x), int(center_y), float(max_val))
+                    return None
+                else:
+                    return None
 
         # 1. Check 1.0 scale first for instant matching on native resolution
         if t_w <= curr_w and t_h <= curr_h:
@@ -281,9 +352,10 @@ class Vision:
         res = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
         loc = np.where(res >= threshold)
 
-        candidates = []
-        for pt in zip(*loc[::-1], strict=False):
-            candidates.append((pt[0] + t_w // 2, pt[1] + t_h // 2, float(res[pt[1], pt[0]])))
+        candidates: list[tuple[int, int, float]] = [
+            (pt[0] + t_w // 2, pt[1] + t_h // 2, float(res[pt[1], pt[0]]))
+            for pt in zip(*loc[::-1], strict=False)
+        ]
 
         if not candidates:
             return []
@@ -330,12 +402,35 @@ class Vision:
                 search_img = screen[y1:y2, :]
                 y_offset = y1
 
+        curr_h, curr_w = search_img.shape[:2]
+        if curr_h >= 240 and curr_w >= 400:
+            if "button_ok" not in self._template_small_cache:
+                self._template_small_cache["button_ok"] = cv2.resize(
+                    template,
+                    (template.shape[1] // 2, template.shape[0] // 2),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            tmpl_s = self._template_small_cache["button_ok"]
+            if (
+                tmpl_s is not None
+                and tmpl_s.shape[0] <= curr_h // 2
+                and tmpl_s.shape[1] <= curr_w // 2
+            ):
+                img_s = cv2.resize(
+                    search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
+                )
+                res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                _, max_s, _, _ = cv2.minMaxLoc(res_s)
+                if max_s < threshold - 0.20:
+                    return None
+
         res = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
         loc = np.where(res >= threshold)
 
-        candidates = []
-        for pt in zip(*loc[::-1], strict=False):
-            candidates.append((pt[0], pt[1] + y_offset, float(res[pt[1], pt[0]])))
+        candidates: list[tuple[int, int, float]] = [
+            (pt[0], pt[1] + y_offset, float(res[pt[1], pt[0]]))
+            for pt in zip(*loc[::-1], strict=False)
+        ]
 
         if not candidates:
             return None
@@ -343,7 +438,7 @@ class Vision:
         # Sort candidates descending by confidence so true peaks are chosen first (proper NMS)
         candidates.sort(key=lambda c: c[2], reverse=True)
 
-        matches = []
+        matches: list[tuple[int, int, float]] = []
         for pt_x, pt_y, conf in candidates:
             cx = pt_x + template.shape[1] // 2
             cy = pt_y + template.shape[0] // 2
@@ -370,7 +465,9 @@ class Vision:
         best = matches[0]
         return (int(best[0]), int(best[1]), float(best[2]))
 
-    def find_attempt_again_button(self, screen: np.ndarray) -> tuple[int, int] | None:
+    def find_attempt_again_button(
+        self, screen: np.ndarray, ok_match: tuple[int, int, float] | tuple[int, int] | None = None
+    ) -> tuple[int, int] | None:
         """
         Detects the 'Attempt Again' button on the stage results / clear screen.
         Checks:
@@ -388,13 +485,14 @@ class Vision:
 
         # 2. Bottom OK geometry fallback
         s_h, s_w = screen.shape[:2]
-        ok_match = self.find_ok_button(screen)
+        if ok_match is None:
+            ok_match = self.find_ok_button(screen)
         if ok_match:
             ok_x, ok_y = ok_match[0], ok_match[1]
             if (ok_y / s_h) > 0.75:
                 if (ok_x / s_w) > 0.58:
                     return (int(s_w * 0.28), ok_y)
-                elif (ok_x / s_w) < 0.42:
+                if (ok_x / s_w) < 0.42:
                     return (int(s_w * 0.72), ok_y)
 
         return None
@@ -509,8 +607,8 @@ class Vision:
 
     def find_banner_on_screen(
         self,
-        screen: np.ndarray,
-        banner_img: np.ndarray,
+        screen: np.ndarray | None,
+        banner_img: np.ndarray | None,
         threshold: float = 0.72,
         scales: list[float] | None = None,
     ) -> tuple[int, int, float] | None:
@@ -642,13 +740,15 @@ class Vision:
 
     def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
         """
-        Scans the character box screen for active team slot badges (1 to 6).
+        Scans the character box grid (upper ~14%..70% of screen) for active team slot badges (1 to 6).
         Returns a list of integer slot numbers (1..6) that are currently visible on cards in the box.
         """
+        h = screen.shape[0]
+        box_roi = screen[int(h * 0.14) : int(h * 0.70), :] if h >= 800 else screen
         found_slots: list[int] = []
         for slot in range(1, 7):
             tmpl = f"badge_team_slot_{slot}"
-            m = self.find_template(screen, tmpl, threshold=0.85)
+            m = self.find_template(box_roi, tmpl, threshold=0.92)
             if m:
                 found_slots.append(slot)
         return found_slots
@@ -743,14 +843,14 @@ class Vision:
 
     def is_filter_ur_selected(self, screen: np.ndarray) -> bool:
         """Checks if 'UR' rarity filter button is currently selected in the Filter dialog."""
-        h, w = screen.shape[:2]
+        _h, w = screen.shape[:2]
         x_min, x_max = int(w * 0.58), int(w * 0.78)
         roi = screen[:, x_min:x_max]
         return self.find_template(roi, "btn_ur_selected", threshold=0.85) is not None
 
     def is_filter_lr_selected(self, screen: np.ndarray) -> bool:
         """Checks if 'LR' rarity filter button is currently selected in the Filter dialog."""
-        h, w = screen.shape[:2]
+        _h, w = screen.shape[:2]
         x_min, x_max = int(w * 0.77), int(w * 0.99)
         roi = screen[:, x_min:x_max]
         return self.find_template(roi, "btn_lr_selected", threshold=0.85) is not None
@@ -831,24 +931,81 @@ class Vision:
                     return coords
         return coords
 
+    def _is_auto_toggle_green(
+        self, screen: np.ndarray, cx: int, cy: int, template_name: str
+    ) -> bool:
+        """
+        Checks whether the matched Auto Map / Auto Battle button patch is visually green (ON),
+        including dimmed green during battle animations/overlays.
+        Prevents TM_CCOEFF_NORMED false positives from toggling an active green button OFF.
+        """
+        tmpl = self.load_template(template_name)
+        t_h, t_w = tmpl.shape[:2] if tmpl is not None else (60, 110)
+        s_h, s_w = screen.shape[:2]
+        x1 = max(0, cx - t_w // 2)
+        y1 = max(0, cy - t_h // 2)
+        x2 = min(s_w, x1 + t_w)
+        y2 = min(s_h, y1 + t_h)
+        patch = screen[y1:y2, x1:x2]
+        if patch.size == 0:
+            return False
+        # Inspect inner 60% of the button to exclude the dark-green HUD background in the corners
+        ph, pw = patch.shape[:2]
+        inner = patch[
+            int(ph * 0.20) : max(int(ph * 0.80), 1), int(pw * 0.20) : max(int(pw * 0.80), 1)
+        ]
+        if inner.size == 0:
+            inner = patch
+        hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
+        # Green hue [35..88], saturated (>= 70), allowing dark/dimmed value (>= 15)
+        green_mask = (
+            (hsv[:, :, 0] >= 35)
+            & (hsv[:, :, 0] <= 88)
+            & (hsv[:, :, 1] >= 70)
+            & (hsv[:, :, 2] >= 15)
+        )
+        return float(green_mask.mean()) >= 0.25
+
+    def _find_auto_toggle_off(
+        self, screen: np.ndarray, off_template: str, on_template: str
+    ) -> tuple[int, int] | None:
+        """
+        Returns (x, y) only when the toggle is genuinely OFF (grey):
+        - off_template matches >= 0.82
+        - on_template does not match competitively at the same position
+        - the matched patch is NOT green (even if dimmed)
+        """
+        off_m = self.find_template(screen, off_template, threshold=0.82)
+        if not off_m:
+            return None
+
+        on_m = self.find_template(screen, on_template, threshold=0.72)
+        if on_m is not None:
+            same_spot = abs(on_m[0] - off_m[0]) <= 40 and abs(on_m[1] - off_m[1]) <= 40
+            if same_spot and on_m[2] >= off_m[2] - 0.05:
+                return None
+
+        if self._is_auto_toggle_green(screen, off_m[0], off_m[1], off_template):
+            return None
+
+        return (off_m[0], off_m[1])
+
     def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Returns (x, y) coordinates of the Auto Map button if it is currently OFF (grey), else None."""
-        m = self.find_template(screen, "btn_auto_map_off", threshold=0.82)
-        return (m[0], m[1]) if m else None
+        return self._find_auto_toggle_off(screen, "btn_auto_map_off", "btn_auto_map_on")
 
     def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Returns (x, y) coordinates of the Auto Battle button if it is currently OFF (grey), else None."""
-        m = self.find_template(screen, "btn_auto_battle_off", threshold=0.82)
-        return (m[0], m[1]) if m else None
+        return self._find_auto_toggle_off(screen, "btn_auto_battle_off", "btn_auto_battle_on")
 
     def find_auto_map_on(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Returns (x, y) coordinates of the Auto Map button if it is currently ON (green), else None."""
-        m = self.find_template(screen, "btn_auto_map_on", threshold=0.82)
+        m = self.find_template(screen, "btn_auto_map_on", threshold=0.80)
         return (m[0], m[1]) if m else None
 
     def find_auto_battle_on(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Returns (x, y) coordinates of the Auto Battle button if it is currently ON (green), else None."""
-        m = self.find_template(screen, "btn_auto_battle_on", threshold=0.82)
+        m = self.find_template(screen, "btn_auto_battle_on", threshold=0.80)
         return (m[0], m[1]) if m else None
 
     def has_auto_controls(self, screen: np.ndarray) -> bool:

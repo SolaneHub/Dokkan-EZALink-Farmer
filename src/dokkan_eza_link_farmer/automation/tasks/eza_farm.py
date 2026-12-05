@@ -33,7 +33,7 @@ class EZAFarmTask(BaseTask):
         target_eza: dict[str, Any] | None = None,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
-    ):
+    ) -> None:
         super().__init__(adb, vision, config, on_status, on_run_complete)
         self.target_level = target_level
         self.target_eza = target_eza
@@ -45,7 +45,7 @@ class EZAFarmTask(BaseTask):
                 self.target_eza["banner_local_path"], cv2.IMREAD_UNCHANGED
             )
 
-    def _record_victory(self):
+    def _record_victory(self) -> None:
         """Records cleared stage and calculates estimated Zeni earnings."""
         self.runs_completed += 1
         self.platinum_statues_earned += 1
@@ -60,7 +60,7 @@ class EZAFarmTask(BaseTask):
         )
         self.on_run_complete(self.runs_completed, self.target_level)
 
-    def scroll_to_bottom(self, max_flings: int = 15):
+    def scroll_to_bottom(self, max_flings: int = 15) -> None:
         """Fling-scrolls rapidly until reaching the very bottom of the Z-Battle list."""
         self.log(t("tasks.eza.scrolling_to_bottom"))
         prev_screen = None
@@ -193,7 +193,7 @@ class EZAFarmTask(BaseTask):
                 screen, self._target_banner_img, threshold=0.72
             )
             if match:
-                cx, cy, conf = match
+                _cx, cy, conf = match
                 self.log(t("tasks.eza.target_banner_found", name=target_name, conf=f"{conf:.2f}"))
                 # Tap safely within the banner vertical bounds
                 tap_x = int(w * 0.50)
@@ -227,7 +227,7 @@ class EZAFarmTask(BaseTask):
         self.log(t("tasks.eza.target_banner_not_found", name=target_name))
         return False
 
-    def run(self):
+    def run(self) -> None:
         """Main EZA loop."""
         self.is_running = True
         self.runs_completed = 0

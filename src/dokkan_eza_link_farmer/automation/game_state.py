@@ -35,7 +35,7 @@ class GameState(enum.Enum):
 class StateDetector:
     """Detects current screen state in Dokkan Battle."""
 
-    def __init__(self, vision: Vision):
+    def __init__(self, vision: Vision) -> None:
         self.vision = vision
 
     def detect(self, screen: np.ndarray) -> tuple[GameState, dict[str, Any]]:
@@ -78,14 +78,19 @@ class StateDetector:
         if dont_send_match or self.vision.find_template(screen, "popup_friend_request"):
             return (GameState.FRIEND_REQUEST, meta)
 
-        # 3. Stamina Empty Popup
-        stamina_empty_match = self.vision.find_template(
-            screen, "popup_stamina_empty"
-        ) or self.vision.find_template(screen, "header_restore_sta")
+        # 3. Stamina Empty Popup (Restore STA choice, Item config, or Select STA-Restoring Item)
+        stamina_empty_match = (
+            self.vision.find_template(screen, "popup_stamina_empty")
+            or self.vision.find_template(screen, "header_restore_sta")
+            or self.vision.find_template(screen, "header_select_sta_item")
+        )
         meat_match = self.vision.find_template(screen, "button_use_meat")
-        if stamina_empty_match or meat_match:
+        change_meat_match = self.vision.find_template(screen, "button_change_sta_item")
+        if stamina_empty_match or meat_match or change_meat_match:
             if meat_match:
                 meta["meat_button"] = (meat_match[0], meat_match[1])
+            if change_meat_match:
+                meta["change_sta_item_button"] = (change_meat_match[0], change_meat_match[1])
             return (GameState.STAMINA_EMPTY, meta)
 
         # 4. Game Over Popup
@@ -115,6 +120,9 @@ class StateDetector:
         start_match = self.vision.find_template(screen, "button_start")
         if start_match:
             meta["start_button"] = (start_match[0], start_match[1])
+            refresh_btn = self.vision.find_template(screen, "button_friend_refresh", threshold=0.80)
+            if refresh_btn:
+                meta["friend_refresh_button"] = (refresh_btn[0], refresh_btn[1])
             edit_team = self.vision.find_template(screen, "button_edit_team")
             if edit_team:
                 meta["edit_team_button"] = (edit_team[0], edit_team[1])
@@ -124,13 +132,16 @@ class StateDetector:
             switch_disp = self.vision.find_template(screen, "button_switch_display")
             if switch_disp:
                 meta["switch_display_button"] = (switch_disp[0], switch_disp[1])
+            boost_off = self.vision.find_template(screen, "button_boost_off")
+            if boost_off:
+                meta["boost_off"] = (boost_off[0], boost_off[1])
             return (GameState.TEAM_CONFIRM, meta)
 
         # 6b. Team Edit Screen (Team Formation / Deck Editor)
         confirm_btn = self.vision.find_template(screen, "button_confirm_formation")
         deck_remove_all = self.vision.find_template(screen, "button_deck_remove_all")
         team_edit_match = (
-            self.vision.find_template(screen, "header_team_formation")
+            self.vision.find_template(screen, "header_team_formation", threshold=0.85)
             or self.vision.find_template(screen, "button_auto_formation")
             or confirm_btn
             or deck_remove_all
@@ -159,9 +170,9 @@ class StateDetector:
             return (GameState.CHARACTER_BOX, meta)
 
         # 6d. Stage Select Screen (Difficulty buttons, Stage Cards, or Boost toggle)
-        diff_super = self.vision.find_template(screen, "diff_super")
-        diff_z_hard = self.vision.find_template(screen, "diff_z_hard")
-        diff_super2 = self.vision.find_template(screen, "diff_super2")
+        diff_super = self.vision.find_template(screen, "diff_super", threshold=0.50)
+        diff_z_hard = self.vision.find_template(screen, "diff_z_hard", threshold=0.50)
+        diff_super2 = self.vision.find_template(screen, "diff_super2", threshold=0.50)
         saiyan_training = self.vision.find_template(screen, "stage_saiyan_training")
         stage_39_3 = self.vision.find_stage_area39_3(screen)
         stage_35_1 = self.vision.find_stage_area35_1(screen)
@@ -192,11 +203,17 @@ class StateDetector:
                 meta["boost_off"] = (boost_off[0], boost_off[1])
             return (GameState.STAGE_SELECT, meta)
 
-        # 6e. Quest Select Screen (Chapter Carousel, Chapter 6 Areas)
+        # 6e. Quest Select Screen (Chapter Carousel, Chapter 6 Areas, or Area Stage List)
         badge_39 = self.vision.find_badge_area_39(screen)
         badge_35 = self.vision.find_badge_area_35(screen)
         chapter_6 = self.vision.find_chapter_6(screen)
-        if badge_39 or badge_35 or chapter_6:
+        is_quest_area_list = (
+            back_green_match is not None
+            and back_green_match[1] < int(h * 0.88)
+            and not self.vision.find_template(screen, "tab_zbattle_inactive")
+            and not self.vision.find_template(screen, "tab_zbattle_active")
+        )
+        if badge_39 or badge_35 or chapter_6 or is_quest_area_list:
             if badge_39:
                 meta["badge_area_39"] = badge_39
             if badge_35:
@@ -218,7 +235,9 @@ class StateDetector:
         # 8. Battle Screen (Auto Battle toggle, Battle Menu, Item button, x2 Speed)
         battle_menu = self.vision.find_template(screen, "button_battle_menu", threshold=0.75)
         auto_battle = (
-            self.vision.find_template(screen, "button_auto_battle", threshold=0.75)
+            self.vision.find_template(screen, "btn_auto_battle_on", threshold=0.75)
+            or self.vision.find_template(screen, "btn_auto_battle_off", threshold=0.75)
+            or self.vision.find_template(screen, "button_auto_battle", threshold=0.75)
             or self.vision.find_template(screen, "battle_auto_on")
             or self.vision.find_template(screen, "battle_auto_off")
         )
@@ -236,8 +255,11 @@ class StateDetector:
             return (GameState.BATTLE_SCREEN, meta)
 
         # 9. Map / Quest Board Screen (Dice buttons 1, 2, 3 or Auto Map button)
-        auto_map = self.vision.find_template(screen, "map_auto_on") or self.vision.find_template(
-            screen, "map_auto_off"
+        auto_map = (
+            self.vision.find_template(screen, "btn_auto_map_on")
+            or self.vision.find_template(screen, "btn_auto_map_off")
+            or self.vision.find_template(screen, "map_auto_on")
+            or self.vision.find_template(screen, "map_auto_off")
         )
         if auto_map:
             meta["auto_map_button"] = (auto_map[0], auto_map[1])

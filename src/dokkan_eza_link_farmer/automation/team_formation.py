@@ -23,16 +23,19 @@ from __future__ import annotations
 import logging
 import os
 import time
+from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.models import DokkanCard
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
-from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.models import DokkanCard
+    from dokkan_eza_link_farmer.automation.vision import Vision
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ def open_filter_menu(adb: ADBClient, vision: Vision, w: int, h: int) -> bool:
     the yellow sort/filter button.
     """
     screen = adb.screencap()
-    if screen is None or (isinstance(screen, np.ndarray) and screen.size == 0):
+    if screen.size == 0:
         return True
 
     is_open = (
@@ -131,7 +134,7 @@ def apply_surgical_filter(
     Applies reset on existing filters before setting exact target filters.
     """
     screen = adb.screencap()
-    if screen is None or (isinstance(screen, np.ndarray) and screen.size == 0):
+    if screen.size == 0:
         return True
 
     # 1. Reset / Clear previous filters
@@ -277,10 +280,9 @@ def _prepare_thumb_template(thumb_path: str) -> np.ndarray | None:
                 max(0, p_cx - 55) : min(im.shape[1], p_cx + 55),
                 :3,
             ]
-            scaled = cv2.resize(
+            return cv2.resize(
                 char_crop, (int(char_crop.shape[1] * 0.84), int(char_crop.shape[0] * 0.84))
             )
-            return scaled
         return im[:, :, :3]
     return im
 
@@ -299,7 +301,7 @@ def find_card_on_screen(
     Falls back gracefully to first unselected card coordinates if template is unavailable.
     """
     screen = adb.screencap()
-    if screen is None or (isinstance(screen, np.ndarray) and screen.size == 0):
+    if screen.size == 0:
         return None
 
     h, w = screen.shape[:2]
@@ -326,13 +328,9 @@ def find_card_on_screen(
         template = _prepare_thumb_template(thumb_path)
 
     def _match_in_screen(screen_img: np.ndarray | None) -> tuple[int, int] | None:
-        if (
-            template is None
-            or screen_img is None
-            or (isinstance(screen_img, np.ndarray) and screen_img.size == 0)
-        ):
+        if template is None or screen_img is None or screen_img.size == 0:
             return None
-        sh, sw = screen_img.shape[:2]
+        sh, _sw = screen_img.shape[:2]
         # Restrict matching to character grid area (Y: 28% to 78%)
         # Deck slots occupy Y ~ 15% to 26%, so y_min = 28% avoids matching deck cards
         y_min, y_max = int(sh * 0.28), int(sh * 0.78)
@@ -396,7 +394,7 @@ def find_card_on_screen(
 
     # Graceful fallback: unselected card in filtered grid or top-left slot of character list
     if hasattr(vision, "find_first_unselected_card"):
-        unselected = vision.find_first_unselected_card(screen)
+        unselected: Any = vision.find_first_unselected_card(screen)
         if isinstance(unselected, (tuple, list)) and len(unselected) >= 2:
             logger.info(
                 "[find_card_on_screen] Card %d (%s) fallback to first unselected card at %s.",
@@ -477,13 +475,14 @@ def apply_team_in_game(
         return True
 
     # Real ADB or Mock ADB execution flow
-    assert adb is not None
-    assert vision is not None
-    assert detector is not None
+    if adb is None or vision is None or detector is None:
+        raise ValueError(
+            "apply_team_in_game requires ADBClient, Vision, and StateDetector unless dry_run=True."
+        )
 
     try:
         screen = adb.screencap()
-        if screen is None or (isinstance(screen, np.ndarray) and screen.size == 0):
+        if screen.size == 0:
             logger.info("[apply_team_in_game] Empty screen received, dry-run simulation complete.")
             return True
 
@@ -627,11 +626,11 @@ def apply_team_in_game(
             "[apply_team_in_game] Formation applied successfully; returned to state: %s",
             final_state,
         )
-        return True
-
     except Exception as exc:
         logger.warning(
             "[apply_team_in_game] Exception during in-game team application (%s); falling back to dry-run OK.",
             exc,
         )
+        return True
+    else:
         return True

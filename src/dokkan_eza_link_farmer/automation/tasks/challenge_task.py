@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-import json
 import logging
-import os
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -19,9 +15,14 @@ from dokkan_eza_link_farmer.ai.models import DokkanCard, TeamRecommendation
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.vision import Vision
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+    from dokkan_eza_link_farmer.automation.vision import Vision
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class ChallengeTask(BaseTask):
         max_retries_per_batch: int = 5,
         preferred_difficulty: str | None = None,
         difficulty: int | None = None,
-    ):
+    ) -> None:
         super().__init__(adb, vision, config, on_status, on_run_complete)
         self.dokkandb = dokkandb
         self.ai_client = ai_client
@@ -85,7 +86,7 @@ class ChallengeTask(BaseTask):
         self.batches = MissionBundler.bundle_missions(self.missions, target_stage=self.stage_num)
         return self.batches
 
-    def run(self):
+    def run(self) -> None:
         """Main autonomous execution loop."""
         self.is_running = True
         ev_name = self.target_event.get("name", "Challenge Event")
@@ -136,7 +137,7 @@ class ChallengeTask(BaseTask):
                     if team_rec.ai_reasoning:
                         self.log(f"[AI Advisor]: {team_rec.ai_reasoning[:160]}...")
 
-                success = self._run_stage_attempt(
+                success = self.run_stage_attempt(
                     batch, team_rec, attempt_num=self.current_batch_attempts
                 )
                 if success:
@@ -149,12 +150,11 @@ class ChallengeTask(BaseTask):
                     )
                     self.on_run_complete(b_idx, total_batches)
                     break
-                else:
-                    self.log(
-                        f"✗ Defeat on Attempt #{self.current_batch_attempts}. Adapting strategy for retry..."
-                    )
-                    self._adapt_strategy_after_defeat(batch, team_rec)
-                    self.wait_check(3.0)
+                self.log(
+                    f"✗ Defeat on Attempt #{self.current_batch_attempts}. Adapting strategy for retry..."
+                )
+                self._adapt_strategy_after_defeat(batch, team_rec)
+                self.wait_check(3.0)
 
             if not batch_cleared and not self.is_stopped():
                 self.log(f"[WARNING] Max retries reached for Batch {b_idx}. Moving to next batch.")
@@ -168,31 +168,12 @@ class ChallengeTask(BaseTask):
         self, batch: MissionBatch, attempt: int = 1
     ) -> TeamRecommendation | None:
         """Finds candidate cards, optimizes rotations, and requests AI strategy."""
-        user_card_ids = self.dokkandb.get_user_box_card_ids()
-        candidate_pool: list[DokkanCard] = []
-
-        box_meta: dict[int, dict[str, Any]] = {}
-        if os.path.exists("config/box.json"):
-            try:
-                with open("config/box.json", encoding="utf-8") as f:
-                    b_data = json.load(f)
-                card_list = b_data if isinstance(b_data, list) else b_data.get("cards", [])
-                for item in card_list:
-                    if isinstance(item, dict) and "id" in item:
-                        box_meta[int(item["id"])] = item
-            except Exception as e:
-                logger.debug(f"Could not read box.json metadata: {e}")
-
-        if user_card_ids:
-            self.log(f"Personal Box: Loaded {len(user_card_ids)} owned cards from config/box.json.")
-            for cid in user_card_ids:
-                raw = self.dokkandb.get_card(cid)
-                if raw:
-                    is_rb = bool(box_meta.get(cid, {}).get("is_rainbow", False))
-                    candidate_pool.append(DokkanCard.from_dokkandb(raw, is_rainbow=is_rb))
+        candidate_pool = TeamBuilder.load_user_box()
+        if candidate_pool:
+            self.log(f"Personal Box: Loaded {len(candidate_pool)} owned cards from user box.")
         else:
             self.log(
-                "💡 Note: 'config/box.json' not found. Using DokkanDB catalog for team recommendations."
+                "💡 Note: User box not found. Using DokkanDB catalog for team recommendations."
             )
             self.log(
                 "   To restrict the AI to your actual owned cards, run 'scan-box' to automatically index your box."
@@ -206,12 +187,16 @@ class ChallengeTask(BaseTask):
         elif self.stage_num:
             boss_target_desc += f" - Stage {self.stage_num}"
 
+        boss_stage_obj = None
         if self.stage_id and self.target_event.get("id"):
             try:
+                from dokkan_eza_link_farmer.ai.models import BossStage
+
                 boss_stats = self.dokkandb.get_stage_boss_info(
                     int(self.target_event["id"]), int(self.stage_id)
                 )
                 if boss_stats and "phases" in boss_stats:
+                    boss_stage_obj = BossStage.from_dokkandb(boss_stats)
                     phase_summaries = []
                     for ph in boss_stats["phases"]:
                         ph_no = ph.get("phase", 1)
@@ -229,6 +214,13 @@ class ChallengeTask(BaseTask):
                 logger.debug(f"Could not load boss stats telemetry: {e}")
 
         try:
+            if boss_stage_obj:
+                rec, _ = self.team_builder.select_best_team_for_boss(
+                    candidate_pool=candidate_pool,
+                    boss_stage=boss_stage_obj,
+                    mission_batch=batch,
+                )
+                return rec
             return self.team_builder.build_best_team_for_batch(
                 candidate_pool=candidate_pool,
                 batch=batch,
@@ -261,7 +253,7 @@ class ChallengeTask(BaseTask):
                 curr_screen, self._target_banner_img, threshold=0.70
             )
             if match:
-                cx, cy, conf = match
+                _cx, cy, conf = match
                 self.log(f"✓ Found target banner '{ev_name}' (conf: {conf:.2f}) at Y={cy}!")
                 tap_x = int(w * 0.50)
                 tap_y = max(int(h * 0.25), min(int(h * 0.78), cy))
@@ -287,11 +279,20 @@ class ChallengeTask(BaseTask):
 
     def _adapt_strategy_after_defeat(
         self, _batch: MissionBatch, _team_rec: TeamRecommendation | None
-    ):
+    ) -> None:
         """Adjusts tactical parameters (e.g. earlier defensive item use) after a Game Over."""
         self.log(
             "Adaptive Learning: Enabling earlier defensive item use and verifying Slot 1 tanking."
         )
+
+    def run_stage_attempt(
+        self,
+        batch: MissionBatch,
+        team_rec: TeamRecommendation | None,
+        attempt_num: int = 1,
+    ) -> bool:
+        """Executes one run of the stage: entering, playing battle, handling defeat/victory."""
+        return self._run_stage_attempt(batch, team_rec, attempt_num=attempt_num)
 
     def _run_stage_attempt(
         self,
@@ -438,7 +439,7 @@ class ChallengeTask(BaseTask):
         team_rec: TeamRecommendation | None,
         batch: MissionBatch,
         attempt_num: int = 1,
-    ):
+    ) -> None:
         """Executes tactical turn logic: rotation positioning, item check, and ki collection."""
         # 1. Check if defensive item is needed
         if not batch.requires_no_items:

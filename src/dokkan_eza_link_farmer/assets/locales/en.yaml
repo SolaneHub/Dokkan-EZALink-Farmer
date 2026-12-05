@@ -6,7 +6,7 @@ cli:
   banner_help_hint: "Type 'help' for available commands."
   prompt: "dokkan-farmer>"
   no_device_warning: "No Android device connected at startup ({error})."
-  no_device_connect_hint: "Connect your phone with USB Debugging enabled and type 'connect'."
+  no_device_connect_hint: "Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect' (or 'connect pair <ip:port> <code>')."
   exit_message: "Exiting bot... Goodbye!"
   unknown_command: "Unknown command: '{cmd}'. Type 'help' for the command list."
   unexpected_error: "Unexpected error: {error}"
@@ -319,6 +319,10 @@ tasks:
 
   base:
     friend_auto_assign: "Auto-assigning Friend supporter via Refresh button ({x}, {y})..."
+    friend_reset_confirm: "Friend reset: tapping auto-assign supporter on TEAM_CONFIRM ({x}, {y})..."
+    friend_select_first_card: "Selecting first supporter card in Friend Select list ({x}, {y})..."
+    boost_depleted_continue: "Boost charges depleted (0/3). Popup dismissed, continuing farming without boost."
+    stamina_no_meat_abort: "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
     mission_start: "Starting mission (START at {x}, {y})..."
     ok_clicked: "Tapped OK at ({x}, {y})..."
     close_clicked: "Tapped Close at ({x}, {y})..."
@@ -329,6 +333,8 @@ tasks:
     auto_controls_not_present: "ℹ️ Auto controls not present on screen: proceeding with manual advance..."
     stamina_depleted_abort: "Stamina depleted! Refill mode is disabled. Stopping bot."
     stamina_refill_meat: "Stamina depleted: using Aged Meat..."
+    stamina_meat_selected: "🥩 Homogeneous Aged Meat refill: {plan} [Session used -> S:{used_s}, M:{used_m}, L:{used_l}]"
+    stamina_no_meat_overflow: "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
 
   stage:
     screencap_error: "⚠️ Screencap error: {error}"

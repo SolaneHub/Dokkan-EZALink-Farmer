@@ -4,11 +4,9 @@ import contextlib
 import os
 import sys
 import threading
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cv2
-import numpy as np
 import yaml
 
 from dokkan_eza_link_farmer.ai import AIConfig, DokkanAIClient, TeamBuilder
@@ -25,11 +23,16 @@ from dokkan_eza_link_farmer.core.system_tools import ToolLocator, get_config_pat
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import numpy as np
+
 
 class EndgameRunnerTask(BaseTask):
     """Automation task wrapper executing an EndgameRunner instance in background."""
 
-    def __init__(self, runner: Any, engine: BotEngine):
+    def __init__(self, runner: Any, engine: BotEngine) -> None:
         super().__init__(engine.adb, engine.vision, engine.config, engine.emit_log, engine.emit_run)
         self.runner = runner
 
@@ -48,7 +51,7 @@ class EndgameRunnerTask(BaseTask):
 class BotEngine:
     """Central coordinator for Dokkan Battle automation."""
 
-    def __init__(self, config_path: str = "config/settings.yaml"):
+    def __init__(self, config_path: str = "config/settings.yaml") -> None:
         self.config_path = get_config_path(config_path)
         self.config = self.load_config()
 
@@ -86,7 +89,7 @@ class BotEngine:
                 return yaml.safe_load(f) or {}
         return {}
 
-    def save_config(self):
+    def save_config(self) -> None:
         """Saves current configuration to YAML file, ensuring directory exists."""
         target_path = self.config_path
         meipass = getattr(sys, "_MEIPASS", None)
@@ -99,21 +102,21 @@ class BotEngine:
         with open(target_path, "w", encoding="utf-8") as f:
             yaml.safe_dump(self.config, f)
 
-    def register_log_callback(self, cb: Callable[[str], None]):
+    def register_log_callback(self, cb: Callable[[str], None]) -> None:
         """Registers a callback for text log messages."""
         self.log_callbacks.append(cb)
 
-    def register_run_callback(self, cb: Callable[[int, int], None]):
+    def register_run_callback(self, cb: Callable[[int, int], None]) -> None:
         """Registers a callback for run completion counters."""
         self.run_callbacks.append(cb)
 
-    def emit_log(self, msg: str):
+    def emit_log(self, msg: str) -> None:
         """Dispatches log message to all registered listeners."""
         for cb in self.log_callbacks:
             with contextlib.suppress(Exception):
                 cb(msg)
 
-    def emit_run(self, curr: int, tot: int):
+    def emit_run(self, curr: int, tot: int) -> None:
         """Dispatches run progress to all registered listeners."""
         for cb in self.run_callbacks:
             with contextlib.suppress(Exception):
@@ -121,20 +124,15 @@ class BotEngine:
 
     def connect(self, serial: str | None = None) -> str:
         """Connects to a specific Android device or auto-detects first available."""
-        if serial:
-            self.adb.serial = serial
-            self.adb.get_screen_size(force_refresh=True)
-            active_serial = serial
-        else:
-            active_serial = self.adb.auto_connect()
+        active_serial = self.adb.connect_device(serial) if serial else self.adb.auto_connect()
         self.emit_log(
             t("tasks.device_connected", serial=active_serial, res=str(self.adb.get_screen_size()))
         )
         return active_serial
 
     def list_devices(self) -> list[dict[str, Any]]:
-        """Queries ADB for connected devices."""
-        return self.adb.list_devices()
+        """Queries ADB for connected devices (auto-discovering Wi-Fi devices on the same LAN)."""
+        return self.adb.list_devices(discover_wireless=True)
 
     def diagnose_environment(self) -> dict[str, Any]:
         """Runs complete system check for Python, ADB, scrcpy, and connected devices."""
@@ -160,7 +158,7 @@ class BotEngine:
             self.emit_log(t("tasks.scrcpy_failed"))
         return ok
 
-    def stop_scrcpy(self):
+    def stop_scrcpy(self) -> None:
         """Terminates scrcpy mirror process."""
         self.adb.stop_scrcpy()
         self.emit_log(t("tasks.scrcpy_stopped"))
@@ -206,6 +204,7 @@ class BotEngine:
         runs: int | None = None,
         target_event: dict[str, Any] | None = None,
         use_boost: bool | None = None,
+        use_meat: bool | None = None,
         filter_ur: bool = False,
         filter_lr: bool = False,
         target_stage: str | None = None,
@@ -224,6 +223,7 @@ class BotEngine:
             target_event=target_event,
             dokkandb=self.dokkandb,
             use_boost=use_boost,
+            use_meat=use_meat,
             filter_ur=filter_ur,
             filter_lr=filter_lr,
             target_stage=target_stage,
@@ -238,6 +238,7 @@ class BotEngine:
         self,
         runs: int | None = None,
         use_boost: bool | None = None,
+        use_meat: bool | None = None,
         preferred_difficulty: str | None = None,
     ) -> bool:
         """Starts repeated clearing of currently selected stage until stamina runs out."""
@@ -251,6 +252,7 @@ class BotEngine:
             self.config,
             runs=runs,
             use_boost=use_boost,
+            use_meat=use_meat,
             preferred_difficulty=preferred_difficulty,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
@@ -422,7 +424,7 @@ class BotEngine:
         )
         return runner.run()
 
-    def stop_task(self):
+    def stop_task(self) -> None:
         """Stops active automation task."""
         if self.current_task:
             self.current_task.stop()
@@ -431,13 +433,13 @@ class BotEngine:
         else:
             self.emit_log(t("tasks.no_task_running"))
 
-    def pause_task(self):
+    def pause_task(self) -> None:
         """Pauses active automation task."""
         if self.current_task and self.current_task.is_running:
             self.current_task.pause()
             self.emit_log(t("tasks.task_paused"))
 
-    def resume_task(self):
+    def resume_task(self) -> None:
         """Resumes paused automation task."""
         if self.current_task and self.current_task.is_running:
             self.current_task.resume()
@@ -461,7 +463,7 @@ class BotEngine:
             "current_state": self.current_task.current_state.value if self.current_task else "IDLE",
         }
 
-    def _start_task_thread(self):
+    def _start_task_thread(self) -> None:
         """Spawns daemon thread for running task loop."""
         if self.current_task is not None:
             self.current_task.is_running = True

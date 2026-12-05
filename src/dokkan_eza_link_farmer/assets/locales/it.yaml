@@ -6,7 +6,7 @@ cli:
   banner_help_hint: "Digita 'help' per la lista dei comandi disponibili."
   prompt: "dokkan-farmer>"
   no_device_warning: "Nessun dispositivo Android connesso all'avvio ({error})."
-  no_device_connect_hint: "Collega il telefono con Debug USB attivo e digita 'connect'."
+  no_device_connect_hint: "Attiva il Debug wireless sulla stessa rete Wi-Fi (o collega via USB) e digita 'connect' (oppure 'connect pair <ip:porta> <codice>')."
   exit_message: "Uscita dal bot... Ciao!"
   unknown_command: "Comando sconosciuto: '{cmd}'. Digita 'help' per la lista comandi."
   unexpected_error: "Errore imprevisto: {error}"
@@ -319,6 +319,10 @@ tasks:
 
   base:
     friend_auto_assign: "Assegnazione automatica Friend tramite pulsante Refresh ({x}, {y})..."
+    friend_reset_confirm: "Reset amico: tocco per auto-assegnare il supporter su TEAM_CONFIRM ({x}, {y})..."
+    friend_select_first_card: "Selezione della prima carta supporter nella lista amici ({x}, {y})..."
+    boost_depleted_continue: "Cariche Boost esaurite (0/3). Popup chiuso, proseguimento del farm senza boost."
+    stamina_no_meat_abort: "Carni esaurite! Annullato il popup per impedire l'uso di Dragon Stone. Arresto del bot."
     mission_start: "Avvio missione (START a {x}, {y})..."
     ok_clicked: "Toccato OK a ({x}, {y})..."
     close_clicked: "Toccato Close a ({x}, {y})..."
@@ -329,6 +333,8 @@ tasks:
     auto_controls_not_present: "ℹ️ Controlli automatici non presenti sullo schermo: avanzamento manuale..."
     stamina_depleted_abort: "Stamina esaurita! Modalità refill disattivata. Fermo il bot."
     stamina_refill_meat: "Stamina esaurita: utilizzo Aged Meat..."
+    stamina_meat_selected: "🥩 Refill omogeneo Aged Meat: {plan} [Usate in sessione -> S:{used_s}, M:{used_m}, L:{used_l}]"
+    stamina_no_meat_overflow: "⚠️ Refill Aged Meat annullato: qualsiasi carne supererebbe la stamina massima (nessun extra consentito). Fermo il bot."
 
   stage:
     screencap_error: "⚠️ Errore cattura schermo: {error}"

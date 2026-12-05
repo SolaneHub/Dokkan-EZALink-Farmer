@@ -37,14 +37,15 @@ class LinkLevelFarmTask(BaseTask):
         target_event: dict[str, Any] | None = None,
         dokkandb: DokkanDBClient | None = None,
         use_boost: bool | None = None,
+        use_meat: bool | None = None,
         filter_ur: bool = False,
         filter_lr: bool = False,
         target_stage: str | None = None,
         stage_name: str | None = None,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
-    ):
-        super().__init__(adb, vision, config, on_status, on_run_complete)
+    ) -> None:
+        super().__init__(adb, vision, config, on_status, on_run_complete, use_meat=use_meat)
         self.runs_target: int | None = runs if (runs is not None and runs > 0) else None
         self.dokkandb = dokkandb or DokkanDBClient()
         self.target_event = target_event
@@ -91,7 +92,7 @@ class LinkLevelFarmTask(BaseTask):
         self.use_boost: bool = (
             use_boost if use_boost is not None else bool(ll_cfg.get("use_boost", False))
         )
-        self.rebuild_team_every_run: bool = ll_cfg.get("rebuild_team_every_run", True)
+        self.rebuild_team_every_run: bool = bool(ll_cfg.get("rebuild_team_every_run", False))
         self.ensure_filter_every_run: bool = ll_cfg.get("ensure_filter_every_run", False)
         self.use_attempt_again: bool = bool(ll_cfg.get("use_attempt_again", True))
 
@@ -151,7 +152,7 @@ class LinkLevelFarmTask(BaseTask):
                 curr_screen, self._target_banner_img, threshold=0.72
             )
             if match:
-                cx, cy, conf = match
+                _cx, cy, conf = match
                 self.log(t("tasks.link.banner_found", name=target_name, conf=f"{conf:.2f}"))
                 tap_x = int(w * 0.50)
                 tap_y = max(int(h * 0.25), min(int(h * 0.78), cy))
@@ -175,28 +176,9 @@ class LinkLevelFarmTask(BaseTask):
 
         return False
 
-    def handle_boost_toggle(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]):
-        """
-        Controls the Boost feature according to self.use_boost flag:
-        - If self.use_boost is True and Boost is OFF (button_boost_off detected), taps Boost to turn it ON.
-        - If self.use_boost is False and Boost is ON (button_boost_off not detected), taps Boost to turn it OFF.
-        """
-        boost_off_coord = meta.get("boost_off") or self.vision.is_boost_off(screen)
-        boost_btn_x = boost_off_coord[0] if boost_off_coord else int(w * 0.64)
-        boost_btn_y = boost_off_coord[1] if boost_off_coord else int(h * 0.777)
-
-        if self.use_boost:
-            if boost_off_coord:
-                self.log(t("tasks.link.boost_enable"))
-                self.adb.tap(boost_btn_x, boost_btn_y, delay_after=0.6)
-            else:
-                self.log(t("tasks.link.boost_already_on"))
-        else:
-            if not boost_off_coord:
-                self.log(t("tasks.link.boost_disable"))
-                self.adb.tap(boost_btn_x, boost_btn_y, delay_after=0.6)
-            else:
-                self.log(t("tasks.link.boost_already_off"))
+    def handle_boost_toggle(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> None:
+        """Controls the Boost feature according to self.use_boost flag and handles 0/3 depletion."""
+        super().handle_boost_toggle(screen, w, h, meta)
 
     def handle_quest_navigation(
         self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]
@@ -311,7 +293,9 @@ class LinkLevelFarmTask(BaseTask):
 
         return False
 
-    def handle_stage_selection(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]):
+    def handle_stage_selection(
+        self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]
+    ) -> None:
         """
         Handles stage difficulty selection (SUPER) and stage selection (Saiyan Training, Area 39-3, Area 35-1)
         with integrated Boost flag verification.
@@ -323,12 +307,14 @@ class LinkLevelFarmTask(BaseTask):
 
             if "diff_super" in meta and self.preferred_difficulty == "super":
                 sx, sy = meta["diff_super"]
+                self._record_stage_sta_from_row(screen, sy, w, h)
                 self.log(t("tasks.link.select_super_diff"))
                 self.adb.tap(sx, sy, delay_after=2.0)
                 return
 
             if "diff_z_hard" in meta and self.preferred_difficulty == "z_hard":
                 zx, zy = meta["diff_z_hard"]
+                self._record_stage_sta_from_row(screen, zy, w, h)
                 self.log(t("tasks.link.select_zhard_diff"))
                 self.adb.tap(zx, zy, delay_after=2.0)
                 return
@@ -530,30 +516,31 @@ class LinkLevelFarmTask(BaseTask):
 
     def check_team_links_via_filter(self, screen_w: int, screen_h: int) -> dict[int, bool]:
         """
-        Directly determines link max status for the entire team (slots 1 to 6)
-        using Dokkan's built-in 'All at Max Level' filter.
+        Determines link max status for the entire team (slots 1 to 6) using ONLY
+        Dokkan's 'Level Up Possible' filter (never 'All at Max Level'):
+        - Ensures 'Level Up Possible' filter is active once (reused on subsequent runs).
+        - Checks whether all 6 team slot numbers (1..6) appear in the filtered box.
+        - Any slot number missing from the list has reached MAX Lv. 10 on all links.
         Returns dict mapping slot_number (1..6) -> is_maxed (True/False).
         """
         self.log(t("tasks.link.checking_team_max_status"))
-        # Set filter to All at Max Level
-        self.set_box_link_filter("all_max", screen_w, screen_h)
-        self.wait_check(1.5)
+        if not self.box_filter_initialized or self.ensure_filter_every_run:
+            self.set_box_link_filter("level_up_possible", screen_w, screen_h)
+            self.wait_check(1.0)
 
-        # Inspect which team badges are visible in the filtered box
+        # Inspect which team slot badges (1..6) are visible in the 'Level Up Possible' box
         box_screen = self.adb.screencap()
-        maxed_slots = self.vision.get_team_slots_in_box(box_screen)
+        visible_slots = self.vision.get_team_slots_in_box(box_screen)
 
         status: dict[int, bool] = {}
         for slot in range(1, 7):
-            is_max = slot in maxed_slots
+            is_max = slot not in visible_slots
             status[slot] = is_max
             if is_max:
                 self.log(t("tasks.link.slot_links_maxed", slot=slot))
             else:
                 self.log(t("tasks.link.slot_links_unmaxed", slot=slot))
 
-        # Restore filter to Level Up Possible so replacements can be chosen
-        self.set_box_link_filter("level_up_possible", screen_w, screen_h)
         return status
 
     def rebuild_team_from_box(
@@ -701,36 +688,21 @@ class LinkLevelFarmTask(BaseTask):
             st, cur_meta = self.detector.detect(curr_screen)
             meta = cur_meta or meta
 
-        # 2. Check team link status via All at Max Level filter
+        # 2. Check if all 6 team slot numbers are present in 'Level Up Possible' box
         team_status = self.check_team_links_via_filter(screen_w, screen_h)
-        maxed_slots = [slot for slot, is_max in team_status.items() if is_max]
+        maxed_slots = [
+            slot
+            for slot, is_max in team_status.items()
+            if is_max and slot not in self.protected_slots
+        ]
 
-        # 3. Swap any maxed swappable units
-        swapped_any = False
-        modern_slot_xs = [0.097, 0.231, 0.366, 0.500, 0.634, 0.769]
-        slot_y = 0.75
+        # 3. If any slot number is missing (maxed to Lv. 10), reset team and pick 6 fresh cards
+        if maxed_slots:
+            self.log(t("tasks.link.unit_maxed_swap", slot=maxed_slots[0]))
+            self.rebuild_team_from_box(screen_w, screen_h, meta)
+            return True
 
-        for slot_number in maxed_slots:
-            if slot_number in self.protected_slots:
-                continue
-
-            slot_idx = slot_number - 1
-            self.log(t("tasks.link.unit_maxed_swap", slot=slot_number))
-
-            # Tap the slot in the deck
-            if 0 <= slot_idx < len(modern_slot_xs):
-                sx = modern_slot_xs[slot_idx]
-                self.log(t("tasks.link.open_slot_select", slot=slot_number))
-                self.adb.tap(int(screen_w * sx), int(screen_h * slot_y), delay_after=1.2)
-
-            # Pick first unmaxed card
-            fresh_box = self.adb.screencap()
-            card_x, card_y = self.vision.find_first_unselected_card(fresh_box)
-            self.log(t("tasks.link.select_unselected_card", x=card_x, y=card_y))
-            self.adb.tap(card_x, card_y, delay_after=1.2)
-            swapped_any = True
-
-        # 4. Confirm Team Formation and return to TEAM_CONFIRM
+        # 4. All 6 numbers present -> confirm/return cleanly to TEAM_CONFIRM
         fresh_screen = self.adb.screencap()
         confirm_match = self.vision.find_template(fresh_screen, "button_confirm_formation")
         if confirm_match:
@@ -753,9 +725,11 @@ class LinkLevelFarmTask(BaseTask):
             self.log(t("tasks.link.confirm_team"))
             self.adb.tap(int(screen_w * 0.15), int(screen_h * 0.86), delay_after=2.0)
 
-        return swapped_any
+        return False
 
-    def swap_maxed_unit(self, slot_idx: int, screen_w: int, screen_h: int, meta: dict[str, Any]):
+    def swap_maxed_unit(
+        self, slot_idx: int, screen_w: int, screen_h: int, meta: dict[str, Any]
+    ) -> None:
         """Legacy helper kept for backward compatibility."""
         human_slot = slot_idx + 1
         self.log(t("tasks.link.unit_maxed_swap", slot=human_slot))
@@ -772,7 +746,7 @@ class LinkLevelFarmTask(BaseTask):
             return False
         return self.check_and_swap_team_via_filter(screen_w, screen_h, meta)
 
-    def run(self):
+    def run(self) -> None:
         """Main Link Level farm loop."""
         self.is_running = True
         self.runs_completed = 0
@@ -796,7 +770,7 @@ class LinkLevelFarmTask(BaseTask):
         unknown_counter = 0
         in_run = False
         battle_seen = False
-        loop_delay = self.config.get("bot", {}).get("loop_delay", 1.5)
+        loop_delay = self.config.get("bot", {}).get("loop_delay", 0.4)
 
         while not self._stop_event.is_set() and (
             self.runs_target is None or self.runs_completed < self.runs_target
@@ -807,7 +781,7 @@ class LinkLevelFarmTask(BaseTask):
                 screen = self.adb.screencap()
             except Exception as e:
                 self.log(t("tasks.stage.screencap_error", error=str(e)))
-                self.wait_check(2.0)
+                self.wait_check(0.5)
                 continue
 
             h, w = screen.shape[:2]
@@ -853,7 +827,6 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
-                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -866,10 +839,10 @@ class LinkLevelFarmTask(BaseTask):
                     self.log(t("tasks.link.nav_to_quest", stage=self.stage_name))
                     back_btn = meta.get("back_green_button")
                     if back_btn:
-                        self.adb.tap(*back_btn, delay_after=2.0)
+                        self.adb.tap(*back_btn, delay_after=0.6)
                     else:
-                        self.adb.tap(int(w * 0.14), int(h * 0.79), delay_after=2.0)
-                    self.wait_check(1.5)
+                        self.adb.tap(int(w * 0.14), int(h * 0.79), delay_after=0.6)
+                    self.wait_check(0.5)
                     continue
 
                 # Find and enter the event banner
@@ -878,7 +851,7 @@ class LinkLevelFarmTask(BaseTask):
                     self.log(t("tasks.link.event_not_found_stop"))
                     self.stop()
                     break
-                self.wait_check(2.5)
+                self.wait_check(1.0)
 
             # 2b. Quest Dokkan Story Navigation
             elif state == GameState.QUEST_SELECT:
@@ -888,7 +861,6 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
-                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -898,7 +870,7 @@ class LinkLevelFarmTask(BaseTask):
                     )
 
                 self.handle_quest_navigation(screen, w, h, meta)
-                self.wait_check(2.0)
+                self.wait_check(0.6)
 
             # 3. Stage & Difficulty Selection
             elif state == GameState.STAGE_SELECT:
@@ -908,7 +880,6 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
-                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -922,25 +893,29 @@ class LinkLevelFarmTask(BaseTask):
                     break
 
                 self.handle_stage_selection(screen, w, h, meta)
-                self.wait_check(2.0)
+                self.wait_check(0.5)
 
             # 4. Friend Selection
             elif state == GameState.FRIEND_SELECT:
                 unknown_counter = 0
                 self.handle_friend_select(w, h, meta)
-                self.wait_check(2.0)
+                self.wait_check(0.5)
 
             # 5. Team Confirmation & Pre-Battle
             elif state == GameState.TEAM_CONFIRM:
                 unknown_counter = 0
 
-                # Pre-stage team management: rebuild team or auto-swap maxed units before starting
+                # 1. Boost toggle handling
+                if getattr(self, "use_boost", None) is not None:
+                    self.handle_boost_toggle(screen, w, h, meta)
+
+                # Pre-stage team management: auto-swap maxed units (only if auto_swap enabled)
                 if not self._team_prepared_for_run:
                     if self.rebuild_team_every_run:
                         self.rebuild_team_from_box(w, h, meta)
                         self._team_prepared_for_run = True
                         continue
-                    elif self.auto_swap and (
+                    if self.auto_swap and (
                         not self.box_filter_initialized or self._needs_team_link_check
                     ):
                         self.check_and_swap_team_via_filter(w, h, meta)
@@ -948,11 +923,20 @@ class LinkLevelFarmTask(BaseTask):
                         self._needs_team_link_check = False
                         self._team_prepared_for_run = True
                         continue
+                    self._team_prepared_for_run = True
+                elif self.auto_swap and self._needs_team_link_check:
+                    self.check_and_swap_team_via_filter(w, h, meta)
+                    self._needs_team_link_check = False
+                    continue
 
+                # 2. Friend Supporter reset
+                self.handle_team_confirm_friend_reset(w, h, meta, screen=screen)
+
+                # 3. Tap Start
                 self.tap_start_team(w, h, meta)
                 in_run = True
                 battle_seen = False
-                self.wait_check(3.0)
+                self.wait_check(0.5)
 
             # 5b. Team Formation / Edit screen (if currently in team edit)
             elif state == GameState.TEAM_EDIT:
@@ -962,10 +946,10 @@ class LinkLevelFarmTask(BaseTask):
                     continue
                 c_match = self.vision.find_template(screen, "button_confirm_formation")
                 if c_match:
-                    self.adb.tap(c_match[0], c_match[1], delay_after=2.5)
+                    self.adb.tap(c_match[0], c_match[1], delay_after=0.6)
                 else:
-                    self.adb.tap(int(w * 0.88), int(h * 0.88), delay_after=2.5)
-                self.wait_check(1.5)
+                    self.adb.tap(int(w * 0.88), int(h * 0.88), delay_after=0.6)
+                self.wait_check(0.5)
 
             # 6. Stamina Refill
             elif state == GameState.STAMINA_EMPTY:
@@ -974,29 +958,29 @@ class LinkLevelFarmTask(BaseTask):
                 if not refill_ok:
                     self.stop()
                     break
-                self.wait_check(2.0)
+                self.wait_check(0.5)
 
             # 7. Map Screen
             elif state == GameState.MAP_SCREEN:
                 unknown_counter = 0
                 in_run = True
                 battle_seen = True
-                self.handle_map(w, h, meta)
-                self.wait_check(1.5)
+                self.handle_map(w, h, meta, screen=screen)
+                self.wait_check(0.5)
 
             # 8. Battle Screen
             elif state == GameState.BATTLE_SCREEN:
                 unknown_counter = 0
                 in_run = True
                 battle_seen = True
-                self.handle_battle(w, h, meta)
-                self.wait_check(1.5)
+                self.handle_battle(w, h, meta, screen=screen)
+                self.wait_check(0.5)
 
             # 9. KO Screen
             elif state == GameState.KO_SCREEN:
                 unknown_counter = 0
                 battle_seen = True
-                self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.8)
+                self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.4)
 
             # 10. Results Screen & Link Level Up popups
             elif state == GameState.RESULTS_SCREEN:
@@ -1006,7 +990,6 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
-                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -1017,26 +1000,29 @@ class LinkLevelFarmTask(BaseTask):
 
                     if self.runs_target is not None and self.runs_completed >= self.runs_target:
                         self.log(t("tasks.link.runs_target_reached", curr=self.runs_completed))
-                        self.dismiss_results_and_popups(w, h, meta, prefer_again=False)
+                        self.dismiss_results_and_popups(
+                            w, h, meta, prefer_again=False, screen=screen
+                        )
                         self.stop()
                         break
 
                 prefer_again = self.use_attempt_again and (
                     self.runs_target is None or self.runs_completed < self.runs_target
                 )
-                self.dismiss_results_and_popups(w, h, meta, prefer_again=prefer_again)
-                self.wait_check(1.2)
+                self.dismiss_results_and_popups(
+                    w, h, meta, prefer_again=prefer_again, screen=screen
+                )
+                self.wait_check(0.5)
 
             # 11. Friend Request
             elif state == GameState.FRIEND_REQUEST:
                 unknown_counter = 0
-                self.dismiss_results_and_popups(w, h, meta, prefer_again=False)
+                self.dismiss_results_and_popups(w, h, meta, prefer_again=False, screen=screen)
                 if in_run and battle_seen:
                     self.runs_completed += 1
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
-                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -1044,7 +1030,7 @@ class LinkLevelFarmTask(BaseTask):
                     self.on_run_complete(
                         self.runs_completed, self.runs_target if self.runs_target is not None else 0
                     )
-                self.wait_check(2.0)
+                self.wait_check(0.5)
 
             # 12. Game Over
             elif state == GameState.GAME_OVER:
@@ -1066,9 +1052,8 @@ class LinkLevelFarmTask(BaseTask):
                     unknown_counter = 0
                     self.wait_check(2.0)
                 elif in_run:
-                    self.log(t("tasks.stage.post_stage_advance", cycles=unknown_counter))
-                    self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.4)
-                    self.adb.tap(int(w * 0.50), int(h * 0.88), delay_after=1.0)
+                    # Do not tap blindly during in-run transitions/animations; Auto Map & Auto Battle handle progression
+                    pass
                 elif unknown_counter % 5 == 0:
                     # Tap center if stuck on stage list
                     self.log(t("tasks.link.stage_card_advance", cycles=unknown_counter))
