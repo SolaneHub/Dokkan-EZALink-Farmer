@@ -357,15 +357,14 @@ def render_team_summary_table_rich(
     leader: DokkanCard | None = None,
     boss_stage: Any = None,
     language: str | None = None,
+    friend_leader: DokkanCard | None = None,
+    rotation_a: Any = None,
+    rotation_b: Any = None,
+    floaters: list[Any] | None = None,
 ) -> Any:
-    """Renders a rich.table.Table summary for the 6 team slots with Dokkan type colors:
+    """Renders a compact rich.table.Table for the 6 team cards (+ Friend Leader when provided).
 
-    - Slot (1 to 6)
-    - Type (Super AGL, Extreme STR, etc. colored with Dokkan typing color)
-    - Character (full name styled with Dokkan typing color)
-    - Leader Boost (200%, 170%, etc.)
-    - Ruolo / Role (Slot 1 Tank, Stacker, Floater)
-    - Tag Difensivi / Defensive Tags (Guard, DR %, Dodge %)
+    Columns: Ruolo | ID | Nome | Tipo | Lead% | Score | Worst SA (Fase) | S1
     """
     from rich.table import Table
     from rich.text import Text
@@ -377,130 +376,112 @@ def render_team_summary_table_rich(
     lang = language or get_language()
     lead = leader or (team_cards[0] if team_cards else None)
     t = Table(
-        title="🛡️ Dokkan AI Optimal 6-Card Team Formation",
+        title="🛡️ Dokkan AI Optimal 6+1 Team Formation"
+        if friend_leader is not None
+        else "🛡️ Dokkan AI Optimal 6-Card Team Formation",
         border_style="green",
+        padding=(0, 1),
         expand=True,
     )
     if lang == "it":
-        t.add_column("Slot", style="bold cyan", justify="center", width=6, no_wrap=True)
-        t.add_column("Classe / Tipo", justify="center", width=13, no_wrap=True)
-        t.add_column("Personaggio", ratio=5, no_wrap=False)
-        t.add_column("Boost Leader", justify="center", width=13, no_wrap=True)
-        t.add_column("Ruolo", justify="center", width=16, no_wrap=False)
-        t.add_column("Tag Difensivi", ratio=3, no_wrap=False)
+        t.add_column("Ruolo", style="bold cyan", justify="left", ratio=2, min_width=11)
+        t.add_column("ID", style="dim", justify="right", min_width=7, no_wrap=True)
+        t.add_column("Nome", ratio=4, min_width=18, no_wrap=False)
+        t.add_column("Tipo", justify="center", min_width=7, no_wrap=False)
+        t.add_column("Lead%", justify="right", min_width=5, no_wrap=True)
+        t.add_column("Score", justify="right", min_width=5, no_wrap=True)
+        t.add_column("Worst SA (Fase)", justify="right", min_width=9, no_wrap=False)
+        t.add_column("S1", justify="center", min_width=5, no_wrap=True)
     else:
-        t.add_column("Slot", style="bold cyan", justify="center", width=6, no_wrap=True)
-        t.add_column("Type", justify="center", width=13, no_wrap=True)
-        t.add_column("Character", ratio=5, no_wrap=False)
-        t.add_column("Leader Boost", justify="center", width=13, no_wrap=True)
-        t.add_column("Role", justify="center", width=16, no_wrap=False)
-        t.add_column("Defensive Tags", ratio=3, no_wrap=False)
+        t.add_column("Role", style="bold cyan", justify="left", ratio=2, min_width=11)
+        t.add_column("ID", style="dim", justify="right", min_width=7, no_wrap=True)
+        t.add_column("Name", ratio=4, min_width=18, no_wrap=False)
+        t.add_column("Type", justify="center", min_width=7, no_wrap=False)
+        t.add_column("Lead%", justify="right", min_width=5, no_wrap=True)
+        t.add_column("Score", justify="right", min_width=5, no_wrap=True)
+        t.add_column("Worst SA (Phase)", justify="right", min_width=9, no_wrap=False)
+        t.add_column("S1", justify="center", min_width=5, no_wrap=True)
 
-    if not team_cards:
+    if not team_cards and friend_leader is None:
         return t
 
-    # Pre-calculate designated battle rotation roles if 6-card team
-    rot_role_map: dict[int, str] = {}
-    if len(team_cards) == 6:
+    solver = DokkanConstraintSolver()
+
+    # Determine role per slot (distinguishing Leader vs Friend even with identical card ID)
+    def _slot_key(card: Any, is_fr_slot: bool = False) -> tuple[int, bool]:
+        cid = int(getattr(card, "id", 0) or 0)
+        is_fr = bool(is_fr_slot or getattr(card, "is_friend_leader", False))
+        return (cid, is_fr)
+
+    rot_role_by_key: dict[tuple[int, bool], str] = {}
+    rot_role_by_obj: dict[int, str] = {}
+
+    rot_a_obj, rot_b_obj, fl_list = rotation_a, rotation_b, floaters
+    if (rot_a_obj is None or rot_b_obj is None or fl_list is None) and len(team_cards) == 6:
         try:
-            rot_a, rot_b, floaters = optimize_rotations_for_team(team_cards, boss_stage=boss_stage)
+            combat_team = (
+                [*team_cards, friend_leader] if friend_leader is not None else list(team_cards)
+            )
+            rot_a_obj, rot_b_obj, fl_list = optimize_rotations_for_team(
+                combat_team, boss_stage=boss_stage
+            )
+        except Exception:
+            rot_a_obj = rot_b_obj = fl_list = None
 
-            def _slot2_role_label(c: DokkanCard, rot_name: str) -> str:
-                if getattr(c, "is_slot_1_or_3_only", False):
-                    return f"Slot 2 Suboptimal ({rot_name})"
-                stacks = c.has_stacking_def or bool(
-                    c.base_form and c.base_form.sa_tags and c.base_form.sa_tags.stacks_def
-                )
-                on_hit = getattr(c, "has_on_hit_defense", False)
-                if stacks and on_hit:
-                    return f"Slot 2 Stacker / On-Hit Tank ({rot_name})"
-                if on_hit:
-                    return f"Slot 2 On-Hit Partner ({rot_name})"
-                if stacks:
-                    return f"Slot 2 Stacker ({rot_name})"
-                return f"Slot 2 DPS ({rot_name})"
-
-            rot_a_s1_viable = DokkanConstraintSolver.is_slot1_viable(
-                rot_a.slot1, boss_stage=boss_stage
-            )
-            rot_b_s1_viable = DokkanConstraintSolver.is_slot1_viable(
-                rot_b.slot1, boss_stage=boss_stage
-            )
-            rot_a_s1_label = (
-                "Slot 1 Specialist / Tank (Rot A)"
-                if getattr(rot_a.slot1, "is_slot_1_or_3_only", False)
-                or getattr(rot_a.slot1, "has_slot_1_buff", False)
-                else "Slot 1 Tank (Rot A)"
-            )
-            rot_b_s1_label = (
-                "Slot 1 Specialist / Tank (Rot B)"
-                if getattr(rot_b.slot1, "is_slot_1_or_3_only", False)
-                or getattr(rot_b.slot1, "has_slot_1_buff", False)
-                else "Slot 1 Tank (Rot B)"
-            )
-            s1_unviable_label_a = (
-                "Slot 1 (Vulnerabile) (Rot A)" if lang == "it" else "Slot 1 (Vulnerable) (Rot A)"
-            )
-            s1_unviable_label_b = (
-                "Slot 1 (Vulnerabile) (Rot B)" if lang == "it" else "Slot 1 (Vulnerable) (Rot B)"
-            )
-            rot_role_map[rot_a.slot1.id] = (
-                rot_a_s1_label if rot_a_s1_viable else s1_unviable_label_a
-            )
-            rot_role_map[rot_a.slot2.id] = _slot2_role_label(rot_a.slot2, "Rot A")
-            rot_role_map[rot_b.slot1.id] = (
-                rot_b_s1_label if rot_b_s1_viable else s1_unviable_label_b
-            )
-            rot_role_map[rot_b.slot2.id] = _slot2_role_label(rot_b.slot2, "Rot B")
-            for fl in floaters:
-                if fl.has_support or (
-                    fl.base_form
-                    and fl.base_form.passive_tags
-                    and fl.base_form.passive_tags.has_support
-                ):
-                    fl_role = "Floater (Support)"
-                elif fl.has_stacking_def or (
-                    fl.base_form and fl.base_form.sa_tags and fl.base_form.sa_tags.stacks_def
-                ):
-                    fl_role = "Floater (Stacker)"
-                elif getattr(fl, "has_slot_3_buff", False) or getattr(
-                    fl, "is_slot_1_or_3_only", False
-                ):
-                    fl_role = "Floater Specialist (Slot 3)"
-                else:
-                    fl_role = "Floater (Slot 3)"
-                rot_role_map[fl.id] = fl_role
+    if rot_a_obj is not None and rot_b_obj is not None and fl_list is not None:
+        try:
+            for rot_lbl, r_pair in (("Rot A", rot_a_obj), ("Rot B", rot_b_obj)):
+                s1 = getattr(r_pair, "slot1", None)
+                s2 = getattr(r_pair, "slot2", None)
+                if s1 is not None and hasattr(s1, "id"):
+                    s1_ok = solver.is_slot1_viable(s1, boss_stage=boss_stage)
+                    lbl1 = f"{rot_lbl} S1" if s1_ok else f"{rot_lbl} S1 (!)"
+                    rot_role_by_obj[id(s1)] = lbl1
+                    rot_role_by_key[_slot_key(s1, bool(s1 is friend_leader))] = lbl1
+                if s2 is not None and hasattr(s2, "id"):
+                    lbl2 = f"{rot_lbl} S2"
+                    rot_role_by_obj[id(s2)] = lbl2
+                    rot_role_by_key[_slot_key(s2, bool(s2 is friend_leader))] = lbl2
+            fl_seq: list[Any] = list(fl_list)
+            for f_idx, fl in enumerate(fl_seq, start=1):
+                if fl is not None and hasattr(fl, "id"):
+                    lbl_f = f"Floater #{f_idx}"
+                    rot_role_by_obj[id(fl)] = lbl_f
+                    rot_role_by_key[_slot_key(fl, bool(fl is friend_leader))] = lbl_f
         except Exception:
             pass
 
-    for idx, c in enumerate(team_cards, start=1):
-        slot_str = str(idx)
-        color = c.element_color
-        type_str = c.element_name or c.type_tag
+    slots_entries: list[tuple[Any, bool]] = [(c, False) for c in team_cards]
+    if friend_leader is not None:
+        slots_entries.append((friend_leader, True))
 
-        clean_name = " ".join(c.name.split())
-        clean_sub = " ".join(c.subname.split()) if c.subname else ""
-        name_str = f"{clean_name} ({clean_sub})" if clean_sub else clean_name
+    has_phases = bool(boss_stage and getattr(boss_stage, "phases", None))
+
+    for idx, (c, is_friend_slot) in enumerate(slots_entries, start=1):
+        if c is None or not hasattr(c, "name"):
+            continue
+        cid_str = str(getattr(c, "id", "-"))
+        color = getattr(c, "element_color", "white")
+        type_str = getattr(c, "element_name", None) or getattr(c, "type_tag", "-")
+
+        clean_name = " ".join(str(c.name).split())
+        name_str = clean_name
 
         # Leader Boost
-        if idx == 1:
-            if lead:
-                is_cov, boost_val, _ = lead.is_covered_by_leader(lead)
-                if is_cov:
-                    boost_style = "bold green" if boost_val >= 200 else "bold cyan"
-                    boost_text = Text(f"{int(boost_val)}% (Lead)", style=boost_style)
-                elif lead.leader_spec:
-                    boost_style = (
-                        "bold green" if lead.leader_spec.base_boost_pct >= 200 else "bold cyan"
-                    )
-                    boost_text = Text(
-                        f"{lead.leader_spec.base_boost_pct}% (Lead)", style=boost_style
-                    )
-                else:
-                    boost_text = Text("Leader", style="bold cyan")
-            else:
-                boost_text = Text("Leader", style="bold cyan")
-        elif lead:
+        boost_val = 0.0
+        if (idx == 1 or is_friend_slot) and lead and hasattr(c, "is_covered_by_leader"):
+            is_cov, boost_val, _ = c.is_covered_by_leader(lead)
+            c_spec = getattr(c, "leader_spec", None)
+            lead_spec = getattr(lead, "leader_spec", None)
+            if not is_cov and c_spec is not None:
+                boost_val = float(c_spec.base_boost_pct)
+            elif not is_cov and lead_spec is not None:
+                boost_val = float(lead_spec.base_boost_pct)
+            boost_text = Text(
+                f"{int(boost_val)}%" if boost_val > 0 else "Lead",
+                style="bold green" if boost_val >= 200 else "bold cyan",
+            )
+        elif lead and hasattr(c, "is_covered_by_leader"):
             is_cov, boost_val, _ = c.is_covered_by_leader(lead)
             if is_cov:
                 boost_style = "bold green" if boost_val >= 200 else "cyan"
@@ -510,104 +491,78 @@ def render_team_summary_table_rich(
         else:
             boost_text = Text("N/A", style="dim")
 
-        # Ruolo (Designated battle role or individual archetype)
-        if c.id in rot_role_map:
-            role_label = rot_role_map[c.id]
-            if "Slot 1 Tank" in role_label:
-                role_text = Text(role_label, style="bold cyan")
-            elif "Slot 2" in role_label:
-                role_text = Text(role_label, style="bold green")
-            else:
-                role_text = Text(role_label, style="dim yellow")
+        # Ruolo (+ Leader / Friend badge)
+        base_role = rot_role_by_obj.get(id(c)) or rot_role_by_key.get(_slot_key(c, is_friend_slot))
+        if not base_role:
+            try:
+                is_s1_tmp = solver.is_slot1_viable(c, boss_stage=boss_stage)
+            except Exception:
+                is_s1_tmp = False
+            base_role = "Slot 1 Tank" if is_s1_tmp else f"Slot #{idx}"
+
+        if idx == 1 and not is_friend_slot:
+            role_label = f"{base_role} [Lead]"
+        elif is_friend_slot:
+            role_label = f"{base_role} [Friend]"
         else:
-            is_s1 = DokkanConstraintSolver.is_slot1_viable(c, boss_stage=boss_stage)
-            stacks = bool(
-                (c.base_form and c.base_form.sa_tags and c.base_form.sa_tags.stacks_def)
-                or c.has_stacking_def
+            role_label = base_role
+
+        if "S1" in role_label or "Slot 1" in role_label:
+            role_style = "bold cyan" if "(!)" not in role_label else "bold yellow"
+        elif "S2" in role_label or "Slot 2" in role_label:
+            role_style = "bold green"
+        else:
+            role_style = "yellow"
+        role_text = Text(role_label, style=role_style)
+
+        # Evaluate Score, Worst SA (Fase), S1
+        ev = None
+        s1_viable = False
+        if lead is not None and hasattr(c, "is_covered_by_leader"):
+            try:
+                ev = solver.evaluate_card(c, lead, boss_stage=boss_stage, selected_team=team_cards)
+            except Exception:
+                ev = None
+        try:
+            s1_viable = solver.is_slot1_viable(c, boss_stage=boss_stage)
+        except Exception:
+            s1_viable = bool(getattr(c, "is_slot1_tank", False))
+
+        if ev is not None:
+            sc_style = "bold cyan" if ev.score >= 100 else ("green" if ev.score >= 60 else "yellow")
+            score_text = Text(f"{ev.score:.1f}", style=sc_style)
+        else:
+            score_text = Text("-", style="dim")
+
+        if has_phases and ev is not None and ev.estimated_damage_taken is not None:
+            dmg_val = int(ev.estimated_damage_taken)
+            wp_str = f"F{ev.worst_phase_index}" if ev.worst_phase_index else "-"
+            if dmg_val <= 0:
+                dmg_str = "0"
+            elif dmg_val >= 1_000_000:
+                dmg_str = f"{dmg_val / 1_000_000:.2f}M"
+            elif dmg_val >= 1_000:
+                dmg_str = f"{dmg_val // 1_000}k"
+            else:
+                dmg_str = str(dmg_val)
+            sa_style = (
+                "green" if dmg_val < 100_000 else ("yellow" if dmg_val < 450_000 else "bold red")
             )
-            if is_s1 and stacks:
-                role_text = Text("Slot 1 Viable / Stacker", style="bold cyan")
-            elif is_s1:
-                role_text = Text("Slot 1 Viable", style="bold cyan")
-            elif stacks:
-                role_text = Text("Stacker", style="bold yellow")
-            else:
-                role_text = Text("Floater", style="dim")
-
-        # Tag Difensivi
-        has_guard = c.has_guard or bool(
-            c.base_form and c.base_form.passive_tags and c.base_form.passive_tags.has_guard
-        )
-        is_guard_perm = getattr(c, "is_guard_permanent", False)
-        is_guard_uncond = getattr(c, "is_guard_unconditional", False)
-        guard_limit = getattr(c, "guard_turns_limit", None)
-        if is_guard_perm and is_guard_uncond:
-            guard_part = "Guard (Perm)"
-        elif is_guard_perm:
-            guard_part = "Guard (Cond)"
-        elif guard_limit:
-            guard_part = f"Guard ({guard_limit}T)"
-        elif has_guard:
-            guard_part = "Guard"
+            worst_sa_text = Text(f"{dmg_str} ({wp_str})", style=sa_style)
         else:
-            guard_part = "No Guard"
+            worst_sa_text = Text("-", style="dim")
 
-        dr_pct = max(
-            c.damage_reduction_percent,
-            c.base_form.passive_tags.dr_base_percent
-            if c.base_form and c.base_form.passive_tags
-            else 0,
-        )
-        dr_limit = getattr(c, "dr_turns_limit", None)
-        perm_dr = getattr(c, "permanent_damage_reduction_percent", 0)
-        if dr_pct > 0:
-            if getattr(c, "has_on_hit_dr", False):
-                dr_part = f"DR {dr_pct}% (On-Hit)"
-            elif getattr(c, "is_once_only_dr", False):
-                dr_part = f"DR {dr_pct}% (1-Hit)"
-            elif getattr(c, "has_pre_attack_only_dr", False) and not getattr(
-                c, "is_dr_permanent", False
-            ):
-                ki_s = (
-                    f" {c.pre_attack_dr_ki_req}+ Ki"
-                    if getattr(c, "pre_attack_dr_ki_req", None)
-                    else ""
-                )
-                dr_part = f"DR {dr_pct}% (Pre-Atk{ki_s})"
-            elif perm_dr == dr_pct and getattr(c, "is_dr_permanent", False):
-                dr_part = f"DR {dr_pct}% (Perm)"
-            elif dr_limit:
-                dr_part = f"DR {dr_pct}% ({dr_limit}T)"
-            else:
-                dr_part = f"DR {dr_pct}%"
-        else:
-            dr_part = "DR 0%"
-
-        dodge_pct = c.dodge_chance_percent
-        dodge_limit = getattr(c, "dodge_turns_limit", None)
-        cancels_dodge_boss = bool(
-            boss_stage
-            and any(getattr(p, "cancels_dodge", False) for p in getattr(boss_stage, "phases", []))
-        )
-        if dodge_pct > 0:
-            if cancels_dodge_boss:
-                dodge_part = f"Dodge {dodge_pct}% [Nullificato]"
-            elif dodge_limit:
-                dodge_part = f"Dodge {dodge_pct}% ({dodge_limit}T)"
-            else:
-                dodge_part = f"Dodge {dodge_pct}%"
-        else:
-            dodge_part = "Dodge 0%"
-
-        def_tags_str = f"{guard_part} / {dr_part} / {dodge_part}"
+        s1_text = Text("True", style="bold green") if s1_viable else Text("False", style="dim red")
 
         t.add_row(
-            slot_str,
-            Text(type_str, style=color),
-            Text(name_str, style=color),
-            boost_text,
             role_text,
-            def_tags_str,
+            cid_str,
+            Text(name_str, style=color),
+            Text(type_str, style=color),
+            boost_text,
+            score_text,
+            worst_sa_text,
+            s1_text,
         )
 
     return t
@@ -826,24 +781,28 @@ def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Any
 
     if lang == "it":
         title = f"🎯 Stage Intelligence: {boss_stage.event_name} - {boss_stage.stage_name} ({total_battles} Battagli{'e' if total_battles > 1 else 'a'})"
-        t = Table(title=title, show_header=True, header_style="bold magenta", expand=True)
-        t.add_column("Fase", style="bold cyan", width=12, no_wrap=True)
-        t.add_column("Boss Nemico", style="bold", ratio=4, no_wrap=False)
-        t.add_column("HP", justify="right", style="green", width=7, no_wrap=True)
-        t.add_column("ATK / Super", justify="right", style="yellow", width=13, no_wrap=True)
-        t.add_column("Azioni", justify="center", width=7, no_wrap=True)
-        t.add_column("Gimmick & Immunità", style="white", ratio=4, no_wrap=False)
-        t.add_column("Stacking DEF", justify="center", width=12, no_wrap=False)
+        t = Table(
+            title=title, show_header=True, header_style="bold magenta", padding=(0, 1), expand=True
+        )
+        t.add_column("Fase", style="bold cyan", min_width=10, no_wrap=True)
+        t.add_column("Boss Nemico", style="bold", ratio=3, min_width=14, no_wrap=False)
+        t.add_column("HP", justify="right", style="green", min_width=5, no_wrap=True)
+        t.add_column("ATK / Super", justify="right", style="yellow", min_width=11, no_wrap=False)
+        t.add_column("Azioni", justify="center", min_width=5, no_wrap=True)
+        t.add_column("Gimmick & Immunità", style="white", ratio=3, min_width=14, no_wrap=False)
+        t.add_column("Stacking DEF", justify="center", min_width=8, no_wrap=False)
     else:
         title = f"🎯 Stage Intelligence: {boss_stage.event_name} - {boss_stage.stage_name} ({total_battles} Battle{'s' if total_battles > 1 else ''})"
-        t = Table(title=title, show_header=True, header_style="bold magenta", expand=True)
-        t.add_column("Phase", style="bold cyan", width=12, no_wrap=True)
-        t.add_column("Boss Enemy", style="bold", ratio=4, no_wrap=False)
-        t.add_column("HP", justify="right", style="green", width=7, no_wrap=True)
-        t.add_column("ATK / Super", justify="right", style="yellow", width=13, no_wrap=True)
-        t.add_column("Actions", justify="center", width=7, no_wrap=True)
-        t.add_column("Gimmicks & Immunities", style="white", ratio=4, no_wrap=False)
-        t.add_column("Stacking DEF", justify="center", width=12, no_wrap=False)
+        t = Table(
+            title=title, show_header=True, header_style="bold magenta", padding=(0, 1), expand=True
+        )
+        t.add_column("Phase", style="bold cyan", min_width=10, no_wrap=True)
+        t.add_column("Boss Enemy", style="bold", ratio=3, min_width=14, no_wrap=False)
+        t.add_column("HP", justify="right", style="green", min_width=5, no_wrap=True)
+        t.add_column("ATK / Super", justify="right", style="yellow", min_width=11, no_wrap=False)
+        t.add_column("Actions", justify="center", min_width=5, no_wrap=True)
+        t.add_column("Gimmicks & Immunities", style="white", ratio=3, min_width=14, no_wrap=False)
+        t.add_column("Stacking DEF", justify="center", min_width=8, no_wrap=False)
 
     for p in phases:
         phase_label = f"B{getattr(p, 'battle_index', 1)} - R{getattr(p, 'round_index', 1)} (F{getattr(p, 'phase_index', 1)})"
@@ -1125,10 +1084,137 @@ def generate_deterministic_tactical_guide(
         )
         warnings_section += f"\n\n{header}\n" + "\n".join(pre_attack_warn_lines)
 
+    from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
     from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 
     rot_a_s1_viable = DokkanConstraintSolver.is_slot1_viable(rot_a.slot1, boss_stage=boss_stage)
     rot_b_s1_viable = DokkanConstraintSolver.is_slot1_viable(rot_b.slot1, boss_stage=boss_stage)
+
+    all_team_dedup: list[DokkanCard] = []
+    seen_u_ids: set[int] = set()
+    for u in [rot_a.slot1, rot_a.slot2, rot_b.slot1, rot_b.slot2, *floaters]:
+        uid = getattr(u, "id", id(u))
+        if uid not in seen_u_ids:
+            seen_u_ids.add(uid)
+            all_team_dedup.append(u)
+
+    # Boss gimmick notes per phase (Coercion / Cancels Dodge / AoE / Multi-Battle reset)
+    if boss_stage and getattr(boss_stage, "phases", None):
+        phases_list = list(boss_stage.phases)
+        lock_phases = [str(p.phase_index) for p in phases_list if getattr(p, "locks_slots", False)]
+        dodge_cancel_phases = [
+            str(p.phase_index) for p in phases_list if getattr(p, "cancels_dodge", False)
+        ]
+        aoe_phases = [str(p.phase_index) for p in phases_list if getattr(p, "has_aoe", False)]
+        gimmick_lines: list[str] = []
+        if lock_phases:
+            p_str = ", ".join(lock_phases)
+            if is_it:
+                gimmick_lines.append(
+                    f"- 🔒 **Coercion / Lock Slot (Fasi {p_str})**: il boss può bloccare un Floater/Slot 2 in Slot 1 — tieni pronto Ghost Usher o Sensu/Item e assicurati che l'unità bloccata possa incassare pre-attacco."
+                )
+            else:
+                gimmick_lines.append(
+                    f"- 🔒 **Coercion / Slot Lock (Phases {p_str})**: boss can lock a Floater/Slot 2 into Slot 1 — keep Ghost Usher ready or avoid fragile pre-SA units in locked turns."
+                )
+        if dodge_cancel_phases:
+            p_str = ", ".join(dodge_cancel_phases)
+            if is_it:
+                gimmick_lines.append(
+                    f"- 🚫 **Nullifica Evasione (Fasi {p_str})**: la Dodge è disabilitata (0%) — nelle fasi indicate contano solo Guardia, DR e DEF pura."
+                )
+            else:
+                gimmick_lines.append(
+                    f"- 🚫 **Cancels Dodge (Phases {p_str})**: evasion is nullified (0%) — rely solely on Guard, DR, and raw DEF in those phases."
+                )
+        if aoe_phases:
+            p_str = ", ".join(aoe_phases)
+            if is_it:
+                gimmick_lines.append(
+                    f"- 💥 **Attacchi AoE (Fasi {p_str})**: Slot 2 e Floater possono subire danni PRIMA di attaccare — proteggi i post-super difensori con Whis se scoperti."
+                )
+            else:
+                gimmick_lines.append(
+                    f"- 💥 **AoE Attacks (Phases {p_str})**: Slot 2 and Floaters can be hit BEFORE attacking — cover post-SA defenders with Whis when exposed."
+                )
+        if getattr(boss_stage, "is_multi_battle", False):
+            tb_cnt = getattr(boss_stage, "total_battles", 1)
+            if is_it:
+                gimmick_lines.append(
+                    f"- 🔁 **Multi-Battaglia ({tb_cnt} Battaglie)**: gli stack permanenti di ATK/DEF si azzerano ad ogni nuova battaglia."
+                )
+            else:
+                gimmick_lines.append(
+                    f"- 🔁 **Multi-Battle ({tb_cnt} Battles)**: permanent ATK/DEF stacks reset to 0 at the start of each battle."
+                )
+
+        # Finite Guard / DR expiration warnings
+        for u in all_team_dedup:
+            g_lim = getattr(u, "guard_turns_limit", None)
+            d_lim = getattr(u, "dr_turns_limit", None)
+            g_exp = bool(
+                g_lim and 0 < int(g_lim) <= 7 and not getattr(u, "is_guard_permanent", False)
+            )
+            d_exp = bool(d_lim and 0 < int(d_lim) <= 7 and not getattr(u, "is_dr_permanent", False))
+            if g_exp or d_exp:
+                parts: list[str] = []
+                if g_exp:
+                    parts.append(f"Guard ({g_lim}T)")
+                if d_exp:
+                    parts.append(f"DR ({d_lim}T)")
+                exp_label = " / ".join(parts)
+                if is_it:
+                    gimmick_lines.append(
+                        f"- ⏳ **{_name_with_badge(u)}**: {exp_label} temporanea — scade nei turni avanzati; accelera la chiusura o copri i turni scoperti con Whis."
+                    )
+                else:
+                    gimmick_lines.append(
+                        f"- ⏳ **{_name_with_badge(u)}**: temporary {exp_label} expires in longer fights — push fast clears or cover exposed turns with Whis."
+                    )
+
+        # Type disadvantage warnings (prioritize floaters & unshielded units vs lethal phases)
+        floater_ids = {getattr(fl, "id", id(fl)) for fl in floaters}
+        for u in all_team_dedup:
+            uid = getattr(u, "id", id(u))
+            is_fl = uid in floater_ids
+            has_guard_or_high_dr = bool(getattr(u, "has_guard", False)) or (
+                getattr(u, "damage_reduction_percent", 0) >= 50
+            )
+            if not is_fl and has_guard_or_high_dr:
+                continue
+            weak_phases: list[str] = []
+            for p in phases_list:
+                p_elem = getattr(p, "element", 0)
+                if not p_elem or not getattr(u, "element", 0):
+                    continue
+                # check_type_matchup(enemy, ally) == 1 means enemy has advantage -> ally disadvantaged
+                if check_type_matchup(p_elem, u.element) == 1 and (
+                    is_fl
+                    or getattr(p, "estimated_sa_damage", 0) >= 800_000
+                    or getattr(p, "has_aoe", False)
+                ):
+                    sa_m = getattr(p, "estimated_sa_damage", 0) / 1_000_000
+                    sa_tag = f", SA ~{sa_m:.1f}M" if sa_m > 0 else ""
+                    weak_phases.append(f"F{p.phase_index} [{p.element_name}{sa_tag}]")
+            if weak_phases:
+                role_tag = "Floater" if is_fl else "Unità"
+                wp_str = ", ".join(weak_phases[:3])
+                if is_it:
+                    gimmick_lines.append(
+                        f"- 🔻 **{_name_with_badge(u)} [{role_tag}]**: svantaggio di tipo vs {wp_str} — evita di esporla alla Super senza Whis."
+                    )
+                else:
+                    gimmick_lines.append(
+                        f"- 🔻 **{_name_with_badge(u)} [{'Floater' if is_fl else 'Unit'}]**: type disadvantage vs {wp_str} — avoid exposing to Super without Whis."
+                    )
+
+        if gimmick_lines:
+            header = (
+                "### 🎯 Gimmick Boss, Scadenze Difese & Matchup"
+                if is_it
+                else "### 🎯 Boss Gimmicks, Defense Timers & Matchups"
+            )
+            warnings_section += f"\n\n{header}\n" + "\n".join(gimmick_lines)
 
     def _slot1_desc(is_viable: bool) -> str:
         if is_it:
@@ -1143,11 +1229,21 @@ def generate_deterministic_tactical_guide(
             else "in Slot 1 (⚠️ not a true Slot 1 tank against this boss: high pre-attack oneshot risk, protect with Whis or swap if attacks precede SA)"
         )
 
+    def _rot_meta(rot: Any, is_viable: bool) -> str:
+        links = list(getattr(rot, "shared_links", []) or [])
+        ki_links = list(getattr(rot, "shared_ki_links", []) or [])
+        syn = float(getattr(rot, "synergy_score", 0.0) or 0.0)
+        links_preview = ", ".join(links[:4]) if links else "-"
+        return (
+            f"[Anchor S1={'True' if is_viable else 'False'} | "
+            f"{len(links)} link ({len(ki_links)} Ki): {links_preview} | syn={syn:.1f}]"
+        )
+
     if is_it:
         return (
             f"### 🛡️ Piano Tattico Deterministico - Rotazioni\n"
-            f"- **Rotazione A**: Mantieni **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
-            f"- **Rotazione B**: Mantieni **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
+            f"- **Rotazione A**: {_rot_meta(rot_a, rot_a_s1_viable)} Mantieni **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
+            f"- **Rotazione B**: {_rot_meta(rot_b, rot_b_s1_viable)} Mantieni **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
             f"- **Floaters (Slot 3)**: Fai ruotare **{', '.join(_name_with_badge(f) for f in floaters)}** in Slot 3 per Ki support, gestione orbi e rotazione difensiva.\n\n"
             f"### 💊 Gestione Oggetti di Supporto\n"
             f"- **Whis**: Attivalo nei turni ad alto rischio o contro la Super Attack nemica per ridurre il danno del 40% per 2 turni.\n"
@@ -1157,8 +1253,8 @@ def generate_deterministic_tactical_guide(
         )
     return (
         f"### 🛡️ Deterministic Tactical Plan - Rotations\n"
-        f"- **Rotation A**: Keep **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
-        f"- **Rotation B**: Keep **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
+        f"- **Rotation A**: {_rot_meta(rot_a, rot_a_s1_viable)} Keep **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
+        f"- **Rotation B**: {_rot_meta(rot_b, rot_b_s1_viable)} Keep **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
         f"- **Floaters (Slot 3)**: Rotate **{', '.join(_name_with_badge(f) for f in floaters)}** in Slot 3 for Ki support, orb changing, and rotation defense.\n\n"
         f"### 💊 Support Items Usage\n"
         f"- **Whis**: Activate on dangerous turns or against enemy Super Attack to reduce damage by 40% for 2 turns.\n"

@@ -206,10 +206,11 @@ class TeamBuilder:
         cards: list[DokkanCard],
         boss_target: str | None = None,
         language: str = "it",
-        generate_tactics: bool = True,
+        generate_tactics: bool = False,
         friend_leader: DokkanCard | None = None,
         candidate_pool: list[DokkanCard] | None = None,
         boss_stage: Any = None,
+        ai_client: DokkanAIClient | None = None,
     ) -> TeamRecommendation:
         if len(cards) < 6:
             raise ValueError(f"Need 6 cards for team formation, got {len(cards)}")
@@ -281,10 +282,11 @@ class TeamBuilder:
 
         tactical_guide = ""
         ai_reasoning: str | None = None
+        active_client = ai_client or self.ai_client
 
-        if generate_tactics and self.ai_client and self.ai_client.is_available():
+        if generate_tactics and active_client and active_client.is_available():
             try:
-                tactical_guide, ai_reasoning = self.ai_client.analyze_team_strategy(
+                tactical_guide, ai_reasoning = active_client.analyze_team_strategy(
                     team_summary=summary_text,
                     boss_info=boss_target,
                     language=language,
@@ -420,8 +422,8 @@ class TeamBuilder:
         language: str = "it",
         failure_report: FailureReport | None = None,
         ai_client: DokkanAIClient | None = None,
-        use_ai_advisor: bool | None = None,
-        generate_tactics: bool = True,
+        use_ai_advisor: bool | None = False,
+        generate_tactics: bool = False,
         mission_batch: Any | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
         if len(candidate_pool) < 6:
@@ -520,6 +522,7 @@ class TeamBuilder:
             generate_tactics=generate_tactics,
             candidate_pool=candidate_pool,
             boss_stage=boss_stage,
+            ai_client=client,
         )
         if mission_batch is not None:
             team_rec.target_missions = list(getattr(mission_batch, "missions", []))
@@ -543,8 +546,8 @@ class TeamBuilder:
         language: str = "it",
         failure_report: FailureReport | None = None,
         ai_client: DokkanAIClient | None = None,
-        use_ai_advisor: bool | None = None,
-        generate_tactics: bool = True,
+        use_ai_advisor: bool | None = False,
+        generate_tactics: bool = False,
         mission_batch: Any | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
         """Synthesizes the optimal team for a challenge stage (contract method)."""

@@ -333,13 +333,15 @@ class BotEngine:
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
     ) -> bool:
         """Starts autonomous AI Endgame Trial & Error runner task in background."""
         if self.is_task_running():
             self.emit_log(t("tasks.task_already_running"))
             return False
 
-        from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
+        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
         from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
         from dokkan_eza_link_farmer.ai.models import BossStage
 
@@ -347,10 +349,10 @@ class BotEngine:
             target_stage = (
                 stage_identifier
                 if isinstance(stage_identifier, BossStage)
-                else get_boss_stage(stage_identifier, dokkandb=self.dokkandb)
+                else resolve_stage_input(stage_identifier, dokkandb=self.dokkandb)
             )
         except Exception as e:
-            self.emit_log(f"Stage '{stage_identifier}' not found in catalog: {e}")
+            self.emit_log(f"Stage '{stage_identifier}' not found in cache or DokkanDB: {e}")
             return False
 
         attempts = (
@@ -371,6 +373,8 @@ class BotEngine:
             force_solve=force_solve,
             mission_batch=mission_batch,
             enable_telemetry=enable_telemetry,
+            use_ai_advisor=use_ai_advisor,
+            generate_tactics=generate_tactics,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
@@ -390,16 +394,18 @@ class BotEngine:
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
     ) -> Any:
         """Runs AI Endgame Trial & Error synchronously (for direct CLI execution)."""
-        from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
+        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
         from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
         from dokkan_eza_link_farmer.ai.models import BossStage
 
         target_stage = (
             stage_identifier
             if isinstance(stage_identifier, BossStage)
-            else get_boss_stage(stage_identifier, dokkandb=self.dokkandb)
+            else resolve_stage_input(stage_identifier, dokkandb=self.dokkandb)
         )
         attempts = (
             max_attempts
@@ -419,6 +425,8 @@ class BotEngine:
             force_solve=force_solve,
             mission_batch=mission_batch,
             enable_telemetry=enable_telemetry,
+            use_ai_advisor=use_ai_advisor,
+            generate_tactics=generate_tactics,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )

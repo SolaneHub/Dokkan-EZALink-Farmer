@@ -134,6 +134,8 @@ class EndgameRunner:
         mission_batch: Any | None = None,
         battle_simulator: BattleSimulatorFn | None = None,
         enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
     ) -> None:
@@ -142,6 +144,9 @@ class EndgameRunner:
         self.detector = detector
         self.dokkandb = dokkandb or DokkanDBClient()
         self.ai_client = ai_client
+        self.use_ai_advisor = use_ai_advisor
+        self.generate_tactics = generate_tactics
+        self.last_recommendation: Any | None = None
         self.solver = DokkanConstraintSolver()
         self.team_builder = team_builder or TeamBuilder(
             dokkandb=self.dokkandb,
@@ -326,9 +331,11 @@ class EndgameRunner:
         rec, _shortlist = self.team_builder.select_best_team_for_boss(
             candidate_pool=self.user_box,
             boss_stage=stage,
-            generate_tactics=False,
+            use_ai_advisor=self.use_ai_advisor,
+            generate_tactics=self.generate_tactics,
             mission_batch=self.mission_batch,
         )
+        self.last_recommendation = rec
         self.current_team = list(rec.all_cards)
         table_str = format_team_summary_table(self.current_team)
         self.log(
@@ -337,6 +344,8 @@ class EndgameRunner:
             f"{rec.rotation_b.slot1.name} & {rec.rotation_b.slot2.name})"
         )
         self.log(f"\n[Step A] Synthesized Team Summary Table:\n{table_str}\n")
+        if rec.tactical_analysis:
+            self.log(f"[Step A] Tactical Guide:\n{rec.tactical_analysis}\n")
         return self.current_team
 
     # =========================================================================
@@ -642,7 +651,7 @@ class EndgameRunner:
         elif self.boss_stage is not None:
             target_stage = self.boss_stage
         else:
-            target_stage = get_boss_stage(10101)  # Default: Red Zone Broly
+            target_stage = get_boss_stage(10101, dokkandb=self.dokkandb)  # Default: Red Zone Broly
 
         self.boss_stage = target_stage
         if self._stopped:
