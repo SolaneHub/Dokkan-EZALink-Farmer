@@ -4,15 +4,17 @@ import contextlib
 import logging
 import os
 import re
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import questionary
-from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
+    from rich.console import Console
+
     from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 
 from dokkan_eza_link_farmer.ai.boss_models import (
@@ -39,6 +41,11 @@ STAGE_NAMES = {
 }
 
 
+def resolve_link_stage(val: str) -> tuple[str, str]:
+    """Resolves link stage identifier into (target_stage, stage_name)."""
+    return _resolve_link_stage(val)
+
+
 def _resolve_link_stage(val: str) -> tuple[str, str]:
     """Resolves link stage identifier into (target_stage, stage_name)."""
     low = val.lower().strip()
@@ -55,7 +62,7 @@ def _resolve_link_stage(val: str) -> tuple[str, str]:
 
 
 @contextlib.contextmanager
-def _ui_boundary(console: Console, cancel_msg: str | None = None):
+def _ui_boundary(console: Console, cancel_msg: str | None = None) -> Generator[None, None, None]:
     """Context manager handling user cancellations and terminal errors uniformly."""
     try:
         yield
@@ -197,7 +204,9 @@ def _resolve_stage_by_diff(stages: list[dict[str, Any]], diff_spec: Any) -> dict
     return max(stages, key=_extract_stage_difficulty)
 
 
-def handle_eza_interactive(engine: BotEngine, console: Console, args: list | None = None) -> None:
+def handle_eza_interactive(
+    engine: BotEngine, console: Console, args: list[str] | None = None
+) -> None:
     """Handles EZA command: declarative flag execution or interactive DokkanDB selection."""
     args = list(args) if args else []
     farming_cfg = (
@@ -223,19 +232,17 @@ def handle_eza_interactive(engine: BotEngine, console: Console, args: list | Non
         ):
             target_lvl = int(args[idx + 1])
             break
-        elif (low.startswith("--eza=") or low.startswith("--level=")) and (
-            v := low.split("=", 1)[1]
-        ).isdigit():
+        if low.startswith(("--eza=", "--level=")) and (v := low.split("=", 1)[1]).isdigit():
             target_lvl = int(v)
             break
-        elif low in ("auto", "classic"):
+        if low in ("auto", "classic"):
             target_lvl = (
                 int(args[idx + 1])
                 if idx + 1 < len(args) and str(args[idx + 1]).isdigit()
                 else default_lvl
             )
             break
-        elif str(arg).isdigit():
+        if str(arg).isdigit():
             target_lvl = int(arg)
             break
 
@@ -318,16 +325,19 @@ def handle_eza_interactive(engine: BotEngine, console: Console, args: list | Non
             engine.start_eza_farm(target_level=lvl, target_eza=chosen)
 
 
-def handle_link_interactive(engine: BotEngine, console: Console, args: list | None = None) -> None:
+def handle_link_interactive(
+    engine: BotEngine, console: Console, args: list[str] | None = None
+) -> None:
     """Handles Link Leveling command: declarative flag execution or interactive wizard."""
     args = list(args) if args else []
     runs: int | None = None
     use_boost: bool | None = None
+    use_meat: bool | None = None
     filter_ur = False
     filter_lr = False
     target_stage: str | None = None
     stage_name: str | None = None
-    has_target_args = False
+    skip_wizard = False
 
     skip_next = False
     for idx, arg in enumerate(args):
@@ -336,34 +346,37 @@ def handle_link_interactive(engine: BotEngine, console: Console, args: list | No
             continue
         low = str(arg).lower()
         if low in ("--link", "link"):
-            has_target_args = True
+            skip_wizard = True
         elif low in ("--ur", "-ur", "ur"):
-            filter_ur = has_target_args = True
+            filter_ur = True
         elif low in ("--lr", "-lr", "lr"):
-            filter_lr = has_target_args = True
+            filter_lr = True
         elif low in ("boost", "--boost", "-b"):
-            use_boost = has_target_args = True
+            use_boost = True
         elif low in ("noboost", "no-boost", "--no-boost", "-nb"):
             use_boost = False
-            has_target_args = True
+        elif low in ("meat", "--meat"):
+            use_meat = True
+        elif low in ("nomeat", "no-meat", "--no-meat"):
+            use_meat = False
         elif low in ("--runs", "-r") and idx + 1 < len(args) and str(args[idx + 1]).isdigit():
-            runs, has_target_args, skip_next = int(args[idx + 1]), True, True
+            runs, skip_next = int(args[idx + 1]), True
         elif low.startswith("--runs=") and (v := low.split("=", 1)[1]).isdigit():
-            runs, has_target_args = int(v), True
+            runs = int(v)
         elif low in ("--stage", "-s") and idx + 1 < len(args):
             target_stage, stage_name = _resolve_link_stage(str(args[idx + 1]))
-            has_target_args, skip_next = True, True
+            skip_wizard, skip_next = True, True
         elif low.startswith("--stage="):
             target_stage, stage_name = _resolve_link_stage(low.split("=", 1)[1])
-            has_target_args = True
+            skip_wizard = True
         elif str(arg).isdigit() and int(arg) > 0:
-            runs, has_target_args = int(arg), True
+            runs = int(arg)
         elif not low.startswith("-"):
             target_stage, stage_name = _resolve_link_stage(low)
-            has_target_args = True
+            skip_wizard = True
 
-    # Interactive questionary wizard only if NO target arguments provided
-    if not has_target_args:
+    # Open interactive menu whenever stage wasn't explicitly specified (e.g. `link --boost --meat`)
+    if not skip_wizard:
         with _ui_boundary(console):
             stage_choices = [
                 questionary.Choice(title=STAGE_NAMES["area_39_3"], value="area_39_3"),
@@ -381,26 +394,28 @@ def handle_link_interactive(engine: BotEngine, console: Console, args: list | No
             target_stage = str(selected_stage)
             stage_name = STAGE_NAMES.get(target_stage, t("cli.link.stage_spirit"))
 
-            runs_str = questionary.text(t("cli.link.runs_prompt"), default="").ask()
-            if runs_str is None:
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
-                return
-            if runs_str.isdigit():
-                runs = int(runs_str)
+            if runs is None:
+                runs_str = questionary.text(t("cli.link.runs_prompt"), default="").ask()
+                if runs_str is None:
+                    console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                    return
+                if runs_str.isdigit():
+                    runs = int(runs_str)
 
-            rarity_choices = [
-                questionary.Choice(title="💎 UR (Ultra Rare)", value="ur"),
-                questionary.Choice(title="👑 LR (Legendary Rare)", value="lr"),
-            ]
-            selected_rarities = questionary.checkbox(
-                t("cli.link.rarity_prompt"), choices=rarity_choices
-            ).ask()
-            if selected_rarities is None:
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
-                return
-            filter_ur = "ur" in selected_rarities
-            filter_lr = "lr" in selected_rarities
-        if target_stage is None:
+            if not filter_ur and not filter_lr:
+                rarity_choices = [
+                    questionary.Choice(title="💎 UR (Ultra Rare)", value="ur"),
+                    questionary.Choice(title="👑 LR (Legendary Rare)", value="lr"),
+                ]
+                selected_rarities = questionary.checkbox(
+                    t("cli.link.rarity_prompt"), choices=rarity_choices
+                ).ask()
+                if selected_rarities is None:
+                    console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                    return
+                filter_ur = "ur" in selected_rarities
+                filter_lr = "lr" in selected_rarities
+        if not target_stage:
             return
 
     if not target_stage:
@@ -415,9 +430,12 @@ def handle_link_interactive(engine: BotEngine, console: Console, args: list | No
     rarity_tags = [r for r, cond in [("UR", filter_ur), ("LR", filter_lr)] if cond]
     rarity_label = " + ".join(rarity_tags) if rarity_tags else t("cli.link.rarity_all")
 
+    meat_suffix = (
+        " | Meat: ON" if use_meat is True else (" | Meat: OFF" if use_meat is False else "")
+    )
     console.print(f"[bold green]{t('cli.link.selected_stage', name=stage_name)}[/bold green]")
     console.print(
-        f"[dim]{t('cli.link.summary', runs=runs_display, boost=boost_label, rarity=rarity_label)}[/dim]"
+        f"[dim]{t('cli.link.summary', runs=runs_display, boost=boost_label, rarity=rarity_label)}{meat_suffix}[/dim]"
     )
 
     spirit_event = None
@@ -434,24 +452,28 @@ def handle_link_interactive(engine: BotEngine, console: Console, args: list | No
                 f"[bold green]{t('cli.link.event_info', name=spirit_event.get('name', stage_name), status=status_text)}[/bold green]"
             )
 
-    engine.start_link_level_farm(
-        runs=runs,
-        target_event=spirit_event,
-        use_boost=use_boost,
-        filter_ur=filter_ur,
-        filter_lr=filter_lr,
-        target_stage=target_stage,
-        stage_name=stage_name,
-    )
+    link_kwargs: dict[str, Any] = {
+        "runs": runs,
+        "target_event": spirit_event,
+        "use_boost": use_boost,
+        "filter_ur": filter_ur,
+        "filter_lr": filter_lr,
+        "target_stage": target_stage,
+        "stage_name": stage_name,
+    }
+    if use_meat is not None:
+        link_kwargs["use_meat"] = use_meat
+    engine.start_link_level_farm(**link_kwargs)
 
 
 def handle_stage_farm_interactive(
-    engine: BotEngine, console: Console, args: list | None = None
+    engine: BotEngine, console: Console, args: list[str] | None = None
 ) -> None:
     """Handles stage auto-clearing command: repeats stage until stamina depleted or runs reached."""
     args = list(args) if args else []
     runs: int | None = None
     use_boost: bool | None = None
+    use_meat: bool | None = None
     preferred_diff: str | None = None
 
     skip_next = False
@@ -464,6 +486,10 @@ def handle_stage_farm_interactive(
             use_boost = True
         elif low in ("noboost", "no-boost", "--no-boost", "-nb"):
             use_boost = False
+        elif low in ("meat", "--meat"):
+            use_meat = True
+        elif low in ("nomeat", "no-meat", "--no-meat"):
+            use_meat = False
         elif low in ("super", "--super"):
             preferred_diff = "super"
         elif low in ("super2", "--super2"):
@@ -480,7 +506,7 @@ def handle_stage_farm_interactive(
         ):
             runs, skip_next = int(v), True
         elif (
-            (low.startswith("--stage=") or low.startswith("--runs="))
+            low.startswith(("--stage=", "--runs="))
             and (v := low.split("=", 1)[1]).isdigit()
             and int(v) > 0
         ):
@@ -501,11 +527,18 @@ def handle_stage_farm_interactive(
     )
     console.print(f"[dim cyan]{t('cli.stage.hint_navigate')}[/dim cyan]")
 
-    engine.start_stage_farm(runs=runs, use_boost=use_boost, preferred_difficulty=preferred_diff)
+    stage_kwargs: dict[str, Any] = {
+        "runs": runs,
+        "use_boost": use_boost,
+        "preferred_difficulty": preferred_diff,
+    }
+    if use_meat is not None:
+        stage_kwargs["use_meat"] = use_meat
+    engine.start_stage_farm(**stage_kwargs)
 
 
 def handle_challenge_interactive(
-    engine: BotEngine, console: Console, args: list | None = None
+    engine: BotEngine, console: Console, args: list[str] | None = None
 ) -> None:
     """Interactive Challenge Event selector, Stage selector & Multi-mission Solver."""
     from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler, MissionParser
@@ -612,7 +645,7 @@ def handle_challenge_interactive(
         ev_id = int(selected_event.get("id") or 0)
         ev_name = (selected_event.get("name") or "Challenge").replace("\n", " ").strip()
         details = engine.dokkandb.get_event_details(ev_id)
-        quests = details.get("quests", []) if details else []
+        quests: list[dict[str, Any]] = details.get("quests", []) if details else []
         quests.sort(key=lambda q: int(q.get("quest_id", 0)))
 
         target_stage_num: int = 1
@@ -763,7 +796,7 @@ def handle_challenge_interactive(
 def handle_box_scan_interactive(
     engine: BotEngine,
     console: Console,
-    args: list | None = None,
+    args: list[str] | None = None,
     log_file: str | None = None,
 ) -> None:
     """Interactive OCR Character Box Scanner to autonomously build config/box.json."""
@@ -827,7 +860,7 @@ def handle_box_scan_interactive(
             if mode is None or mode == "cancel":
                 console.print(f"[yellow]{t('cli.scan_box.cancelled')}[/yellow]")
                 return
-            elif mode == -1:
+            if mode == -1:
                 lim_str = Prompt.ask(t("cli.scan_box.prompt_max_cards"), default="100").strip()
                 max_cards = int(lim_str) if lim_str.isdigit() else 100
             elif mode > 0:
@@ -996,12 +1029,13 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
                 border_style="green",
             )
         )
-        return batch
     except (KeyboardInterrupt, EOFError):
         return None
     except Exception as e:
         logger.debug(f"Unexpected error in prompt_stage_missions: {e}")
         return None
+    else:
+        return batch
 
 
 def ai_find_partners(engine: BotEngine, console: Console, query: str = "") -> None:
@@ -1124,14 +1158,10 @@ def ai_build_team(
                 )
                 stage = select_fn()
                 if stage:
-                    (
-                        on_build_for_stage
-                        or (
-                            lambda st: ai_build_team_for_stage(
-                                engine, console, st, on_render=on_render
-                            )
-                        )
-                    )(stage)
+                    if on_build_for_stage is not None:
+                        on_build_for_stage(stage)
+                    else:
+                        ai_build_team_for_stage(engine, console, stage, on_render=on_render)
                 return
 
             query = questionary.text(t("cli.ai.query_prompt")).ask()
@@ -1176,7 +1206,7 @@ def ai_build_team(
         while len(sub_units) < 5 and candidate_pool:
             sub_units.append(candidate_pool.pop(0))
 
-        team_cards = [leader_card] + sub_units[:5]
+        team_cards = [leader_card, *sub_units[:5]]
         rec = engine.team_builder.build_team_plan(team_cards, language=get_language())
         (on_render or render_team_presentation)(rec, title=f"🔄 {t('cli.ai.rotations_title')}")
 
@@ -1243,7 +1273,7 @@ def ai_configure_model(
 def handle_ai_interactive(
     engine: BotEngine,
     console: Console,
-    args: list | None = None,
+    args: list[str] | None = None,
     on_status: Callable[[], Any] | None = None,
     on_partner: Callable[[str], Any] | None = None,
     on_build: Callable[[str], Any] | None = None,
@@ -1282,9 +1312,15 @@ def handle_ai_interactive(
                 )
             )()
         elif action in ("partner", "link", "links"):
-            (on_partner or (lambda q: ai_find_partners(engine, console, query=q)))(query)
+            if on_partner is not None:
+                on_partner(query)
+            else:
+                ai_find_partners(engine, console, query=query)
         elif action in ("build", "team"):
-            (on_build or (lambda q: ai_build_team(engine, console, query=q)))(query)
+            if on_build is not None:
+                on_build(query)
+            else:
+                ai_build_team(engine, console, query=query)
         elif action in ("config", "switch"):
             (on_config or (lambda: ai_configure_model(engine, console, on_status=on_status)))()
         elif action in ("run", "endgame", "ai-run"):

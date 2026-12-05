@@ -120,6 +120,19 @@ def main() -> None:
         help="Disable Boost for Link Level farming",
     )
     parser.add_argument(
+        "--meat",
+        dest="meat",
+        action="store_true",
+        default=None,
+        help="Enable balanced Aged Meat (S/M/L) stamina refill",
+    )
+    parser.add_argument(
+        "--no-meat",
+        dest="meat",
+        action="store_false",
+        help="Disable Aged Meat stamina refill (stop when stamina runs out)",
+    )
+    parser.add_argument(
         "--challenge",
         type=str,
         nargs="?",
@@ -274,7 +287,11 @@ def main() -> None:
                 link_args.append("--boost")
             elif args.boost is False:
                 link_args.append("--no-boost")
-            cli.handle_link_interactive(link_args if link_args else ["39-3"])
+            if args.meat is True:
+                link_args.append("--meat")
+            elif args.meat is False:
+                link_args.append("--no-meat")
+            cli.handle_link_interactive(link_args or ["39-3"])
             if engine.is_task_running():
                 cli.monitor_task()
             return
@@ -296,7 +313,7 @@ def main() -> None:
                     if a in ("--stage", "-s") and idx + 1 < len(args.subcommand_args):
                         stage_target = args.subcommand_args[idx + 1]
                         break
-                    elif not a.startswith("-") and stage_target is None:
+                    if not a.startswith("-") and stage_target is None:
                         stage_target = a
 
             # If not specified, stage_target remains None so handle_ai_endgame_run()
@@ -401,6 +418,10 @@ def main() -> None:
                 stage_args.append("--boost")
             elif args.boost is False:
                 stage_args.append("--no-boost")
+            if args.meat is True:
+                stage_args.append("--meat")
+            elif args.meat is False:
+                stage_args.append("--no-meat")
             cli.handle_stage_farm_interactive(stage_args)
             if engine.is_task_running():
                 cli.monitor_task()
@@ -439,6 +460,10 @@ def main() -> None:
                 a in sub_args for a in ("--boost", "-b", "--no-boost", "-nb")
             ):
                 sub_args.append("--boost" if args.boost else "--no-boost")
+            if args.meat is not None and not any(
+                a in sub_args for a in ("--meat", "meat", "--no-meat", "no-meat")
+            ):
+                sub_args.append("--meat" if args.meat else "--no-meat")
             cli.handle_stage_farm_interactive(sub_args)
             if engine.is_task_running():
                 cli.monitor_task()

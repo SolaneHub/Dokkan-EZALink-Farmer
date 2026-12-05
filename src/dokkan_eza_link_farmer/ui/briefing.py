@@ -283,7 +283,7 @@ def render_team_presentation(
         if getattr(card, "is_friend_leader", False) or (friend is not None and card is friend):
             badge = Text(t("cli.briefing.friend_badge", loc=loc_label), style="bold cyan")
             return Text.assemble(base, badge)
-        elif (leader is not None and card is leader) or (
+        if (leader is not None and card is leader) or (
             leader is not None
             and getattr(card, "id", None) is not None
             and getattr(card, "id", None) == getattr(leader, "id", None)
@@ -325,8 +325,7 @@ def render_team_presentation(
                 cond_sum = pt.dr_base_percent + sum(
                     b.dr_percent for b in pt.team_conditional_buffs if b.dr_percent
                 )
-                if cond_sum > max_dr:
-                    max_dr = cond_sum
+                max_dr = max(max_dr, cond_sum)
 
         if team_dr > 0:
             if max_dr > team_dr:

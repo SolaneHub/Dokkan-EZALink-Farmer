@@ -91,7 +91,7 @@ def _resolve_boss_stage(
 class TerminalCLI:
     """Rich interactive Terminal Command Interface for Dokkan-EZALink-Farmer."""
 
-    def __init__(self, engine: BotEngine, args: list[str] | None = None):
+    def __init__(self, engine: BotEngine, args: list[str] | None = None) -> None:
         self.engine = engine
         self.console = Console()
         self.cli_args = list(args) if args else []
@@ -190,7 +190,7 @@ class TerminalCLI:
                 for f in f_list
                 if f.lower() not in ("--eza", "-e", "eza")
             ]
-            self.handle_eza_interactive(sub if sub else ["999"])
+            self.handle_eza_interactive(sub or ["999"])
             return True
 
         # 4. Link Leveling
@@ -203,7 +203,7 @@ class TerminalCLI:
             val = _get_flag_val(f_list, "--link")
             if val and val not in sub:
                 sub.insert(0, val)
-            self.handle_link_interactive(sub if sub else ["39-3"])
+            self.handle_link_interactive(sub or ["39-3"])
             return True
 
         # 5. Autonomous Challenge Solver (Checked before --stage to avoid flag collision)
@@ -273,24 +273,24 @@ class TerminalCLI:
 
         return False
 
-    def handle_eza_interactive(self, args: list | None = None) -> None:
+    def handle_eza_interactive(self, args: list[str] | None = None) -> None:
         """Handles EZA command: declarative flag execution or interactive DokkanDB selection."""
         wizards.handle_eza_interactive(self.engine, self.console, args or [])
 
-    def handle_link_interactive(self, args: list | None = None) -> None:
+    def handle_link_interactive(self, args: list[str] | None = None) -> None:
         """Handles Link Leveling command: declarative flag execution or interactive wizard."""
         wizards.handle_link_interactive(self.engine, self.console, args or [])
 
-    def handle_stage_farm_interactive(self, args: list | None = None) -> None:
+    def handle_stage_farm_interactive(self, args: list[str] | None = None) -> None:
         """Handles stage auto-clearing command: repeats stage until stamina runs out."""
         wizards.handle_stage_farm_interactive(self.engine, self.console, args or [])
 
-    def handle_challenge_interactive(self, args: list | None = None) -> None:
+    def handle_challenge_interactive(self, args: list[str] | None = None) -> None:
         """Interactive Challenge Event selector, Stage selector & Multi-mission Solver."""
         wizards.handle_challenge_interactive(self.engine, self.console, args)
 
     def handle_box_scan_interactive(
-        self, args: list | None = None, log_file: str | None = None
+        self, args: list[str] | None = None, log_file: str | None = None
     ) -> None:
         """Interactive OCR Character Box Scanner to autonomously build config/box.json."""
         wizards.handle_box_scan_interactive(self.engine, self.console, args, log_file=log_file)
@@ -332,7 +332,7 @@ class TerminalCLI:
         )
         briefing.render_endgame_result(res, console=self.console)
 
-    def handle_enrich_box(self, args: list | None = None) -> None:
+    def handle_enrich_box(self, args: list[str] | None = None) -> None:
         """Enriches user box (from AppPaths or config/box.json) with DokkanDB deep data."""
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
 
@@ -373,7 +373,7 @@ class TerminalCLI:
             rec, console=self.console, title=title, shortlist=shortlist
         )
 
-    def handle_ai_interactive(self, args: list | None = None) -> None:
+    def handle_ai_interactive(self, args: list[str] | None = None) -> None:
         """Interactive AI Team Builder & Tactical Advisor (Qwen / DeepSeek-R1)."""
         wizards.handle_ai_interactive(
             self.engine,
@@ -455,9 +455,13 @@ class TerminalCLI:
                 elif cmd == "lang":
                     self._dispatch_lang(cmd_args)
                 elif cmd == "connect":
-                    serial = cmd_args[0] if cmd_args else None
                     try:
-                        self.engine.connect(serial)
+                        if len(cmd_args) >= 3 and cmd_args[0].lower() == "pair":
+                            self.engine.adb.pair_wireless(cmd_args[1], cmd_args[2])
+                            self.engine.connect()
+                        else:
+                            serial = cmd_args[0] if cmd_args else None
+                            self.engine.connect(serial)
                     except Exception as e:
                         self.console.print(
                             f"[bold red]{t('cli.devices.connect_error', error=str(e))}[/]"

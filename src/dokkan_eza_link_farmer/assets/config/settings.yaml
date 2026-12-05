@@ -2,22 +2,25 @@ ai:
   api_key: ollama
   base_url: http://localhost:11434/v1
   enabled: true
-  model_family: llama
-  model_name: llama3.2:3b
+  keep_alive: 30s
+  model_family: granite
+  model_name: granite4:micro-h
+  num_ctx: 8192
   provider: ollama
   temperature: 0.3
+  think: false
 ai_teambuilder:
   confidence_threshold: 0.72
   enabled: true
   max_attempts: 10
-  ollama_model: llama3.2:3b
+  ollama_model: granite4:micro-h
   ollama_url: http://localhost:11434
   timeout_seconds: 120
 bot:
   auto_restart_app: true
-  loop_delay: 1.5
+  loop_delay: 0.4
   max_unknown_screens: 15
-  tap_delay: 0.8
+  tap_delay: 0.2
 device:
   adb_path: adb
   package_name: com.bandainamcogames.dbzdokkanww
@@ -32,7 +35,7 @@ farming:
   friend_refresh_coords:
   - 0.82
   - 0.18
-  friend_selection_mode: refresh
+  friend_selection_mode: reset_on_confirm
   stamina_refill_mode: none
 language: en
 link_leveling:
@@ -42,7 +45,7 @@ link_leveling:
   ensure_filter_every_run: false
   preferred_difficulty: super
   protected_slots: []
-  rebuild_team_every_run: true
+  rebuild_team_every_run: false
   target_event: spirit_and_time
   target_stage: saiyan_training
   use_attempt_again: true
