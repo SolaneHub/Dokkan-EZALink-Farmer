@@ -3,7 +3,7 @@ import sys
 import time
 
 
-def kill_existing_processes():
+def kill_existing_processes() -> None:
     """Terminates any running instances of Launch-Dokkan-EZALink to avoid WinError 5 lock."""
     if sys.platform == "win32":
         try:
@@ -11,13 +11,14 @@ def kill_existing_processes():
                 ["taskkill", "/F", "/IM", "Launch-Dokkan-EZALink.exe", "/T"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                check=False,
             )
             time.sleep(0.5)
         except Exception:
             pass
 
 
-def build():
+def build() -> None:
     kill_existing_processes()
     print("Building Launch-Dokkan-EZALink.exe...")
     sep = ";" if sys.platform == "win32" else ":"
@@ -85,7 +86,7 @@ def build():
         "main.py",
     ]
     print("Command:", " ".join(cmd))
-    res = subprocess.run(cmd)
+    res = subprocess.run(cmd, check=False)
     if res.returncode == 0:
         print("\n=============================================")
         print(" BUILD SUCCESSFUL! ")

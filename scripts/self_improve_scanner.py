@@ -88,13 +88,13 @@ def run_scanner(serial: str = "RZCTB0ETG9L", total_cards: int = 30) -> dict[str,
 
     config: dict[str, Any] = {}
     scanner = BoxScannerTask(adb=adb, vision=Vision(), config=config)
-    scanner._init_catalog()
+    scanner.init_catalog()
 
     w, h = adb.get_screen_size()
     logger.info(f"Screen size: {w}x{h}")
 
     initial_screen = adb.screencap()
-    is_details = scanner._is_card_details_screen(initial_screen)
+    is_details = scanner.is_card_details_screen(initial_screen)
     logger.info(f"Initial screen is_card_details: {is_details}")
 
     if not is_details:
@@ -103,7 +103,7 @@ def run_scanner(serial: str = "RZCTB0ETG9L", total_cards: int = 30) -> dict[str,
         logger.info(f"Tapping Slot 1 at ({slot1_x}, {slot1_y}) to open Card #1...")
         adb.tap(slot1_x, slot1_y, delay_after=1.5)
         current_screen = adb.screencap()
-        if not scanner._is_card_details_screen(current_screen):
+        if not scanner.is_card_details_screen(current_screen):
             logger.info("Retrying tap on Slot 1...")
             adb.tap(slot1_x, slot1_y, delay_after=1.5)
             current_screen = adb.screencap()
@@ -125,7 +125,7 @@ def run_scanner(serial: str = "RZCTB0ETG9L", total_cards: int = 30) -> dict[str,
         detected_text = scanner_module.extract_banner_text(current_screen)
         detected_sub, detected_nm = scanner_module.extract_banner_tokens(current_screen)
         detected_class, detected_elem = scanner_module.extract_element_badge(current_screen)
-        matcher = scanner_module.CatalogMatcher(scanner._catalog)
+        matcher = scanner_module.CatalogMatcher(scanner.catalog)
         cand, score = matcher.match_card_candidate(
             detected_text, detected_class=detected_class, detected_elem=detected_elem
         )
@@ -150,13 +150,13 @@ def run_scanner(serial: str = "RZCTB0ETG9L", total_cards: int = 30) -> dict[str,
                 detected_nm = scanner_module.stitch_marquee_text(detected_nm, nm2)
 
         rarity = cand.get("rarity", 4) if cand else 4
-        is_eza, is_seza, clv, mlv = scanner_module.extract_level_and_sa(
+        is_eza, _is_seza, _clv, _mlv = scanner_module.extract_level_and_sa(
             current_screen, rarity=rarity
         )
         is_rainbow, pot_pct = scanner_module.extract_potential_and_rainbow(current_screen)
 
         # Catalog validation
-        cat_card = scanner._id_index.get(int(cand.get("id") or 0)) if cand else None
+        cat_card = scanner.id_index.get(int(cand.get("id") or 0)) if cand else None
         cat_name = cat_card.get("name") if cat_card else None
         cat_subname = cat_card.get("subname") if cat_card else None
         cat_elem_code = cat_card.get("element") if cat_card else None

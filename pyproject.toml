@@ -81,20 +81,56 @@ exclude = [
 ]
 
 [tool.ruff.lint]
-select = [
-    "E",   # pycodestyle errors
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "B",   # flake8-bugbear
-    "UP",  # pyupgrade
-    "SIM", # flake8-simplify
-    "ARG", # flake8-unused-arguments
-]
+select = ["ALL"]
 ignore = [
-    "E501", # Line length (handled by formatter)
-    "B008", # Do not perform function call in argument defaults
+    # Formatter / mutually incompatible docstring rules
+    "COM812",  # Trailing commas (handled by ruff format)
+    "ISC001",  # Single-line implicit string concat (conflicts with ruff format)
+    "E501",    # Line length (handled by ruff format)
+    "D100",    # Undocumented public module
+    "D101",    # Undocumented public class
+    "D102",    # Undocumented public method
+    "D103",    # Undocumented public function
+    "D104",    # Undocumented public package
+    "D105",    # Undocumented magic method
+    "D107",    # Undocumented __init__
+    "D200",    # One-line docstring style
+    "D203",    # Conflicts with D211
+    "D205",    # Blank line after docstring summary
+    "D212",    # Multi-line docstring summary style
+    "D213",    # Multi-line docstring summary style
+    "D400",    # Trailing period in docstring summary
+    "D401",    # Imperative mood in docstring summary
+    "D415",    # Terminal punctuation in docstring summary
+    "PYI034",  # Requires Python 3.11+ typing.Self (project targets >=3.10)
+    # Noisy or domain-inappropriate rules
+    "CPY001",  # Missing copyright notice
+    "PLR2004", # Magic value comparisons (resolution/coordinates/STA constants)
+    "ANN401",  # Disallow Any (standard for JSON/YAML/OpenCV metadata dicts)
+    "FBT",     # Flake8 boolean trap (preserves existing API & CLI signatures)
+    "C901",    # McCabe complexity limits
+    "PLR09",   # Too many branches/statements/arguments/returns
+    "PLC0415", # Lazy imports inside functions (CLI startup speed & circular guards)
+    "BLE001",  # Catching broad Exception (resilient ADB/OCR/automation loops)
+    "S110",    # try-except-pass
+    "TRY003",  # Descriptive error messages inside raise
+    "EM",      # Exception string literals (EM101/EM102)
+    "PTH",     # os.path vs pathlib (preserves existing paths & test mocks)
+    "G004",    # Logging f-strings
+    "T201",    # Console print statements in CLI/TUI/scripts
+    "RUF001",  # Dokkan multiplication sign '×' & Japanese card strings
+    "RUF002",  # Dokkan multiplication sign '×' in docstrings
+    "RUF003",  # Dokkan multiplication sign '×' in comments
+    "S603",    # List-form subprocess.run/Popen calls (ADB, PyInstaller, uv)
+    "S607",    # Partial executable path (adb, taskkill, dns-sd)
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001"]
+"scripts/**" = ["SLF001", "INP001", "S103", "S605"]
+"tools/**" = ["S101", "INP001", "S103", "S311"]
+"main.py" = ["INP001"]
+"build_exe.py" = ["INP001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dokkan_eza_link_farmer"]
@@ -112,9 +148,10 @@ pythonVersion = "3.10"
 pythonPlatform = "Windows"
 venvPath = "."
 venv = ".venv"
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 reportMissingImports = true
 reportMissingTypeStubs = false
 reportUnknownMemberType = false
 reportUnknownArgumentType = false
 reportUnknownVariableType = false
+reportUnnecessaryTypeIgnoreComment = true

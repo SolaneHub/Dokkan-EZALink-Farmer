@@ -13,7 +13,7 @@ import datetime
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +25,14 @@ from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver  # noqa: E40
 INPUT_MATRIX_PATH = PROJECT_ROOT / "data" / "cards_tactical_matrix.json"
 OUTPUT_BENCHMARKS_PATH = PROJECT_ROOT / "data" / "damage_simulation_benchmarks.json"
 
-BOSS_BENCHMARKS = [
+
+class _BossBenchmark(TypedDict):
+    id: str
+    name: str
+    atk: int
+
+
+BOSS_BENCHMARKS: list[_BossBenchmark] = [
     {
         "id": "boss_2_5m",
         "name": "Standard Endgame Boss SA (2.5M)",
@@ -104,13 +111,12 @@ def estimate_defense_stats(card_data: dict[str, Any]) -> tuple[int, int, int]:
             sot_def = 350_000
         else:
             sot_def = 300_000
+    elif dr >= 40 and guard_t in ("permanent", "turn_limited"):
+        sot_def = 320_000
+    elif has_cliff:
+        sot_def = 280_000
     else:
-        if dr >= 40 and guard_t in ("permanent", "turn_limited"):
-            sot_def = 320_000
-        elif has_cliff:
-            sot_def = 280_000
-        else:
-            sot_def = 250_000
+        sot_def = 250_000
 
     # 2. Post-super DEF in Slot 2 (after 1-2 Super Attacks and on-attack multipliers)
     if s2_score >= 8.5:

@@ -46,7 +46,7 @@ def run_tests(mode: str, extra_args: list[str] | None = None) -> int:
         cmd = [sys.executable, "-m", "pytest", *args]
 
     start_time = time.perf_counter()
-    result = subprocess.run(cmd, env=env)
+    result = subprocess.run(cmd, env=env, check=False)
     elapsed = time.perf_counter() - start_time
 
     exit_code = result.returncode

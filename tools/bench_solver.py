@@ -223,11 +223,10 @@ def run_benchmark() -> int:
             "\n[bold green]✔ All mathematical solver performance targets satisfied successfully.[/bold green]\n"
         )
         return 0
-    else:
-        console.print(
-            "\n[bold red]✖ Performance targets breached. Micro-benchmark failed.[/bold red]\n"
-        )
-        return 1
+    console.print(
+        "\n[bold red]✖ Performance targets breached. Micro-benchmark failed.[/bold red]\n"
+    )
+    return 1
 
 
 def main() -> None:

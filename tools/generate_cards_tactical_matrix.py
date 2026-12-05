@@ -231,12 +231,12 @@ def evaluate_card_tactics(card: DokkanCard) -> dict[str, Any]:
     if (
         has_s23_guard
         or guard_t == "slot_2_3_locked"
-        or (has_s1_guard or guard_t == "slot_1_only")
-        and dr < 30
-        and dodge < 50
-        or card.has_on_hit_defense
-        and not (guard_t in ("permanent", "turn_limited", "slot_1_only") and dr >= 20)
-        and dr < 40
+        or ((has_s1_guard or guard_t == "slot_1_only") and dr < 30 and dodge < 50)
+        or (
+            card.has_on_hit_defense
+            and not (guard_t in ("permanent", "turn_limited", "slot_1_only") and dr >= 20)
+            and dr < 40
+        )
     ):
         is_fatal = True
 
@@ -285,20 +285,19 @@ def evaluate_card_tactics(card: DokkanCard) -> dict[str, Any]:
             if has_cliff and cliff_turn
             else None
         )
+    elif dr >= 30 or dodge >= 50 or guard_t in ("turn_limited", "high_chance"):
+        score = 2.0 + (dr / 100.0 * 2.0) + (dodge / 100.0 * 1.5)
+        s1_score = min(round(score, 1), 5.5)
+        s1_status = "UNSTABLE"
+        s1_warning = "UNSTABLE: High vulnerability in Slot 1 before attacking."
     else:
-        if dr >= 30 or dodge >= 50 or guard_t in ("turn_limited", "high_chance"):
-            score = 2.0 + (dr / 100.0 * 2.0) + (dodge / 100.0 * 1.5)
-            s1_score = min(round(score, 1), 5.5)
-            s1_status = "UNSTABLE"
-            s1_warning = "UNSTABLE: High vulnerability in Slot 1 before attacking."
-        else:
-            score = max(0.0, min(1.5, round((dr / 50.0) + (dodge / 100.0), 1)))
-            s1_score = score
-            s1_status = "LETHAL"
-            s1_warning = (
-                "LETHAL: Unit has no viable damage reduction, guard, or dodge "
-                "to survive Slot 1 boss Super Attacks."
-            )
+        score = max(0.0, min(1.5, round((dr / 50.0) + (dodge / 100.0), 1)))
+        s1_score = score
+        s1_status = "LETHAL"
+        s1_warning = (
+            "LETHAL: Unit has no viable damage reduction, guard, or dodge "
+            "to survive Slot 1 boss Super Attacks."
+        )
 
     # ----------------------------------------------------
     # Slot 2 Evaluation & Scoring
@@ -434,12 +433,16 @@ def validate_matrix_schema(matrix: dict[str, Any]) -> None:
         assert isinstance(c["card_id"], int)
         assert isinstance(c["name"], str)
         assert isinstance(c["element"], str)
-        assert isinstance(c["slot1_score"], (int, float)) and 0.0 <= c["slot1_score"] <= 10.0
-        assert isinstance(c["slot2_score"], (int, float)) and 0.0 <= c["slot2_score"] <= 10.0
-        assert isinstance(c["slot3_score"], (int, float)) and 0.0 <= c["slot3_score"] <= 10.0
+        assert isinstance(c["slot1_score"], (int, float))
+        assert 0.0 <= c["slot1_score"] <= 10.0
+        assert isinstance(c["slot2_score"], (int, float))
+        assert 0.0 <= c["slot2_score"] <= 10.0
+        assert isinstance(c["slot3_score"], (int, float))
+        assert 0.0 <= c["slot3_score"] <= 10.0
         assert c["slot1_status"] in valid_statuses, f"Invalid status: {c['slot1_status']}"
         assert c["guard_type"] in valid_guards, f"Invalid guard: {c['guard_type']}"
-        assert isinstance(c["dr_percent"], int) and 0 <= c["dr_percent"] <= 100
+        assert isinstance(c["dr_percent"], int)
+        assert 0 <= c["dr_percent"] <= 100
         assert isinstance(c["has_intro_cliff"], bool)
         assert c["cliff_turn"] is None or (isinstance(c["cliff_turn"], int) and c["cliff_turn"] > 0)
         assert isinstance(c["has_slot_2_3_guard"], bool)

@@ -27,7 +27,7 @@ if sys.platform == "win32":
             sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
-def copy_docs(root_dir: str, target_dir: str):
+def copy_docs(root_dir: str, target_dir: str) -> None:
     """Copies documentation to the target distribution folder."""
     for doc_file in [
         "COMMANDS.md",
@@ -48,7 +48,7 @@ def copy_docs(root_dir: str, target_dir: str):
                 break
 
 
-def build(onefile: bool = False):
+def build(onefile: bool = False) -> None:
     print("=" * 60)
     print("🔨 DOKKAN BATTLE BOT - STANDALONE TERMINAL BUILDER")
     print("=" * 60)
@@ -159,7 +159,7 @@ def build(onefile: bool = False):
 
     print("\nExecuting PyInstaller command...")
     print(" ".join(cmd))
-    res = subprocess.run(cmd, cwd=root_dir)
+    res = subprocess.run(cmd, cwd=root_dir, check=False)
     if res.returncode != 0:
         print(f"\n❌ Build error (Exit code: {res.returncode})")
         sys.exit(res.returncode)

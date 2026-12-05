@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
@@ -21,7 +22,7 @@ def download_post_10th_cards(
     start_date: str = "2025-01-28",
     region: str = "glb",
     max_workers: int = 4,
-) -> dict:
+) -> dict[str, Any]:
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     db = DokkanDBClient()
 
@@ -44,7 +45,7 @@ def download_post_10th_cards(
     )
 
     # Collect unique card IDs and transformation IDs
-    target_ids = set()
+    target_ids: set[int] = set()
     for c in eligible_catalog_cards:
         cid = c.get("id")
         if cid:
@@ -56,11 +57,11 @@ def download_post_10th_cards(
 
     logger.info(f"Total unique card IDs to fetch (including transformations): {len(target_ids)}")
 
-    cards_by_id: dict[int, dict] = {}
+    cards_by_id: dict[int, dict[str, Any]] = {}
     completed = 0
     total = len(target_ids)
 
-    def _fetch_single(cid: int):
+    def _fetch_single(cid: int) -> tuple[int, dict[str, Any] | None]:
         card_data = db.get_card(cid, region=region)
         if not card_data and region == "glb":
             # fallback to JP if not in GLB
@@ -89,16 +90,19 @@ def download_post_10th_cards(
                     logger.info(
                         f"Progress: {completed}/{total} cards fetched ({(completed / total) * 100:.1f}%)"
                     )
-            except Exception as e:
-                logger.error(f"Error fetching card {cid}: {e}")
+            except Exception:
+                logger.exception(f"Error fetching card {cid}")
 
     elapsed = time.time() - t0
     logger.info(f"Downloaded {len(cards_by_id)} cards in {elapsed:.1f}s")
 
     # Sort cards by open_at descending, then ID
+    def _sort_key(x: dict[str, Any]) -> tuple[str, int]:
+        return (str(x.get("open_at") or ""), int(x.get("id") or 0))
+
     sorted_cards = sorted(
         cards_by_id.values(),
-        key=lambda x: (str(x.get("open_at") or ""), int(x.get("id") or 0)),
+        key=_sort_key,
         reverse=True,
     )
 

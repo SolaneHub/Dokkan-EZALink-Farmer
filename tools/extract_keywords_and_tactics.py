@@ -23,7 +23,7 @@ def clean_dokkan_text(text: str) -> str:
     return " ".join(cleaned.split())
 
 
-def extract_keywords_and_tactics():
+def extract_keywords_and_tactics() -> None:
     if not os.path.exists(CARDS_JSON_PATH):
         raise FileNotFoundError(f"Missing {CARDS_JSON_PATH}")
 
@@ -263,16 +263,16 @@ def extract_keywords_and_tactics():
 
         # Ki Sphere conditional defense and orb changers
         is_rainbow_changer = bool(
-            re.search(r"changes?\s+.*to\s+rainbow\s+ki sphere", clean_p, re.I)
-            or re.search(r"randomly changes?\s+.*to\s+rainbow", clean_p, re.I)
+            re.search(r"changes?\s+.*to\s+rainbow\s+ki sphere", clean_p, re.IGNORECASE)
+            or re.search(r"randomly changes?\s+.*to\s+rainbow", clean_p, re.IGNORECASE)
             or re.search(
                 r"changes?\s+.*ki spheres?\s+(?:of\s+a\s+certain\s+type\s+)?to\s+rainbow",
                 clean_p,
-                re.I,
+                re.IGNORECASE,
             )
         )
         is_orb_changer = is_rainbow_changer or bool(
-            re.search(r"changes?\s+.*ki spheres?\s+to\s+", clean_p, re.I)
+            re.search(r"changes?\s+.*ki spheres?\s+to\s+", clean_p, re.IGNORECASE)
             or "orb changing" in clean_p
         )
 

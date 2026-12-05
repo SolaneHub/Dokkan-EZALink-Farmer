@@ -60,6 +60,8 @@ def check_for_updates(current_version: str) -> dict[str, Any] | None:
     Checks the official GitHub Releases API for a newer tag.
     Returns release information dictionary if an update is available, else None.
     """
+    if not GITHUB_API_LATEST.startswith("https://"):
+        raise ValueError(f"Unsupported update URL scheme: {GITHUB_API_LATEST}")
     try:
         req = urllib.request.Request(
             GITHUB_API_LATEST,
@@ -68,7 +70,7 @@ def check_for_updates(current_version: str) -> dict[str, Any] | None:
                 "Accept": "application/vnd.github.v3+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=8) as response:
+        with urllib.request.urlopen(req, timeout=8) as response:  # noqa: S310 - scheme validated above
             if response.status != 200:
                 return None
             data = json.loads(response.read().decode("utf-8"))
@@ -124,10 +126,10 @@ def launch_detached_process(command_args: list[str]) -> bool:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-        return True
-    except Exception as e:
-        logger.error("Failed to launch detached background process: %s", e)
+    except Exception:
+        logger.exception("Failed to launch detached background process")
         return False
+    return True
 
 
 def run_powershell_hidden(script_content: str) -> bool:

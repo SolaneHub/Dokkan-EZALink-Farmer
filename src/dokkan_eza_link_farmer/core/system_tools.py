@@ -145,7 +145,7 @@ class SingleInstanceMutex:
     access conflicts on ADB connections and game automations.
     """
 
-    def __init__(self, app_id: str = "Dokkan-EZALink-Farmer-SingleInstance"):
+    def __init__(self, app_id: str = "Dokkan-EZALink-Farmer-SingleInstance") -> None:
         self.app_id = app_id
         self.is_locked = False
         self._handle: Any = None
@@ -157,18 +157,19 @@ class SingleInstanceMutex:
             try:
                 import ctypes
 
-                self._kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+                self._kernel32 = ctypes.windll.kernel32
                 mutex_name = f"Global\\{self.app_id}"
                 self._handle = self._kernel32.CreateMutexW(None, False, mutex_name)
                 last_error = self._kernel32.GetLastError()
-                # ERROR_ALREADY_EXISTS = 183
+                # Win32 error code 183 indicates mutex already exists
                 if last_error == 183:
                     self.is_locked = False
                     return False
                 self.is_locked = True
-                return True
             except Exception:
                 pass
+            else:
+                return True
 
         # Fallback / POSIX file lock
         import tempfile
@@ -182,10 +183,11 @@ class SingleInstanceMutex:
 
                 fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.is_locked = True
-            return True
         except Exception:
             self.is_locked = False
             return False
+        else:
+            return True
 
     def release(self) -> None:
         """Releases the single-instance mutex."""
@@ -209,7 +211,7 @@ class SingleInstanceMutex:
         self.acquire()
         return self
 
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
         self.release()
 
 
@@ -280,7 +282,7 @@ class ToolLocator:
         # Tier 1: Configured path in settings.yaml
         if configured_path:
             clean_cfg = configured_path.strip()
-            if clean_cfg and clean_cfg != tool_name and clean_cfg != exe_name:
+            if clean_cfg and clean_cfg not in (tool_name, exe_name):
                 if os.path.isfile(clean_cfg):
                     return (os.path.abspath(clean_cfg), "Tier 1 (Explicit config)")
                 # If configured path is a directory
@@ -405,8 +407,8 @@ class ToolLocator:
                 try:
                     with winreg.OpenKey(root_key, sub_key) as key:
                         raw_path, _ = winreg.QueryValueEx(key, "Path")
-                        for folder in raw_path.split(";"):
-                            folder = folder.strip().strip('"')
+                        for raw_folder in raw_path.split(";"):
+                            folder = raw_folder.strip().strip('"')
                             if not folder:
                                 continue
                             candidate = os.path.join(folder, exe_name)
@@ -459,11 +461,11 @@ class ToolLocator:
         matches: list[str] = []
         for pat in patterns:
             try:
-                for hit in glob.glob(pat, recursive=True):
-                    if os.path.isfile(hit) and not hit.endswith(".lnk"):
-                        matches.append(hit)
-            except Exception:
+                hits = glob.glob(pat, recursive=True)
+            except Exception:  # noqa: S112
+                # Skip malformed or inaccessible glob patterns.
                 continue
+            matches.extend(hit for hit in hits if os.path.isfile(hit) and not hit.endswith(".lnk"))
 
         if not matches:
             return None
@@ -479,20 +481,20 @@ class ToolLocator:
             return None
         try:
             res = subprocess.run(
-                [tool_path, "--version"], capture_output=True, text=True, timeout=4
+                [tool_path, "--version"], capture_output=True, text=True, timeout=4, check=False
             )
             out = res.stdout.strip() or res.stderr.strip()
-            first_line = out.splitlines()[0] if out else "Unknown"
-            return first_line
         except Exception:
             try:
                 res = subprocess.run(
-                    [tool_path, "version"], capture_output=True, text=True, timeout=4
+                    [tool_path, "version"], capture_output=True, text=True, timeout=4, check=False
                 )
                 out = res.stdout.strip()
                 return out.splitlines()[0] if out else "Available"
             except Exception:
                 return "Available"
+        else:
+            return out.splitlines()[0] if out else "Unknown"
 
     @classmethod
     def diagnose_system(

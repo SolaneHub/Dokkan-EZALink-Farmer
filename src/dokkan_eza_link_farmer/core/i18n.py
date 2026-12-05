@@ -8,14 +8,12 @@ import yaml
 from dokkan_eza_link_farmer.core.system_tools import get_resource_path
 
 DEFAULT_LANGUAGE = "en"
-_current_language = DEFAULT_LANGUAGE
+_I18N_STATE: dict[str, Any] = {"language": DEFAULT_LANGUAGE, "loaded": False}
 _catalogs: dict[str, dict[str, Any]] = {}
-_loaded = False
 
 
 def _load_all_locales() -> None:
     """Loads all translation catalogs from the locales directory."""
-    global _catalogs, _loaded
     _catalogs.clear()
 
     locales_dir = get_resource_path("locales")
@@ -27,7 +25,7 @@ def _load_all_locales() -> None:
 
     if os.path.isdir(locales_dir):
         for entry in os.listdir(locales_dir):
-            if entry.endswith(".yaml") or entry.endswith(".yml"):
+            if entry.endswith((".yaml", ".yml")):
                 lang_code = os.path.splitext(entry)[0].lower()
                 filepath = os.path.join(locales_dir, entry)
                 try:
@@ -37,14 +35,14 @@ def _load_all_locales() -> None:
                 except Exception:
                     pass
 
-    _loaded = True
+    _I18N_STATE["loaded"] = True
 
 
 def get_available_languages() -> list[str]:
     """Returns list of loaded language codes."""
-    if not _loaded:
+    if not _I18N_STATE["loaded"]:
         _load_all_locales()
-    langs = sorted(list(_catalogs.keys()))
+    langs = sorted(_catalogs.keys())
     if DEFAULT_LANGUAGE not in langs:
         langs.insert(0, DEFAULT_LANGUAGE)
     return langs
@@ -54,26 +52,28 @@ def set_language(lang_code: str | None) -> bool:
     """
     Sets active language code. Defaults to 'en' if code is empty or unsupported.
     """
-    global _current_language
-    if not _loaded:
+    if not _I18N_STATE["loaded"]:
         _load_all_locales()
 
     if not lang_code:
-        _current_language = DEFAULT_LANGUAGE
+        _I18N_STATE["language"] = DEFAULT_LANGUAGE
         return True
 
     clean = lang_code.strip().lower()
     if clean in _catalogs:
-        _current_language = clean
+        _I18N_STATE["language"] = clean
         return True
 
-    _current_language = DEFAULT_LANGUAGE
+    _I18N_STATE["language"] = DEFAULT_LANGUAGE
     return False
 
 
 def get_language() -> str:
     """Returns active language code."""
-    return _current_language
+    return str(_I18N_STATE["language"])
+
+
+get_current_language = get_language
 
 
 def _lookup_key(catalog: dict[str, Any], key: str) -> str | None:
@@ -95,13 +95,14 @@ def t(key: str, **kwargs: Any) -> str:
     Translates a dot-notated key into the active language, with fallback to English.
     Interpolates any keyword arguments provided (e.g. t('msg', count=5)).
     """
-    if not _loaded:
+    if not _I18N_STATE["loaded"]:
         _load_all_locales()
 
     # 1. Try active language
+    active_lang = str(_I18N_STATE["language"])
     val = None
-    if _current_language in _catalogs:
-        val = _lookup_key(_catalogs[_current_language], key)
+    if active_lang in _catalogs:
+        val = _lookup_key(_catalogs[active_lang], key)
 
     # 2. Fallback to default English
     if val is None and DEFAULT_LANGUAGE in _catalogs:

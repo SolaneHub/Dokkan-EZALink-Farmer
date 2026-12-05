@@ -18,7 +18,7 @@ from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Template capture helper for Dokkan Battle")
     parser.add_argument(
         "--screenshot",

@@ -133,10 +133,7 @@ def generate_random_card(card_id: int, rng: random.Random) -> DokkanCard:
 def generate_random_box(size: int, rng: random.Random) -> list[DokkanCard]:
     """Generates a randomized box of unique DokkanCards."""
     start_id = rng.randint(1000, 900000)
-    cards: list[DokkanCard] = []
-    for i in range(size):
-        cards.append(generate_random_card(start_id + i, rng))
-    return cards
+    return [generate_random_card(start_id + i, rng) for i in range(size)]
 
 
 def generate_random_mission(rng: random.Random) -> tuple[MissionBatch | None, str]:

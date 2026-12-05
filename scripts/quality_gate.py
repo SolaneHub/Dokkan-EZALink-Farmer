@@ -17,7 +17,10 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def _get_env_guards() -> dict[str, str]:
@@ -48,7 +51,7 @@ def run_step(step_name: str, cmd: Sequence[str], env: dict[str, str] | None = No
     print("==================================================")
 
     start_time = time.perf_counter()
-    result = subprocess.run(cmd, env=env)
+    result = subprocess.run(cmd, env=env, check=False)
     elapsed = time.perf_counter() - start_time
 
     exit_code = result.returncode
@@ -201,11 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if parsed_args.fix:
         return run_fix()
-    elif parsed_args.full:
+    if parsed_args.full:
         return run_full()
-    else:
-        # Default mode is --fast
-        return run_fast()
+    # Default mode is --fast
+    return run_fast()
 
 
 if __name__ == "__main__":

@@ -118,7 +118,7 @@ def extract_notes(changelog_path: Path, tag: str, checksums_path: Path | None = 
     return DEFAULT_TEMPLATE.format(tag=tag, content=content, verification_block=verification_block)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Extract release notes from CHANGELOG.md for a given tag."
     )

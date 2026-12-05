@@ -1,4 +1,4 @@
-# pyright: reportMissingImports=false
+# pyright: reportMissingImports=false, reportUntypedBaseClass=false, reportUntypedFunctionDecorator=false, reportUnknownParameterType=false
 from __future__ import annotations
 
 import asyncio
@@ -26,14 +26,14 @@ from dokkan_eza_link_farmer.core.i18n import get_language, t
 class DiscordBotClient(commands.Bot):
     """Discord Bot controller for Dokkan Battle Automation."""
 
-    def __init__(self, engine: BotEngine):
+    def __init__(self, engine: BotEngine) -> None:
         intents = discord.Intents.default()
         super().__init__(command_prefix="!", intents=intents)
         self.engine = engine
         self._main_channel: discord.abc.Messageable | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
-    async def setup_hook(self):
+    async def setup_hook(self) -> None:
         self._loop = asyncio.get_running_loop()
 
         # Connect engine callbacks to Discord notifications
@@ -50,7 +50,7 @@ class DiscordBotClient(commands.Bot):
             return True
         return user_id in allowed
 
-    def _on_bot_log(self, msg: str):
+    def _on_bot_log(self, msg: str) -> None:
         try:
             if self._main_channel and self._loop and self._loop.is_running():
                 # Relay notification if message indicates a significant state change
@@ -73,7 +73,7 @@ class DiscordBotClient(commands.Bot):
         except Exception:
             pass
 
-    def _on_bot_run(self, curr: int, tot: Any):
+    def _on_bot_run(self, curr: int, tot: Any) -> None:
         try:
             if self._main_channel and self._loop and self._loop.is_running():
                 tot_str = str(tot) if tot and tot > 0 else "∞"
@@ -84,7 +84,7 @@ class DiscordBotClient(commands.Bot):
         except Exception:
             pass
 
-    async def on_ready(self):
+    async def on_ready(self) -> None:
         if self.user:
             print(f"[Discord] Bot logged in as {self.user.name} (ID: {self.user.id})")
         else:
@@ -102,9 +102,9 @@ class DiscordBotClient(commands.Bot):
                 self._main_channel = channel
                 await channel.send(t("discord.bot_ready"))
 
-    async def _register_slash_commands(self):
+    async def _register_slash_commands(self) -> None:
         @self.tree.command(name="status", description="Shows current status of the bot and device")
-        async def cmd_status(interaction: discord.Interaction):
+        async def cmd_status(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -143,7 +143,7 @@ class DiscordBotClient(commands.Bot):
         @self.tree.command(
             name="screenshot", description="Captures and sends a real-time game screenshot"
         )
-        async def cmd_screenshot(interaction: discord.Interaction):
+        async def cmd_screenshot(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -161,7 +161,7 @@ class DiscordBotClient(commands.Bot):
             name="eza", description="Starts continuous automated climbing in Extreme Z-Battle"
         )
         @app_commands.describe(target_level="Target level to reach (default: 999)")
-        async def cmd_eza(interaction: discord.Interaction, target_level: int | None = 999):
+        async def cmd_eza(interaction: discord.Interaction, target_level: int | None = 999) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -185,6 +185,7 @@ class DiscordBotClient(commands.Bot):
             ur="Filter box to UR rarity cards (can combine with lr)",
             lr="Filter box to LR rarity cards (can combine with ur)",
             boost="Activate stamina boost",
+            meat="Use Aged Meat (S/M/L) homogeneously when stamina runs out",
         )
         @app_commands.choices(
             stage=[
@@ -209,7 +210,8 @@ class DiscordBotClient(commands.Bot):
             ur: bool = False,
             lr: bool = False,
             boost: bool | None = None,
-        ):
+            meat: bool | None = None,
+        ) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -226,6 +228,7 @@ class DiscordBotClient(commands.Bot):
                 filter_ur=ur,
                 filter_lr=lr,
                 use_boost=boost,
+                use_meat=meat,
             )
             if ok:
                 runs_label = (
@@ -253,12 +256,14 @@ class DiscordBotClient(commands.Bot):
         @app_commands.describe(
             runs="Number of runs (optional: leave empty to farm until stamina runs out)",
             boost="Activate stamina boost",
+            meat="Use Aged Meat (S/M/L) homogeneously when stamina runs out",
         )
         async def cmd_stage(
             interaction: discord.Interaction,
             runs: int | None = None,
             boost: bool | None = None,
-        ):
+            meat: bool | None = None,
+        ) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -266,7 +271,7 @@ class DiscordBotClient(commands.Bot):
             if isinstance(interaction.channel, discord.abc.Messageable):
                 self._main_channel = interaction.channel
             actual_runs = runs if (runs is not None and runs > 0) else None
-            ok = self.engine.start_stage_farm(runs=actual_runs, use_boost=boost)
+            ok = self.engine.start_stage_farm(runs=actual_runs, use_boost=boost, use_meat=meat)
             if ok:
                 runs_label = (
                     str(actual_runs) if actual_runs is not None else t("cli.stage.runs_unlimited")
@@ -276,7 +281,7 @@ class DiscordBotClient(commands.Bot):
                 await interaction.response.send_message(t("discord.task_conflict"))
 
         @self.tree.command(name="stop", description="Stops currently active automation task")
-        async def cmd_stop(interaction: discord.Interaction):
+        async def cmd_stop(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -285,7 +290,7 @@ class DiscordBotClient(commands.Bot):
             await interaction.response.send_message(t("discord.task_stopped"))
 
         @self.tree.command(name="pause", description="Pauses active automation task")
-        async def cmd_pause(interaction: discord.Interaction):
+        async def cmd_pause(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -294,7 +299,7 @@ class DiscordBotClient(commands.Bot):
             await interaction.response.send_message(t("discord.task_paused"))
 
         @self.tree.command(name="resume", description="Resumes paused automation task")
-        async def cmd_resume(interaction: discord.Interaction):
+        async def cmd_resume(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -312,7 +317,9 @@ class DiscordBotClient(commands.Bot):
                 app_commands.Choice(name="stop", value="stop"),
             ]
         )
-        async def cmd_scrcpy(interaction: discord.Interaction, action: app_commands.Choice[str]):
+        async def cmd_scrcpy(
+            interaction: discord.Interaction, action: app_commands.Choice[str]
+        ) -> None:
             if not self._is_user_allowed(interaction.user.id):
                 await interaction.response.send_message(t("discord.not_authorized"), ephemeral=True)
                 return
@@ -356,7 +363,7 @@ def setup_discord_interactive(engine: BotEngine) -> bool:
             return False
 
         current_channel = str(current_discord.get("channel_id", "") or "")
-        channel_placeholder = current_channel if current_channel else none_val
+        channel_placeholder = current_channel or none_val
         channel_input = input(
             t("discord.setup.prompt_channel", current=channel_placeholder)
         ).strip()
@@ -387,13 +394,14 @@ def setup_discord_interactive(engine: BotEngine) -> bool:
 
         print(t("discord.setup.saved"))
         print("=" * 65)
-        return True
     except (KeyboardInterrupt, EOFError):
         print(f"\n{t('discord.setup.cancelled')}")
         return False
+    else:
+        return True
 
 
-def run_discord_bot(engine: BotEngine):
+def run_discord_bot(engine: BotEngine) -> None:
     """Starts the Discord bot client with token from settings."""
     token = (engine.config.get("discord", {}).get("token") or "").strip()
     if not token or token.startswith("YOUR_DISCORD"):
