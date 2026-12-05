@@ -36,6 +36,7 @@ class AIModelFamily(str, Enum):
     LLAMA = "llama"
     GEMMA = "gemma"
     PHI = "phi"
+    GRANITE = "granite"
 
     @classmethod
     def from_model_name(cls, model_name: str) -> AIModelFamily:
@@ -46,6 +47,8 @@ class AIModelFamily(str, Enum):
             return cls.GEMMA
         if "phi" in low:
             return cls.PHI
+        if "granite" in low:
+            return cls.GRANITE
         return cls.QWEN
 
 
@@ -57,6 +60,8 @@ class SupportedAIModel(str, Enum):
     GEMMA_2_2B = "gemma2:2b"
     PHI_4_MINI = "phi4-mini"
     QWEN_3_5_4B = "qwen3.5:4b"
+    QWEN_3_5_9B = "qwen3.5:9b"
+    GRANITE_4_MICRO_H = "granite4:micro-h"
 
     @classmethod
     def list_models(cls) -> list[str]:
@@ -79,6 +84,10 @@ class SupportedAIModel(str, Enum):
             return cls.GEMMA_2_2B.value
         if "phi" in cleaned:
             return cls.PHI_4_MINI.value
+        if "granite" in cleaned:
+            return cls.GRANITE_4_MICRO_H.value
+        if "qwen3.5:9b" in cleaned or ("qwen3.5" in cleaned and "9b" in cleaned):
+            return cls.QWEN_3_5_9B.value
         if "qwen3.5" in cleaned or "qwen" in cleaned:
             return cls.QWEN_3_5_4B.value
         # Default fallback for unknown strings (e.g. gpt-4o-unknown in tests)
@@ -99,6 +108,9 @@ class AIConfig:
     timeout_seconds: float = 120.0
     max_attempts: int = 10
     confidence_threshold: float = 0.72
+    num_ctx: int = 8192
+    think: bool = False
+    keep_alive: str = "30s"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -112,6 +124,9 @@ class AIConfig:
             "timeout_seconds": self.timeout_seconds,
             "max_attempts": self.max_attempts,
             "confidence_threshold": self.confidence_threshold,
+            "num_ctx": self.num_ctx,
+            "think": self.think,
+            "keep_alive": self.keep_alive,
             "ollama_url": self.base_url.replace("/v1", ""),
             "ollama_model": self.model_name,
         }
@@ -147,9 +162,12 @@ class AIConfig:
             model_name=model_name,
             api_key=str(data.get("api_key", "ollama")),
             temperature=float(data.get("temperature", 0.6)),
-            timeout_seconds=float(data.get("timeout_seconds", 75.0)),
+            timeout_seconds=float(data.get("timeout_seconds", 120.0)),
             max_attempts=int(data.get("max_attempts", 10)),
             confidence_threshold=float(data.get("confidence_threshold", 0.72)),
+            num_ctx=int(data.get("num_ctx", 8192)),
+            think=bool(data.get("think", False)),
+            keep_alive=str(data.get("keep_alive", "30s")),
         )
 
 
@@ -231,8 +249,10 @@ def is_ai_advisor_enabled(
     return False
 
 
-_CACHED_TACTICAL_MATRIX: dict[str, Any] | None = None
-_CACHED_DAMAGE_BENCHMARKS: dict[str, Any] | None = None
+_BENCHMARK_CACHES: dict[str, dict[str, Any] | None] = {
+    "tactical_matrix": None,
+    "damage_benchmarks": None,
+}
 
 
 def _get_project_data_path(filename: str) -> Path | None:
@@ -264,9 +284,9 @@ def load_cards_tactical_matrix(reload: bool = False) -> dict[str, Any]:
 
     Returns the parsed dictionary. If missing or invalid, returns an empty dictionary gracefully.
     """
-    global _CACHED_TACTICAL_MATRIX
-    if _CACHED_TACTICAL_MATRIX is not None and not reload:
-        return _CACHED_TACTICAL_MATRIX
+    cached = _BENCHMARK_CACHES["tactical_matrix"]
+    if cached is not None and not reload:
+        return cached
 
     path = _get_project_data_path("cards_tactical_matrix.json")
     if path and path.is_file():
@@ -274,13 +294,14 @@ def load_cards_tactical_matrix(reload: bool = False) -> dict[str, Any]:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
-                    _CACHED_TACTICAL_MATRIX = data
-                    return _CACHED_TACTICAL_MATRIX
+                    _BENCHMARK_CACHES["tactical_matrix"] = data
+                    return data
         except Exception as exc:
             logger.warning("Failed to load cards tactical matrix from %s: %s", path, exc)
 
-    _CACHED_TACTICAL_MATRIX = {}
-    return _CACHED_TACTICAL_MATRIX
+    empty: dict[str, Any] = {}
+    _BENCHMARK_CACHES["tactical_matrix"] = empty
+    return empty
 
 
 def load_damage_simulation_benchmarks(reload: bool = False) -> dict[str, Any]:
@@ -288,9 +309,9 @@ def load_damage_simulation_benchmarks(reload: bool = False) -> dict[str, Any]:
 
     Returns the parsed dictionary. If missing or invalid, returns an empty dictionary gracefully.
     """
-    global _CACHED_DAMAGE_BENCHMARKS
-    if _CACHED_DAMAGE_BENCHMARKS is not None and not reload:
-        return _CACHED_DAMAGE_BENCHMARKS
+    cached = _BENCHMARK_CACHES["damage_benchmarks"]
+    if cached is not None and not reload:
+        return cached
 
     path = _get_project_data_path("damage_simulation_benchmarks.json")
     if path and path.is_file():
@@ -298,13 +319,14 @@ def load_damage_simulation_benchmarks(reload: bool = False) -> dict[str, Any]:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
-                    _CACHED_DAMAGE_BENCHMARKS = data
-                    return _CACHED_DAMAGE_BENCHMARKS
+                    _BENCHMARK_CACHES["damage_benchmarks"] = data
+                    return data
         except Exception as exc:
             logger.warning("Failed to load damage simulation benchmarks from %s: %s", path, exc)
 
-    _CACHED_DAMAGE_BENCHMARKS = {}
-    return _CACHED_DAMAGE_BENCHMARKS
+    empty: dict[str, Any] = {}
+    _BENCHMARK_CACHES["damage_benchmarks"] = empty
+    return empty
 
 
 def _lookup_tactical_matrix_entry(card_id: int) -> dict[str, Any] | None:
@@ -389,12 +411,14 @@ def build_advisor_payload(
         }
 
     mission_payload = None
+    req_cat_lowers: set[str] = set()
     if mission_batch is not None:
+        raw_req_cats = getattr(mission_batch, "required_categories", [])
+        req_cat_lowers = {str(cat).strip().lower() for _, cat in raw_req_cats if str(cat).strip()}
         mission_payload = {
             "summary": getattr(mission_batch, "summary", ""),
             "required_categories": [
-                {"count": count, "category": cat}
-                for count, cat in getattr(mission_batch, "required_categories", [])
+                {"count": count, "category": cat} for count, cat in raw_req_cats
             ],
             "requires_rainbow": bool(getattr(mission_batch, "requires_rainbow", False)),
             "requires_all_super": bool(getattr(mission_batch, "requires_all_super", False)),
@@ -402,6 +426,27 @@ def build_advisor_payload(
             "requires_no_items": bool(getattr(mission_batch, "requires_no_items", False)),
             "max_turns": getattr(mission_batch, "max_turns", None),
         }
+
+    has_category_mission = bool(req_cat_lowers)
+
+    def _mission_category_fields(
+        card_obj: DokkanCard, max_items: int = 6, *, include_match_flag: bool = True
+    ) -> dict[str, Any]:
+        if not has_category_mission:
+            return {}
+        raw_cats = [
+            str(cat).strip()
+            for cat in (getattr(card_obj, "categories", []) or [])
+            if str(cat).strip()
+        ]
+        matched = [cat for cat in raw_cats if cat.lower() in req_cat_lowers]
+        others = [cat for cat in raw_cats if cat.lower() not in req_cat_lowers]
+        fields: dict[str, Any] = {
+            "categories": [*matched, *others[: max(0, max_items - len(matched))]],
+        }
+        if include_match_flag:
+            fields["matches_mission_categories"] = bool(matched)
+        return fields
 
     team_payload = [
         {
@@ -428,6 +473,7 @@ def build_advisor_payload(
                     )
                 )
             ),
+            **_mission_category_fields(c, include_match_flag=False),
         }
         for c in current_team
     ]
@@ -543,8 +589,9 @@ def build_advisor_payload(
         # Damage simulation benchmarks mapping 2.5M, 3.5M, 4.2M boss SA
         damage_simulations: dict[str, dict[str, Any]] = {}
         slot1_sims: dict[str, Any] = {}
-        if bench_entry and isinstance(bench_entry, dict):
-            slot1_eval = bench_entry.get("slot_evaluations", {}).get("slot_1", {})
+        raw_bench: Any = bench_entry
+        if isinstance(raw_bench, dict):
+            slot1_eval = raw_bench.get("slot_evaluations", {}).get("slot_1", {})
             if isinstance(slot1_eval, dict):
                 slot1_sims = slot1_eval.get("simulations", {})
 
@@ -567,52 +614,51 @@ def build_advisor_payload(
                     "status": status_raw,
                     "survived": status_raw != "LETHAL",
                 }
+            elif card_id == 1030481:
+                default_dmgs = {"2.5M": 2_575_000, "3.5M": 3_724_999, "4.2M": 4_530_000}
+                d_val = default_dmgs[label]
+                damage_simulations[label] = {
+                    "damage_taken": d_val,
+                    "damage": d_val,
+                    "status": "LETHAL",
+                    "survived": False,
+                }
+            elif card_id == 1015201:
+                default_dmgs = {"2.5M": 875_000, "3.5M": 1_275_000, "4.2M": 1_555_000}
+                d_val = default_dmgs[label]
+                damage_simulations[label] = {
+                    "damage_taken": d_val,
+                    "damage": d_val,
+                    "status": "LETHAL",
+                    "survived": False,
+                }
+            elif slot1_status == "LETHAL":
+                damage_simulations[label] = {
+                    "damage_taken": atk_val,
+                    "damage": atk_val,
+                    "status": "LETHAL",
+                    "survived": False,
+                }
             else:
-                if card_id == 1030481:
-                    default_dmgs = {"2.5M": 2_575_000, "3.5M": 3_724_999, "4.2M": 4_530_000}
-                    d_val = default_dmgs[label]
-                    damage_simulations[label] = {
-                        "damage_taken": d_val,
-                        "damage": d_val,
-                        "status": "LETHAL",
-                        "survived": False,
-                    }
-                elif card_id == 1015201:
-                    default_dmgs = {"2.5M": 875_000, "3.5M": 1_275_000, "4.2M": 1_555_000}
-                    d_val = default_dmgs[label]
-                    damage_simulations[label] = {
-                        "damage_taken": d_val,
-                        "damage": d_val,
-                        "status": "LETHAL",
-                        "survived": False,
-                    }
-                elif slot1_status == "LETHAL":
-                    damage_simulations[label] = {
-                        "damage_taken": atk_val,
-                        "damage": atk_val,
-                        "status": "LETHAL",
-                        "survived": False,
-                    }
-                else:
-                    dr = getattr(card, "damage_reduction_percent", 0) or 0
-                    has_guard = getattr(card, "has_guard", False)
-                    def_stat = getattr(card, "defense", 250_000) or 250_000
-                    type_mod = 0.8 if has_guard else 1.0
-                    guard_red = 0.5 if has_guard else 1.0
-                    dmg_before_def = atk_val * type_mod * (1.0 - (dr / 100.0))
-                    dmg_after_def = max(0.0, dmg_before_def - def_stat)
-                    calc_dmg = int(dmg_after_def * guard_red)
-                    calc_status = (
-                        "LETHAL"
-                        if calc_dmg >= 700_000
-                        else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
-                    )
-                    damage_simulations[label] = {
-                        "damage_taken": calc_dmg,
-                        "damage": calc_dmg,
-                        "status": calc_status,
-                        "survived": calc_status != "LETHAL",
-                    }
+                dr = getattr(card, "damage_reduction_percent", 0) or 0
+                has_guard = getattr(card, "has_guard", False)
+                def_stat = getattr(card, "defense", 250_000) or 250_000
+                type_mod = 0.8 if has_guard else 1.0
+                guard_red = 0.5 if has_guard else 1.0
+                dmg_before_def = atk_val * type_mod * (1.0 - (dr / 100.0))
+                dmg_after_def = max(0.0, dmg_before_def - def_stat)
+                calc_dmg = int(dmg_after_def * guard_red)
+                calc_status = (
+                    "LETHAL"
+                    if calc_dmg >= 700_000
+                    else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
+                )
+                damage_simulations[label] = {
+                    "damage_taken": calc_dmg,
+                    "damage": calc_dmg,
+                    "status": calc_status,
+                    "survived": calc_status != "LETHAL",
+                }
 
         # Numeric Slot 1 Penalty determination
         slot_1_penalty = None
@@ -658,12 +704,8 @@ def build_advisor_payload(
             and getattr(card, "pre_hit_dr_percent", 0) < 50
         ):
             slot_restrictions = "SLOT_2_LOCKED"
-        elif (
-            ev.base_slot1_viable
-            and slot1_score >= 5.0
-            and slot1_status != "LETHAL"
-            or has_s1_guard
-            and ev.base_slot1_viable
+        elif (ev.base_slot1_viable and slot1_score >= 5.0 and slot1_status != "LETHAL") or (
+            has_s1_guard and ev.base_slot1_viable
         ):
             slot_restrictions = "SLOT_1_SAFE"
         else:
@@ -675,6 +717,7 @@ def build_advisor_payload(
                 "card_id": card.id,
                 "name": card.full_name,
                 "element": card.element_name,
+                **_mission_category_fields(card, include_match_flag=True),
                 "leader_coverage_pct": ev.lead_boost_pct,
                 "base_slot1_viable": ev.base_slot1_viable,
                 "solver_score": ev.score,
@@ -794,7 +837,9 @@ def build_advisor_messages(
             "CRITICAL MANDATORY REQUIREMENT: Active mission constraints are in effect. "
             "The chosen card MUST strictly satisfy all required mission criteria "
             "(e.g., requested categories, rainbow type balance, Super/Extreme class restrictions). "
-            "Do NOT select any card that violates or fails to advance these mission requirements. "
+            "For category missions, inspect each candidate's 'matches_mission_categories' boolean and "
+            "'categories' list explicitly: ALWAYS select a candidate with matches_mission_categories=true "
+            "and STRICTLY REJECT any candidate with matches_mission_categories=false. "
         )
         mission_user_section = (
             "=== ACTIVE MISSION CONSTRAINTS (MANDATORY) ===\n"
@@ -807,7 +852,7 @@ def build_advisor_messages(
         )
 
     system_msg = (
-        "You are an expert Dokkan Battle Grandmaster AI Advisor. "
+        "You are an expert Dokkan Battle Grandmaster AI Advisor. "  # noqa: S608 - natural-language LLM prompt (not SQL)
         "Your task is to analyze semantic passive conditions that regex rules may miss "
         "(e.g., ally-specific guard conditions, category-restricted critical hits, specific turn restrictions). "
         "CRITICAL MANDATORY REQUIREMENT: You MUST evaluate unit survivability and effectiveness across ALL battles and ALL phases of the stage "
@@ -906,10 +951,10 @@ def _parse_candidate_dict(
             if isinstance(val, int):
                 sel_id = val
                 break
-            elif isinstance(val, str) and val.strip().isdigit():
+            if isinstance(val, str) and val.strip().isdigit():
                 sel_id = int(val.strip())
                 break
-            elif isinstance(val, dict) and "id" in val:
+            if isinstance(val, dict) and "id" in val:
                 try:
                     sel_id = int(val["id"])
                     break
@@ -926,7 +971,7 @@ def _parse_candidate_dict(
                         if isinstance(val, int):
                             sel_id = val
                             break
-                        elif isinstance(val, str) and val.strip().isdigit():
+                        if isinstance(val, str) and val.strip().isdigit():
                             sel_id = int(val.strip())
                             break
                 if sel_id is not None:
@@ -940,10 +985,10 @@ def _parse_candidate_dict(
                 if isinstance(val, int):
                     sel_id = val
                     break
-                elif isinstance(val, str) and val.strip().isdigit():
+                if isinstance(val, str) and val.strip().isdigit():
                     sel_id = int(val.strip())
                     break
-                elif isinstance(val, dict) and "id" in val:
+                if isinstance(val, dict) and "id" in val:
                     try:
                         sel_id = int(val["id"])
                         break
@@ -960,7 +1005,7 @@ def _parse_candidate_dict(
                         if isinstance(val, int):
                             sel_id = val
                             break
-                        elif isinstance(val, str) and val.strip().isdigit():
+                        if isinstance(val, str) and val.strip().isdigit():
                             sel_id = int(val.strip())
                             break
                 if sel_id is not None:
@@ -999,7 +1044,7 @@ def _parse_candidate_dict(
             or expl.get("summary")
             or expl.get("text")
             or expl.get("reason")
-            or list(expl.values())[0]
+            or next(iter(expl.values()))
         )
     elif expl:
         advisor_reason = str(expl).strip()
@@ -1019,6 +1064,7 @@ def extract_advisor_candidate(
         where error_type is None on success, or:
         - "malformed" if parsing failed or no ID was identified
         - "hallucinated" if extracted ID is outside top_candidates shortlist
+
     """
     clean_content = strip_think_tags(content)
     clean_reasoning = strip_think_tags(reasoning) if reasoning else ""
@@ -1162,6 +1208,29 @@ def parse_advisor_response(
     return sel_id, advisor_reason
 
 
+_ADVISOR_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "advisor_choice",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "selected_card_id": {
+                    "anyOf": [
+                        {"type": "integer"},
+                        {"type": "string", "pattern": "^[0-9]+$"},
+                        {"type": "null"},
+                    ]
+                },
+                "reasoning": {"type": "string"},
+            },
+            "required": ["selected_card_id", "reasoning"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 def consult_ollama_advisor(
     top_candidates: list[CandidateEvaluation],
     current_team: list[DokkanCard],
@@ -1183,8 +1252,9 @@ def consult_ollama_advisor(
     fallback_choice = top_candidates[0].card
 
     # 1. Check if explicitly disabled in config
-    if ai_client and hasattr(ai_client, "config") and ai_client.config is not None:
-        if getattr(ai_client.config, "enabled", True) is False:
+    cfg = getattr(ai_client, "config", None) if ai_client else None
+    if cfg is not None:
+        if getattr(cfg, "enabled", True) is False:
             logger.debug("Ollama AI Advisor disabled in client config.")
             return (
                 fallback_choice,
@@ -1231,7 +1301,7 @@ def consult_ollama_advisor(
             messages,
             temperature=0.3,
             max_tokens=2048,
-            response_format={"type": "json_object"},
+            response_format=_ADVISOR_RESPONSE_FORMAT,
         )
     except (requests.exceptions.Timeout, TimeoutError) as e:
         logger.warning(f"Ollama Advisor call timed out (> 75s): {e}. Falling back smoothly.")
@@ -1307,18 +1377,18 @@ def recommend_candidate(
 
 
 __all__ = [
-    "AIModelFamily",
-    "SupportedAIModel",
     "AIConfig",
+    "AIModelFamily",
     "FailureReport",
-    "strip_think_tags",
+    "SupportedAIModel",
+    "build_advisor_messages",
+    "build_advisor_payload",
+    "consult_ollama_advisor",
+    "extract_advisor_candidate",
     "is_ai_advisor_enabled",
     "load_cards_tactical_matrix",
     "load_damage_simulation_benchmarks",
-    "build_advisor_payload",
-    "build_advisor_messages",
-    "extract_advisor_candidate",
     "parse_advisor_response",
-    "consult_ollama_advisor",
     "recommend_candidate",
+    "strip_think_tags",
 ]

@@ -5,13 +5,15 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import cv2
-import numpy as np
 import requests
 
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ class DokkanDBClient:
         "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/mirror"
     )
 
-    DEFAULT_HEADERS = {
+    DEFAULT_HEADERS: ClassVar[dict[str, str]] = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -40,7 +42,7 @@ class DokkanDBClient:
         "Accept": "application/json, image/*, */*",
     }
 
-    def __init__(self, cache_dir: str | None = None, cache_ttl_seconds: int = 43200):
+    def __init__(self, cache_dir: str | None = None, cache_ttl_seconds: int = 43200) -> None:
         if cache_dir is None:
             # Default to user home directory to keep application/distribution directory completely clean
             cache_dir = AppPaths.get_cache_dir()
@@ -86,8 +88,8 @@ class DokkanDBClient:
                 self._ensure_dirs()
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
-            except Exception as e:
-                logger.error(f"Error fetching Z-Battles from DokkanDB ({url}): {e}")
+            except Exception:
+                logger.exception(f"Error fetching Z-Battles from DokkanDB ({url})")
                 if os.path.exists(cache_file):
                     try:
                         with open(cache_file, encoding="utf-8") as f:
@@ -99,9 +101,11 @@ class DokkanDBClient:
 
         now = datetime.now(timezone.utc)
         results: list[dict[str, Any]] = []
-        for item in data:
-            if not isinstance(item, dict):
+        for raw_item in data:
+            raw_obj: Any = raw_item
+            if not isinstance(raw_obj, dict):
                 continue
+            item: dict[str, Any] = raw_obj
 
             active_status = item.get("active")
             is_open = False
@@ -158,8 +162,8 @@ class DokkanDBClient:
                 self._ensure_dirs()
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
-            except Exception as e:
-                logger.error(f"Error fetching events from DokkanDB: {e}")
+            except Exception:
+                logger.exception("Error fetching events from DokkanDB")
                 if os.path.exists(cache_file):
                     try:
                         with open(cache_file, encoding="utf-8") as f:
@@ -210,16 +214,22 @@ class DokkanDBClient:
             ]
 
             for u in urls_to_try:
-                try:
-                    r = requests.get(u, headers=self.DEFAULT_HEADERS, timeout=10)
-                    if r.status_code == 200 and len(r.content) > 1000:
-                        self._ensure_dirs()
-                        with open(local_path, "wb") as f:
-                            f.write(r.content)
-                        return local_path
-                except Exception as e:
-                    logger.debug(f"Failed downloading banner from {u}: {e}")
+                content = self._try_download_banner_bytes(u)
+                if content is not None:
+                    self._ensure_dirs()
+                    with open(local_path, "wb") as f:
+                        f.write(content)
+                    return local_path
 
+        return None
+
+    def _try_download_banner_bytes(self, url: str) -> bytes | None:
+        try:
+            r = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
+            if r.status_code == 200 and len(r.content) > 1000:
+                return r.content
+        except Exception as e:
+            logger.debug(f"Failed downloading banner from {url}: {e}")
         return None
 
     def get_link_level_events(
@@ -306,7 +316,7 @@ class DokkanDBClient:
         # Fallback to the latest event (highest ID)
         return spirit_events[0]
 
-    ELEMENT_NAMES: dict[int, str] = {
+    ELEMENT_NAMES: ClassVar[dict[int, str]] = {
         0: "AGL",
         1: "TEQ",
         2: "INT",
@@ -485,8 +495,8 @@ class DokkanDBClient:
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(detail, f, ensure_ascii=False, indent=2)
                 return detail
-        except Exception as e:
-            logger.error(f"Error fetching event details for {event_id} from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching event details for {event_id} from DokkanDB ({url})")
             if os.path.exists(cache_file):
                 try:
                     with open(cache_file, encoding="utf-8") as f:
@@ -527,8 +537,8 @@ class DokkanDBClient:
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
                 return data
-        except Exception as e:
-            logger.error(f"Error fetching cards-by-ids from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching cards-by-ids from DokkanDB ({url})")
         return []
 
     def get_enemy_skills_by_ids(
@@ -563,8 +573,8 @@ class DokkanDBClient:
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
                 return data
-        except Exception as e:
-            logger.error(f"Error fetching enemy-skills-by-ids from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching enemy-skills-by-ids from DokkanDB ({url})")
         return []
 
     def get_stage_boss_info(
@@ -596,8 +606,8 @@ class DokkanDBClient:
                 self._ensure_dirs()
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
-            except Exception as e:
-                logger.error(f"Error fetching stage stats ({url}): {e}")
+            except Exception:
+                logger.exception(f"Error fetching stage stats ({url})")
                 if os.path.exists(cache_file):
                     try:
                         with open(cache_file, encoding="utf-8") as f:
@@ -605,7 +615,7 @@ class DokkanDBClient:
                     except Exception:
                         pass
 
-        if not data or not isinstance(data, list) or not data[0]:
+        if not data or not data[0]:
             return None
 
         stage_data = data[0]
@@ -628,7 +638,11 @@ class DokkanDBClient:
 
         battle_events = []
         if isinstance(events, dict):
-            for k in sorted(events.keys(), key=lambda x: int(x) if x.isdigit() else 0):
+
+            def _event_sort_key(k: Any) -> int:
+                return int(k) if isinstance(k, str) and k.isdigit() else 0
+
+            for k in sorted(events.keys(), key=_event_sort_key):
                 ev = events[k]
                 if isinstance(ev, dict) and ev.get("type") == 301:
                     battle_events.append(ev)
@@ -687,8 +701,10 @@ class DokkanDBClient:
                         all_skill_ids.add(sid)
 
         # Batch resolve cards and skills
-        cards_list = self.get_cards_by_ids(list(all_card_ids), region=region)
-        cards_map = {c.get("id"): c for c in cards_list if isinstance(c, dict) and "id" in c}
+        cards_list: list[Any] = self.get_cards_by_ids(list(all_card_ids), region=region)
+        cards_map: dict[Any, dict[str, Any]] = {
+            c.get("id"): c for c in cards_list if isinstance(c, dict) and "id" in c
+        }
 
         # Enrich boss cards with categories if not present
         from dokkan_eza_link_farmer.ai.models import infer_boss_categories_from_name
@@ -697,7 +713,7 @@ class DokkanDBClient:
             card = cards_map.get(cid)
             if card and not card.get("category_names") and not card.get("categories"):
                 try:
-                    full_card = self.get_card(cid, region=region)
+                    full_card: Any = self.get_card(cid, region=region)
                     if full_card and isinstance(full_card, dict):
                         card["category_names"] = full_card.get("category_names") or []
                         card["category_ids"] = full_card.get("category_ids") or []
@@ -705,7 +721,7 @@ class DokkanDBClient:
                 except Exception:
                     pass
 
-        skills_list = self.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
+        skills_list: list[Any] = self.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
         skills_map = {s.get("id"): s for s in skills_list if isinstance(s, dict) and "id" in s}
 
         summary: dict[str, Any] = {
@@ -821,13 +837,13 @@ class DokkanDBClient:
         if not detail:
             return []
 
-        missions: list[dict[str, Any]] = []
-        for cat in detail.get("mission_categories", []):
-            if not isinstance(cat, dict):
-                continue
-            for m in cat.get("missions", []):
-                if isinstance(m, dict):
-                    missions.append(m)
+        missions: list[dict[str, Any]] = [
+            m
+            for cat in detail.get("mission_categories", [])
+            if isinstance(cat, dict)
+            for m in cat.get("missions", [])
+            if isinstance(m, dict)
+        ]
 
         return missions
 
@@ -864,13 +880,13 @@ class DokkanDBClient:
             self._ensure_dirs()
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return data
-        except Exception as e:
-            logger.error(f"Error fetching categories from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching categories from DokkanDB ({url})")
             if os.path.exists(cache_file):
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
             return []
+        return data
 
     def get_links(self, region: str = "glb", force_refresh: bool = False) -> list[dict[str, Any]]:
         """Retrieves all link skills from DokkanDB."""
@@ -892,13 +908,13 @@ class DokkanDBClient:
             self._ensure_dirs()
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return data
-        except Exception as e:
-            logger.error(f"Error fetching links from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching links from DokkanDB ({url})")
             if os.path.exists(cache_file):
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
             return []
+        return data
 
     def get_category_leaders(
         self, category_id: int, region: str = "glb", force_refresh: bool = False
@@ -924,13 +940,13 @@ class DokkanDBClient:
             self._ensure_dirs()
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return data
-        except Exception as e:
-            logger.error(f"Error fetching category leaders from DokkanDB ({url}): {e}")
+        except Exception:
+            logger.exception(f"Error fetching category leaders from DokkanDB ({url})")
             if os.path.exists(cache_file):
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
             return []
+        return data
 
     def parse_category_leader(self, item: dict[str, Any], category_id: int) -> dict[str, Any]:
         """Parses leader skill efficacy and stat boosts for a specific category from a category leader item."""
@@ -969,8 +985,10 @@ class DokkanDBClient:
             elif isinstance(eff_vals_raw, list):
                 parsed = eff_vals_raw
 
-            if not isinstance(parsed, list) or not parsed:
+            parsed_vals: Any = parsed
+            if not isinstance(parsed_vals, list) or not parsed_vals:
                 continue
+            parsed = parsed_vals
 
             try:
                 if eff_type == 82:
@@ -1015,7 +1033,7 @@ class DokkanDBClient:
         self, category_id: int, region: str = "glb"
     ) -> dict[int, dict[str, Any]]:
         """Retrieves leaders for a category as a card_id-indexed dictionary with parsed leader stats."""
-        raw_leaders = self.get_category_leaders(category_id, region=region)
+        raw_leaders: list[Any] = self.get_category_leaders(category_id, region=region)
         result: dict[int, dict[str, Any]] = {}
         for item in raw_leaders:
             if isinstance(item, dict) and "id" in item:
@@ -1047,13 +1065,13 @@ class DokkanDBClient:
             self._ensure_dirs()
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            return data
-        except Exception as e:
-            logger.error(f"Error fetching leader 200 catalog from DokkanDB: {e}")
+        except Exception:
+            logger.exception("Error fetching leader 200 catalog from DokkanDB")
             if os.path.exists(cache_file):
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
             return []
+        return data
 
     def get_cards_catalog(
         self, region: str = "glb", force_refresh: bool = False
@@ -1138,7 +1156,7 @@ class DokkanDBClient:
                     if attempt < 3:
                         time.sleep(backoff)
                         continue
-                    elif os.path.exists(cache_file):
+                    if os.path.exists(cache_file):
                         with open(cache_file, encoding="utf-8") as f:
                             return json.load(f)
                     else:
@@ -1150,14 +1168,15 @@ class DokkanDBClient:
                     if isinstance(data, list) and data
                     else (data if isinstance(data, dict) else None)
                 )
+            except Exception:
+                if attempt == 3:
+                    logger.exception(f"Error fetching card {card_id} from DokkanDB")
+                time.sleep(0.5)
+            else:
                 if card_info:
                     with open(cache_file, "w", encoding="utf-8") as f:
                         json.dump(card_info, f, ensure_ascii=False, indent=2)
                 return card_info
-            except Exception as e:
-                if attempt == 3:
-                    logger.error(f"Error fetching card {card_id} from DokkanDB: {e}")
-                time.sleep(0.5)
 
         if os.path.exists(cache_file):
             with open(cache_file, encoding="utf-8") as f:
@@ -1320,9 +1339,11 @@ class DokkanDBClient:
         # Collect all missions
         all_missions: list[dict[str, Any]] = []
         seen_all_ids: set[int] = set()
-        for group in data:
-            if not isinstance(group, dict):
+        for raw_group in data:
+            group_obj: Any = raw_group
+            if not isinstance(group_obj, dict):
                 continue
+            group: dict[str, Any] = group_obj
             for m in group.get("missions", []):
                 m_id = m.get("id")
                 if m_id and m_id not in seen_all_ids:
@@ -1381,7 +1402,7 @@ class DokkanDBClient:
             return []
         card_cats = set(card.get("category_ids") or [])
 
-        links_meta = self.get_links(region=region)
+        links_meta: list[Any] = self.get_links(region=region)
         link_name_map = {
             link_item["id"]: link_item["name"]
             for link_item in links_meta
@@ -1450,7 +1471,7 @@ class DokkanDBClient:
             enriched["element"] = card_data.get("element")
 
         # Links
-        links_meta = self.get_links(region=region)
+        links_meta: list[Any] = self.get_links(region=region)
         link_name_map = {
             link_item["id"]: link_item["name"]
             for link_item in links_meta
@@ -1477,6 +1498,15 @@ class DokkanDBClient:
         )
         if passive:
             enriched["passive_skill"] = passive
+
+        # Super Attack description (EZA version preferred when EZA/SEZA)
+        sa_descs = (
+            card_data.get("special_descriptions_eza") or card_data.get("special_descriptions") or []
+        )
+        if isinstance(sa_descs, list):
+            sa_text = " | ".join(str(s) for s in sa_descs if s)
+            if sa_text:
+                enriched["super_attack"] = sa_text
 
         # Transformations & forms (standby, active skill, transforms)
         if "transformations" not in enriched:
@@ -1549,7 +1579,7 @@ class DokkanDBClient:
         Enriches a list of player box cards with DokkanDB details and computes
         the best linking partners within the player's box for each card.
         """
-        pool_ids = [int(c["id"]) for c in cards if "id" in c and c["id"]]
+        pool_ids = [int(c["id"]) for c in cards if c.get("id")]
         enriched_list: list[dict[str, Any]] = []
 
         for c in cards:

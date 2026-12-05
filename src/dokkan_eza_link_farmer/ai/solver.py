@@ -21,10 +21,15 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.art_variants import (
     get_canonical_card_id,
+)
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    evaluate_kit_power,
+    evaluate_leader_spec_coverage,
+    get_effective_potential_percent,
 )
 from dokkan_eza_link_farmer.ai.damage_engine import (
     ELEMENT_ADVANTAGE,
@@ -32,12 +37,14 @@ from dokkan_eza_link_farmer.ai.damage_engine import (
     calculate_damage_taken,
     check_type_matchup,
 )
-from dokkan_eza_link_farmer.ai.models import (
-    BossStage,
-    DokkanCard,
-)
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.models import (
+        BossStage,
+        DokkanCard,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -46,13 +53,13 @@ MIN_SLOT1_REQUIRED: int = 2
 MIN_LEADER_BOOST_PCT: float = 170.0
 
 
-_GLOBAL_CATEGORIES_CACHE: dict[int, str] | None = None
+_SOLVER_CATEGORIES_CACHE: dict[str, dict[int, str] | None] = {"map": None}
 
 
 def _get_global_category_map() -> dict[int, str]:
-    global _GLOBAL_CATEGORIES_CACHE
-    if _GLOBAL_CATEGORIES_CACHE is not None:
-        return _GLOBAL_CATEGORIES_CACHE
+    cached = _SOLVER_CATEGORIES_CACHE["map"]
+    if cached is not None:
+        return cached
 
     cat_map: dict[int, str] = {}
     cache_dir = AppPaths.get_cache_dir()
@@ -77,7 +84,7 @@ def _get_global_category_map() -> dict[int, str]:
                     f"Could not load global categories cache in solver from {cache_file}: {e}"
                 )
 
-    _GLOBAL_CATEGORIES_CACHE = cat_map
+    _SOLVER_CATEGORIES_CACHE["map"] = cat_map
     return cat_map
 
 
@@ -99,7 +106,7 @@ def _get_category_id_by_name(cat_name: str, dokkandb: DokkanDBClient | None = No
 
     if dokkandb is not None:
         try:
-            cats = dokkandb.get_categories()
+            cats: Any = dokkandb.get_categories()
             if isinstance(cats, list):
                 for item in cats:
                     if (
@@ -181,6 +188,7 @@ class DokkanConstraintSolver:
             +1: Attacker has type advantage
             -1: Attacker has type disadvantage
              0: Neutral matchup
+
         """
         return check_type_matchup(attacker_element, defender_element)
 
@@ -189,8 +197,8 @@ class DokkanConstraintSolver:
         enemy_atk: int,
         type_matchup: int = 0,
         has_passive_guard: bool = False,
-        dr_pct: int | float = 0,
-        def_stat: int | float = 0,
+        dr_pct: float = 0,
+        def_stat: float = 0,
         is_super_vs_extreme: bool = True,
         variance: float = 1.0,
     ) -> int:
@@ -228,14 +236,14 @@ class DokkanConstraintSolver:
         if card.is_tank_override is not None:
             return card.is_tank_override
 
-        # Check team-composition dynamic defense (e.g. Majin Vegeta with 5+ Extreme allies)
+        # Compute dynamic team-composition conditional defense without bypassing endgame survival checks
+        team_def: dict[str, Any] = {}
         if team and hasattr(card, "calculate_team_conditional_defense"):
             team_def = card.calculate_team_conditional_defense(team)
-            if team_def.get("is_slot1_safe"):
-                return True
+        team_bypass = bool(team_def.get("bypasses_orb_requirement", False))
 
         def_mech = (
-            card._parse_defense_mechanics() if hasattr(card, "_parse_defense_mechanics") else {}
+            card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
         )
         text = f"{card.passive_skill or ''} {card.super_attack or ''}".lower()
 
@@ -258,7 +266,11 @@ class DokkanConstraintSolver:
                 return False
 
         # Disqualify if guard only activates on/after receiving attacks and not pre-hit
-        if def_mech.get("has_on_hit_guard") and not def_mech.get("pre_hit_guard"):
+        if (
+            def_mech.get("has_on_hit_guard")
+            and not def_mech.get("pre_hit_guard")
+            and not (team_bypass and team_def.get("guard"))
+        ):
             return False
 
         # Disqualify if card relies on Slot 2/3 restricted guard (fatal Slot 1 trap)
@@ -266,6 +278,7 @@ class DokkanConstraintSolver:
             (def_mech.get("has_slot_2_3_guard") or getattr(card, "has_slot_2_3_guard", False))
             and not def_mech.get("pre_hit_guard")
             and not def_mech.get("is_guard_unconditional")
+            and not (team_bypass and team_def.get("guard"))
         ):
             return False
 
@@ -274,7 +287,12 @@ class DokkanConstraintSolver:
         if (
             def_mech.get("pre_hit_guard")
             or (def_mech.get("is_guard_unconditional") and card.has_guard)
-            or (card.has_guard and getattr(card, "has_revive", False))
+            or (
+                card.has_guard
+                and not def_mech.get("has_domain_only_guard")
+                and getattr(card, "has_revive", False)
+            )
+            or (team_bypass and bool(team_def.get("guard")))
         ):
             has_guard = True
         elif (
@@ -318,6 +336,8 @@ class DokkanConstraintSolver:
             )
         else:
             dr = def_mech.get("pre_hit_dr", 0)
+        if team_def.get("dr", 0) > dr and (team_bypass or team_def.get("dr", 0) > 0):
+            dr = max(dr, int(team_def.get("dr", 0)))
 
         # Exclude normal-attacks-only DR
         if "damage received from normal attacks" in text:
@@ -332,7 +352,10 @@ class DokkanConstraintSolver:
             dr = 0
 
         # 3. Dodge % (Neutralized if boss cancels dodge)
-        dodge = 0 if cancels_dodge else card.dodge_chance_percent
+        if cancels_dodge:
+            dodge = 0
+        else:
+            dodge = max(card.dodge_chance_percent, int(team_def.get("dodge", 0)))
 
         # 4. Slot 1 specific buffs (must be pre-hit persistent, not once-only, not on-hit)
         slot1_exclusive = (
@@ -376,8 +399,7 @@ class DokkanConstraintSolver:
             cond_dr = int(
                 getattr(card, "enemy_conditional_dr", 0) or def_mech.get("enemy_conditional_dr", 0)
             )
-            if cond_dr > dr:
-                dr = cond_dr
+            dr = max(dr, cond_dr)
             if getattr(card, "enemy_conditional_guard", False) or def_mech.get(
                 "enemy_conditional_guard", False
             ):
@@ -393,8 +415,7 @@ class DokkanConstraintSolver:
         if boss_stage and getattr(boss_stage, "phases", None):
             for p in boss_stage.phases:
                 sa_p = getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)
-                if sa_p > max_boss_sa:
-                    max_boss_sa = sa_p
+                max_boss_sa = max(max_boss_sa, sa_p)
 
         slot1_has_guard = has_guard or (
             slot1_exclusive
@@ -428,22 +449,22 @@ class DokkanConstraintSolver:
                 return False
             # Guarded unit: must not be on-hit, and against >= 1.8M boss SA needs at least 30% DR, 50% dodge, or stacking DEF
             if slot1_has_guard:
-                if (
+                team_shield_active = team_bypass and (
+                    (bool(team_def.get("guard")) and dr >= 30) or dr >= 75
+                )
+                if not team_shield_active and (
                     getattr(card, "is_once_only_dr", False)
                     or getattr(card, "has_on_hit_guard", False)
                     or getattr(card, "has_on_hit_dr", False)
                 ):
                     return False
-                if getattr(card, "has_on_hit_defense", False) and not (
-                    slot1_exclusive and dr >= 30
+                if (
+                    not team_shield_active
+                    and getattr(card, "has_on_hit_defense", False)
+                    and not (slot1_exclusive and dr >= 30)
                 ):
                     return False
-                return bool(
-                    dr >= 30
-                    or dodge >= 50
-                    or getattr(card, "has_stacking_def", False)
-                    or getattr(card, "has_revive", False)
-                )
+                return bool(dr >= 30 or dodge >= 50 or getattr(card, "has_revive", False))
             return False
 
         # 3. For lower difficulty / standard stages (< 1.8M SA) or when boss_stage is None:
@@ -452,13 +473,16 @@ class DokkanConstraintSolver:
         if dodge >= 70:
             return True
         if slot1_has_guard:
-            if (
+            team_shield_active = team_bypass and (
+                (bool(team_def.get("guard")) and dr >= 30) or dr >= 75
+            )
+            if not team_shield_active and (
                 getattr(card, "is_once_only_dr", False)
                 or getattr(card, "has_on_hit_guard", False)
                 or getattr(card, "has_on_hit_dr", False)
             ):
                 return False
-            return not (
+            return team_shield_active or not (
                 getattr(card, "has_on_hit_defense", False) and not (slot1_exclusive and dr >= 30)
             )
 
@@ -485,34 +509,15 @@ class DokkanConstraintSolver:
             return eligible
 
         spec = leader.leader_spec
-        main_cats = set(spec.main_category_ids)
-        extra_cats = set(spec.extra_category_ids)
-        sub_elems = set(spec.sub_elements_classes)
-
+        allow_sub = min_pct < 170.0
         for card in candidates:
-            if not card.category_ids:
+            if not card.category_ids and not allow_sub:
                 continue
-            card_cats = set(card.category_ids)
-            shared_main = card_cats & main_cats
-            if shared_main:
-                if (card_cats & extra_cats) and spec.extra_boost_pct > 0:
-                    boost = float(spec.base_boost_pct + spec.extra_boost_pct)
-                else:
-                    boost = float(spec.base_boost_pct)
-                if boost >= min_pct:
-                    eligible.append((card, boost))
-            elif (
-                min_pct < 170.0
-                and sub_elems
-                and (card.element in sub_elems or (card.element % 10) in sub_elems)
-            ):
-                boost = (
-                    float(spec.sub_boost_pct)
-                    if spec.sub_boost_pct > 0
-                    else (float(spec.base_boost_pct) if not spec.main_category_ids else 90.0)
-                )
-                if boost >= min_pct:
-                    eligible.append((card, boost))
+            is_cov, boost, _ = evaluate_leader_spec_coverage(
+                card, spec, allow_sub_elements=allow_sub
+            )
+            if is_cov and boost >= min_pct:
+                eligible.append((card, boost))
 
         return eligible
 
@@ -537,6 +542,11 @@ class DokkanConstraintSolver:
         if not boss_stage or not boss_stage.phases:
             return delta, counters, penalties
 
+        def_mech = (
+            card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
+        )
+        has_domain_only_guard = bool(def_mech.get("has_domain_only_guard", False))
+
         num_phases = len(boss_stage.phases)
         cancels_dodge_any = any(p.cancels_dodge for p in boss_stage.phases)
         has_aoe_any = any(p.has_aoe for p in boss_stage.phases)
@@ -552,7 +562,8 @@ class DokkanConstraintSolver:
             else card.damage_reduction_percent
         )
         if (
-            card.base_form
+            not (card.passive_skill or "").strip()
+            and card.base_form
             and card.base_form.passive_tags
             and (not is_long_event or card.base_form.passive_tags.is_dr_permanent)
             and card.base_form.passive_tags.dr_base_percent > card_dr
@@ -563,10 +574,10 @@ class DokkanConstraintSolver:
             (card.is_guard_permanent and card.is_guard_unconditional)
             if is_long_event
             else (
-                card.has_guard
+                (card.has_guard and not has_domain_only_guard)
                 or (
-                    card.base_form is not None
-                    and card.base_form.passive_tags is not None
+                    not (card.passive_skill or "").strip()
+                    and card.base_form is not None
                     and card.base_form.passive_tags.has_guard
                 )
             )
@@ -592,7 +603,15 @@ class DokkanConstraintSolver:
                 enemies.append((p_name, p_elem, p_name))
 
             dr_threshold = 50 if is_multi else 60
-            is_mitigated = card_has_guard or (card_dr >= dr_threshold)
+            has_phase1_guard = (
+                p_idx == 0
+                and card.has_guard
+                and card.guard_turns_limit is not None
+                and card.guard_turns_limit >= 3
+                and not getattr(card, "has_on_hit_guard", False)
+                and not getattr(card, "has_slot_2_3_guard", False)
+            )
+            is_mitigated = card_has_guard or has_phase1_guard or (card_dr >= dr_threshold)
 
             phase_disadv_applied = False
             phase_adv_applied = False
@@ -609,27 +628,26 @@ class DokkanConstraintSolver:
                                     else "Type Disadvantage against Final Phase mitigated by Guard/DR"
                                 )
                                 phase_disadv_applied = True
-                        else:
-                            if not phase_disadv_applied:
-                                counters.append(
-                                    f"Type Disadvantage in Phase {phase_num} mitigated by Guard/DR"
-                                )
-                                phase_disadv_applied = True
-                    else:
-                        if is_final_phase:
-                            if not phase_disadv_applied:
-                                delta -= 25.0
-                                penalties.append(
-                                    f"Severe Type Disadvantage against Boss Final Phase ({p.element_name})"
-                                )
-                                phase_disadv_applied = True
-                        else:
-                            if not phase_disadv_applied:
-                                delta -= 15.0
-                                penalties.append(
-                                    f"Type Disadvantage in Phase {phase_num} (vs {enemy_name} [{enemy_type}]) without Guard/DR"
-                                )
-                                phase_disadv_applied = True
+                        elif not phase_disadv_applied:
+                            counters.append(
+                                "Type Disadvantage in Phase 1 mitigated by early-turn Guard"
+                                if has_phase1_guard and not card_has_guard
+                                else f"Type Disadvantage in Phase {phase_num} mitigated by Guard/DR"
+                            )
+                            phase_disadv_applied = True
+                    elif is_final_phase:
+                        if not phase_disadv_applied:
+                            delta -= 25.0
+                            penalties.append(
+                                f"Severe Type Disadvantage against Boss Final Phase ({p.element_name})"
+                            )
+                            phase_disadv_applied = True
+                    elif not phase_disadv_applied:
+                        delta -= 15.0
+                        penalties.append(
+                            f"Type Disadvantage in Phase {phase_num} (vs {enemy_name} [{enemy_type}]) without Guard/DR"
+                        )
+                        phase_disadv_applied = True
                 elif matchup > 0 and not phase_adv_applied:
                     if is_final_phase:
                         delta += 5.0
@@ -665,18 +683,16 @@ class DokkanConstraintSolver:
                     (card.is_guard_permanent and card.is_guard_unconditional)
                     if is_long_event
                     else (
-                        card.has_guard
+                        (card.has_guard and not has_domain_only_guard)
                         or (
-                            card.base_form is not None
-                            and card.base_form.passive_tags is not None
+                            not (card.passive_skill or "").strip()
+                            and card.base_form is not None
                             and card.base_form.passive_tags.has_guard
                         )
                     )
                 )
                 has_stacking = card.has_stacking_def or (
-                    card.base_form is not None
-                    and card.base_form.sa_tags is not None
-                    and card.base_form.sa_tags.stacks_def
+                    card.base_form is not None and card.base_form.sa_tags.stacks_def
                 )
 
                 # In multi-battle events, stacking cannot be relied upon because it resets each battle
@@ -780,7 +796,9 @@ class DokkanConstraintSolver:
 
         # 5. AoE Attacks Gimmick
         if has_aoe_any:
-            has_sot_def = card.has_guard or card.damage_reduction_percent >= 40
+            has_sot_def = (
+                card.has_guard and not has_domain_only_guard
+            ) or card.damage_reduction_percent >= 40
             if not has_sot_def:
                 delta -= 22.0
                 penalties.append(
@@ -798,12 +816,11 @@ class DokkanConstraintSolver:
                 counters.append(
                     "Slot locking immunity: unit is Slot 1 viable even if locked into position 1"
                 )
-            else:
-                if not card.has_guard and card.damage_reduction_percent < 30:
-                    delta -= 15.0
-                    penalties.append(
-                        "Slot Lock Vulnerability: squishy unit lacks defensive kit if locked into Slot 1"
-                    )
+            elif not card.has_guard and card.damage_reduction_percent < 30:
+                delta -= 15.0
+                penalties.append(
+                    "Slot Lock Vulnerability: squishy unit lacks defensive kit if locked into Slot 1"
+                )
 
         # 7. Multi-Enemy and Rainbow Phase Gimmicks
         has_multi_enemy = any(getattr(p, "is_multi_enemy", False) for p in boss_stage.phases)
@@ -835,7 +852,6 @@ class DokkanConstraintSolver:
                 )
                 or (
                     card.base_form is not None
-                    and card.base_form.passive_tags is not None
                     and (
                         card.base_form.passive_tags.is_guard_unconditional
                         or (
@@ -849,9 +865,7 @@ class DokkanConstraintSolver:
                 )
             )
             has_high_dr = card.damage_reduction_percent >= 50 or (
-                card.base_form is not None
-                and card.base_form.passive_tags is not None
-                and card.base_form.passive_tags.dr_base_percent >= 50
+                card.base_form is not None and card.base_form.passive_tags.dr_base_percent >= 50
             )
 
             if is_omni_guard or has_high_dr:
@@ -1053,15 +1067,15 @@ class DokkanConstraintSolver:
                             f"Leader Synergy: Extreme Class ally activates {leader.name}'s defensive kit (+15.0)"
                         )
                         break
-                    elif lb.req_class == "Super" and is_sup:
+                    if lb.req_class == "Super" and is_sup:
                         score += 15.0
                         counter_points.append(
                             f"Leader Synergy: Super Class ally activates {leader.name}'s defensive kit (+15.0)"
                         )
                         break
 
-        # 3. Base Kit Power
-        kit_power, _ = card.evaluate_kit_power()
+        # 3. Base Kit Power (with conservative 55% baseline potential for UR/LR OCR fallbacks)
+        kit_power, _ = evaluate_kit_power(card, conservative_potential_baseline=True)
         score += kit_power * 0.4
 
         # 4. Permanent Defense Stacking
@@ -1156,7 +1170,7 @@ class DokkanConstraintSolver:
         cand_base = get_base_form_name(card)
         lead_base = get_base_form_name(leader)
         if card.id != leader.id and cand_base != lead_base:
-            shared_links = sorted(list(set(card.links) & set(leader.links)))
+            shared_links = sorted(set(card.links) & set(leader.links))
             score += float(len(shared_links)) * 1.0
         else:
             shared_links = []
@@ -1199,26 +1213,34 @@ class DokkanConstraintSolver:
             )
 
         def_mech = (
-            card._parse_defense_mechanics() if hasattr(card, "_parse_defense_mechanics") else {}
+            card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
         )
-        pre_hit_dr = (
-            def_mech.get("pre_hit_dr", 0)
-            or (
-                card.base_form.passive_tags.dr_base_percent
-                if card.base_form and card.base_form.passive_tags
-                else 0
+        if (card.passive_skill or "").strip():
+            pre_hit_dr = int(def_mech.get("pre_hit_dr", 0))
+            has_pass_guard = bool(
+                def_mech.get("pre_hit_guard", False)
+                or (card.has_guard and not def_mech.get("has_domain_only_guard"))
             )
-            or card.damage_reduction_percent
-        )
-        has_pass_guard = (
-            def_mech.get("pre_hit_guard", False)
-            or card.has_guard
-            or (
-                card.base_form.passive_tags.has_guard
-                if card.base_form and card.base_form.passive_tags
-                else False
+        else:
+            pre_hit_dr = int(
+                def_mech.get("pre_hit_dr", 0)
+                or (
+                    card.base_form.passive_tags.permanent_dr_percent
+                    or card.base_form.passive_tags.dr_base_percent
+                    if card.base_form and card.base_form.passive_tags
+                    else 0
+                )
+                or card.damage_reduction_percent
             )
-        )
+            has_pass_guard = bool(
+                def_mech.get("pre_hit_guard", False)
+                or (card.has_guard and not def_mech.get("has_domain_only_guard"))
+                or (
+                    card.base_form.passive_tags.has_guard
+                    if card.base_form and card.base_form.passive_tags
+                    else False
+                )
+            )
         if getattr(card, "has_on_hit_defense", False) or def_mech.get("has_on_hit_guard"):
             has_pass_guard = False
             pre_hit_dr = 0
@@ -1237,8 +1259,17 @@ class DokkanConstraintSolver:
         else:
             guard_type = "none"
 
-        # In long fights (>= 3 phases), late-game transformations (Turn 4+) fight the final phase
-        if boss_stage and len(boss_stage.phases) >= 3 and card.transformations:
+        # In long fights (>= 3 phases), late-game transformations (Turn 4+, non-Exchange) fight the final phase
+        is_reversible_exchange = (
+            "reversible" in (getattr(card, "active_skill_effect", "") or "").lower()
+            or "reversible" in (getattr(card, "passive_skill", "") or "").lower()
+        )
+        if (
+            boss_stage
+            and len(boss_stage.phases) >= 3
+            and card.transformations
+            and not is_reversible_exchange
+        ):
             best_trans = max(
                 card.transformations,
                 key=lambda t: (
@@ -1246,7 +1277,7 @@ class DokkanConstraintSolver:
                     + getattr(t.passive_tags, "permanent_dr_percent", 0)
                 ),
             )
-            if getattr(best_trans, "min_turn", 99) <= 4:
+            if 1 < getattr(best_trans, "min_turn", 99) <= 4 and base_s1:
                 if getattr(best_trans.passive_tags, "has_guard", False):
                     has_pass_guard = True
                     guard_type = "passive_guard"
@@ -1388,8 +1419,8 @@ class DokkanConstraintSolver:
                 unique_map[key] = card
             else:
                 existing = unique_map[key]
-                card_pot = getattr(card, "potential_percent", 0)
-                ex_pot = getattr(existing, "potential_percent", 0)
+                card_pot = get_effective_potential_percent(card)
+                ex_pot = get_effective_potential_percent(existing)
                 card_rb = getattr(card, "is_rainbow", False)
                 ex_rb = getattr(existing, "is_rainbow", False)
                 card_eza = getattr(card, "is_eza", False) or getattr(card, "is_seza", False)
@@ -1454,34 +1485,68 @@ class DokkanConstraintSolver:
                             f"Could not load category leaders for category {cat_id} ({req_cat}): {e}"
                         )
 
-        if category_leaders_by_cat:
-            from dokkan_eza_link_farmer.ai.models import LeaderSkillSpec
+        cats_catalog = self.dokkandb.get_categories() if self.dokkandb else None
+        import contextlib
 
+        from dokkan_eza_link_farmer.ai.models import LeaderSkillSpec
+        from dokkan_eza_link_farmer.ai.syncer import parse_leader_spec
+
+        for c in unique_pool:
+            if c.leader_spec is None and c.leader_skill:
+                with contextlib.suppress(Exception):
+                    c.leader_spec = parse_leader_spec(
+                        c.leader_skill, categories_catalog=cats_catalog
+                    )
+
+        if category_leaders_by_cat:
             for c in unique_pool:
                 for cid, leaders_map in category_leaders_by_cat.items():
                     if c.id in leaders_map:
                         official_info = leaders_map[c.id]
+                        # Pre-parse card leader_skill to detect extra boost percentage & extra categories
+                        parsed_spec = None
+                        if c.leader_skill:
+                            try:
+                                parsed_spec = parse_leader_spec(
+                                    c.leader_skill, categories_catalog=cats_catalog
+                                )
+                            except Exception:
+                                parsed_spec = None
+
+                        base_boost = official_info["base_boost_pct"]
+                        extra_boost = official_info["extra_boost_pct"]
+                        hp_stat = official_info.get("hp_stat_pct", base_boost)
+                        if parsed_spec:
+                            base_boost = max(base_boost, float(parsed_spec.base_boost_pct))
+                            extra_boost = max(extra_boost, float(parsed_spec.extra_boost_pct))
+                            if parsed_spec.hp_stat_pct:
+                                hp_stat = max(hp_stat, float(parsed_spec.hp_stat_pct))
+
                         if c.leader_spec is None:
                             c.leader_spec = LeaderSkillSpec(
-                                base_boost_pct=official_info["base_boost_pct"],
-                                extra_boost_pct=official_info["extra_boost_pct"],
-                                hp_stat_pct=official_info.get(
-                                    "hp_stat_pct", official_info["base_boost_pct"]
-                                ),
-                                atk_stat_pct=official_info["base_boost_pct"],
-                                def_stat_pct=official_info["base_boost_pct"],
+                                base_boost_pct=base_boost,
+                                extra_boost_pct=extra_boost,
+                                hp_stat_pct=hp_stat,
+                                atk_stat_pct=base_boost,
+                                def_stat_pct=base_boost,
                             )
                         else:
                             c.leader_spec.base_boost_pct = max(
-                                c.leader_spec.base_boost_pct, official_info["base_boost_pct"]
+                                c.leader_spec.base_boost_pct, base_boost
                             )
                             c.leader_spec.extra_boost_pct = max(
-                                c.leader_spec.extra_boost_pct, official_info["extra_boost_pct"]
+                                c.leader_spec.extra_boost_pct, extra_boost
                             )
-                            if official_info.get("hp_stat_pct", 0) > 0:
-                                c.leader_spec.hp_stat_pct = max(
-                                    c.leader_spec.hp_stat_pct, official_info["hp_stat_pct"]
-                                )
+                            if hp_stat > 0:
+                                c.leader_spec.hp_stat_pct = max(c.leader_spec.hp_stat_pct, hp_stat)
+
+                        if parsed_spec:
+                            for m_id in parsed_spec.main_category_ids:
+                                if m_id not in c.leader_spec.main_category_ids:
+                                    c.leader_spec.main_category_ids.append(m_id)
+                            for e_id in parsed_spec.extra_category_ids:
+                                if e_id not in c.leader_spec.extra_category_ids:
+                                    c.leader_spec.extra_category_ids.append(e_id)
 
                         if (
                             official_info.get("is_main_leader")
@@ -1564,14 +1629,64 @@ class DokkanConstraintSolver:
                 if len(eligible) < 5:
                     continue
 
-                # Se la missione richiede un team Rainbow (5 tipi), il leader + i suoi sub coperti devono poter coprire tutti i 5 tipi
-                if mission_batch is not None and getattr(mission_batch, "requires_rainbow", False):
-                    covered_types = {c.element % 10} | {o.element % 10 for o in eligible}
-                    if len(covered_types) < 5:
-                        continue
+                if mission_batch is not None:
+                    # 1. Verifica copertura categorie richieste dalla missione
+                    req_categories = getattr(mission_batch, "required_categories", [])
+                    if req_categories:
+                        all_pool = [c, *eligible]
+                        can_cover_cats = True
+                        for req_cnt, req_cat in req_categories:
+                            cat_lower = req_cat.strip().lower()
+                            matching_cnt = sum(
+                                1
+                                for card in all_pool
+                                if any(
+                                    c_cat.strip().lower() == cat_lower for c_cat in card.categories
+                                )
+                            )
+                            if matching_cnt < req_cnt:
+                                can_cover_cats = False
+                                break
+                        if not can_cover_cats:
+                            continue
+
+                    # 2. Verifica classe Super se richiesta
+                    if getattr(mission_batch, "requires_all_super", False):
+                        super_cnt = (1 if c.is_super else 0) + sum(
+                            1 for o in eligible if o.is_super
+                        )
+                        if super_cnt < 6:
+                            continue
+
+                    # 3. Verifica classe Extreme se richiesta
+                    if getattr(mission_batch, "requires_all_extreme", False):
+                        extreme_cnt = (1 if c.is_extreme else 0) + sum(
+                            1 for o in eligible if o.is_extreme
+                        )
+                        if extreme_cnt < 6:
+                            continue
+
+                    # 4. Se la missione richiede un team Rainbow (5 tipi), il leader + i suoi sub coperti devono poter coprire tutti i 5 tipi
+                    if getattr(mission_batch, "requires_rainbow", False):
+                        covered_types = {c.element % 10} | {o.element % 10 for o in eligible}
+                        if len(covered_types) < 5:
+                            continue
 
                 max_boost = float(c.leader_spec.base_boost_pct + c.leader_spec.extra_boost_pct)
                 leader_candidates.append((c, max_boost, eligible))
+
+            has_mission_reqs = bool(
+                mission_batch is not None and getattr(mission_batch, "required_categories", None)
+            )
+
+            all_cov_analysis: dict[int, tuple[bool, bool, bool]] = {}
+            max_cov_prio_across_all = 0
+            if has_mission_reqs:
+                for c, _, _ in leader_candidates:
+                    analysis = analyze_leader_mission_coverage(c, mission_batch)
+                    all_cov_analysis[c.id] = analysis
+                    prio = 2 if analysis[0] else (1 if (analysis[1] or analysis[2]) else 0)
+                    max_cov_prio_across_all = max(max_cov_prio_across_all, prio)
 
             for tier_min in tier_thresholds:
                 # Find candidates whose max_boost falls into this tier and hasn't been picked by a higher tier
@@ -1588,27 +1703,47 @@ class DokkanConstraintSolver:
                 if not tier_cands:
                     continue
 
-                has_mission_reqs = bool(
-                    mission_batch is not None
-                    and getattr(mission_batch, "required_categories", None)
-                )
+                if has_mission_reqs and max_cov_prio_across_all >= 2:
+                    main_match_tier_cands = [
+                        it
+                        for it in tier_cands
+                        if all_cov_analysis.get(it[0].id, (False, False, False))[0]
+                    ]
+                    if main_match_tier_cands:
+                        tier_cands = main_match_tier_cands
+                    elif tier_min > 170.0:
+                        # Prioritize finding a true main category leader in lower tiers (>= 170%)
+                        continue
+                elif has_mission_reqs and max_cov_prio_across_all == 1:
+                    extra_or_pers_cands = [
+                        it
+                        for it in tier_cands
+                        if (
+                            all_cov_analysis.get(it[0].id, (False, False, False))[1]
+                            or all_cov_analysis.get(it[0].id, (False, False, False))[2]
+                        )
+                    ]
+                    if extra_or_pers_cands:
+                        tier_cands = extra_or_pers_cands
+                    elif tier_min > 170.0:
+                        continue
 
-                # Analyze tier-wide leader skill coverage for mission categories
-                tier_cov_analysis: dict[int, tuple[bool, bool, bool]] = {}
-                tier_has_lead_spec_match = False
-                if has_mission_reqs:
-                    for c, _, _ in tier_cands:
-                        analysis = analyze_leader_mission_coverage(c, mission_batch)
-                        tier_cov_analysis[c.id] = analysis
-                        if analysis[0] or analysis[1]:
-                            tier_has_lead_spec_match = True
+                tier_has_lead_spec_match = (
+                    any(
+                        all_cov_analysis.get(c.id, (False, False, False))[0]
+                        or all_cov_analysis.get(c.id, (False, False, False))[1]
+                        for c, _, _ in tier_cands
+                    )
+                    if has_mission_reqs
+                    else False
+                )
 
                 scored_tier_leaders: list[tuple[DokkanCard, float, int]] = []
                 for c, max_boost, eligible in tier_cands:
                     boosted_200 = [o for o in eligible if o.is_covered_by_leader(c)[1] >= 200.0]
                     count_200 = len(boosted_200)
 
-                    kit_power, _ = c.evaluate_kit_power()
+                    kit_power, _ = evaluate_kit_power(c, conservative_potential_baseline=True)
                     s1_bonus = 15.0 if self.is_slot1_viable(c, boss_stage) else 0.0
 
                     type_bonus = 0.0
@@ -1649,7 +1784,7 @@ class DokkanConstraintSolver:
                     coverage_priority = 0
 
                     if has_mission_reqs:
-                        main_m, extra_m, personal_m = tier_cov_analysis.get(
+                        main_m, extra_m, personal_m = all_cov_analysis.get(
                             c.id, (False, False, False)
                         )
                         if tier_has_lead_spec_match:
@@ -1659,11 +1794,33 @@ class DokkanConstraintSolver:
                             elif extra_m:
                                 coverage_priority = 1
                                 mission_leader_bonus = 30.0
-                        else:
-                            # Fallback on personal card categories when no card in tier has category in leader skill
-                            if personal_m:
-                                coverage_priority = 1
-                                mission_leader_bonus = 30.0
+                        # Fallback on personal card categories when no card in tier has category in leader skill
+                        elif personal_m:
+                            coverage_priority = 1
+                            mission_leader_bonus = 30.0
+
+                    leader_eval_adj = 0.0
+                    if boss_stage is not None:
+                        leader_ev = self.evaluate_card(c, c, boss_stage)
+                        lethal_markers = (
+                            "AoE Vulnerability",
+                            "Slot Lock Vulnerability",
+                            "Lethal SA Vulnerability",
+                            "Severe SA Vulnerability",
+                            "Severe Glass Cannon Vulnerability",
+                        )
+                        lethal_hits = sum(
+                            1
+                            for p in leader_ev.penalty_points
+                            if any(m in p for m in lethal_markers)
+                        )
+                        if leader_ev.score < 0:
+                            leader_eval_adj -= abs(leader_ev.score) * 2.0 + 40.0
+                        elif leader_ev.score < 50.0:
+                            leader_eval_adj -= (50.0 - leader_ev.score) * 0.5
+                        if lethal_hits > 0:
+                            # Deployed twice (Leader + Friend), so penalize lethal risk strongly
+                            leader_eval_adj -= lethal_hits * 30.0
 
                     l_score = (
                         max_boost * 0.2
@@ -1673,6 +1830,7 @@ class DokkanConstraintSolver:
                         + boost_200_bonus
                         + priority_bonus
                         + mission_leader_bonus
+                        + leader_eval_adj
                         + min(len(eligible), 20) * 0.5
                     )
                     scored_tier_leaders.append((c, l_score, coverage_priority))
@@ -1802,6 +1960,10 @@ class DokkanConstraintSolver:
             for cand in candidate_subset:
                 ev = self.evaluate_card(cand, leader, boss_stage, selected_team=team_cards)
 
+                # Priority bonus for securing required Slot 1 defensive anchors
+                if s1_deficit > 0 and self.is_slot1_viable(cand, boss_stage):
+                    ev.score += 35.0
+
                 # Bonus points for fulfilling pending mission conditions
                 if mission_batch is not None:
                     if getattr(mission_batch, "requires_rainbow", False):
@@ -1850,8 +2012,7 @@ class DokkanConstraintSolver:
         # 4. Mission verification and feedback logging
         if mission_batch is not None and hasattr(mission_batch, "matches_team"):
             passed, reasons = mission_batch.matches_team(team_cards)
-            for r in reasons:
-                logs.append(f"Mission Check: {r}")
+            logs.extend(f"Mission Check: {r}" for r in reasons)
             if not passed:
                 raise ValueError(
                     f"Candidate pool cannot satisfy mission constraints under leader {leader.full_name}: {'; '.join(reasons)}"
@@ -1897,13 +2058,13 @@ class DokkanConstraintSolver:
 __all__ = [
     "ELEMENT_ADVANTAGE",
     "ELEMENT_DISADVANTAGE",
-    "DokkanConstraintSolver",
+    "MIN_LEADER_BOOST_PCT",
+    "MIN_SLOT1_REQUIRED",
+    "SAME_NAME_BASE_PENALTY",
     "CandidateEvaluation",
     "ConstraintSolverResult",
-    "SAME_NAME_BASE_PENALTY",
-    "MIN_SLOT1_REQUIRED",
-    "MIN_LEADER_BOOST_PCT",
-    "get_base_form_name",
+    "DokkanConstraintSolver",
     "calculate_damage_taken",
     "check_type_matchup",
+    "get_base_form_name",
 ]

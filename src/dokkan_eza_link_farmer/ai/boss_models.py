@@ -214,7 +214,7 @@ def infer_boss_categories_from_name(name: str) -> list[str]:
     ):
         cats.add("GT Bosses")
 
-    return sorted(list(cats))
+    return sorted(cats)
 
 
 @dataclass
@@ -365,7 +365,7 @@ class BossPhase:
                 cats.update(b.categories)
             else:
                 cats.update(infer_boss_categories_from_name(b.name))
-        return sorted(list(cats))
+        return sorted(cats)
 
     @property
     def enemy_classes(self) -> list[str]:
@@ -378,7 +378,7 @@ class BossPhase:
                 classes.add("Extreme")
             elif b.element >= 10:
                 classes.add("Super")
-        return sorted(list(classes))
+        return sorted(classes)
 
     def __post_init__(self) -> None:
         if self.phase_index == 1 and self.phase != 1:
@@ -412,11 +412,10 @@ class BossPhase:
                     or ("(" not in self.element_name and "All 5 Types" not in self.element_name)
                 ):
                     self.element_name = f"Rainbow ({self.enemy_count} Enemies: All 5 Types)"
-            else:
-                if not self.element_name or (
-                    "Multi-Type" not in self.element_name and "Enemies" not in self.element_name
-                ):
-                    self.element_name = f"Multi-Type ({len(self.bosses)} Enemies)"
+            elif not self.element_name or (
+                "Multi-Type" not in self.element_name and "Enemies" not in self.element_name
+            ):
+                self.element_name = f"Multi-Type ({len(self.bosses)} Enemies)"
 
         if self.actions_per_turn == 0 and any(b.actions_per_turn > 0 for b in self.bosses):
             self.actions_per_turn = sum(b.actions_per_turn for b in self.bosses)
@@ -687,9 +686,7 @@ class BossStage:
 
     @classmethod
     def from_dokkandb(cls, stage_data: dict[str, Any]) -> BossStage:
-        phases: list[BossPhase] = []
-        for p in stage_data.get("phases") or []:
-            phases.append(BossPhase.from_dict(p))
+        phases = [BossPhase.from_dict(p) for p in stage_data.get("phases") or []]
         total_battles = _safe_int(stage_data.get("total_battles"), 0)
         if not total_battles and phases:
             total_battles = max((p.battle_index for p in phases), default=1)
@@ -729,14 +726,14 @@ class ChallengeStageInfo:
 
 
 __all__ = [
+    "DIFFICULTY_CODES",
+    "DIFFICULTY_NAMES",
+    "TYPE_NAMES",
     "BossEnemy",
     "BossMechanic",
     "BossPhase",
     "BossStage",
     "ChallengeStageInfo",
-    "DIFFICULTY_CODES",
-    "DIFFICULTY_NAMES",
-    "TYPE_NAMES",
     "infer_boss_categories_from_name",
     "infer_difficulty_from_stage_id",
     "parse_difficulty_code",

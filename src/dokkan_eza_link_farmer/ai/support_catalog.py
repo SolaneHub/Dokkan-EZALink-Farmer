@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import requests
 
-from dokkan_eza_link_farmer.ai.models import DokkanCard
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.models import DokkanCard
 
 logger = logging.getLogger(__name__)
 

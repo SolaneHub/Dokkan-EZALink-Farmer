@@ -3,9 +3,10 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.models import DokkanCard
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.models import DokkanCard
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,7 @@ class MissionParser:
 
         # Stage number detection: e.g. "Clear Stage 3 of ...", "Clear Stage 02"
         stage_matches = re.findall(r"\bstage\s*(\d+)\b", full_text, re.IGNORECASE)
-        applicable_stages = sorted(list({int(s) for s in stage_matches if s.isdigit()}))
+        applicable_stages = sorted({int(s) for s in stage_matches if s.isdigit()})
         stage_num = applicable_stages[0] if applicable_stages else None
 
         categories: list[tuple[int, str]] = []

@@ -4,9 +4,8 @@ import copy
 import json
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.formatters import (
     _get_global_category_map,
     _resolve_category_name,
@@ -55,6 +54,9 @@ from dokkan_eza_link_farmer.ai.synergy import (
 from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+
 logger = logging.getLogger(__name__)
 
 
@@ -70,7 +72,7 @@ class TeamBuilder:
         ai_client: DokkanAIClient | None = None,
         solver: DokkanConstraintSolver | None = None,
         settings_path: str = "config/settings.yaml",
-    ):
+    ) -> None:
         self.dokkandb = dokkandb or DokkanDBClient()
         self.ai_client = ai_client
         self.solver = solver or DokkanConstraintSolver(dokkandb=self.dokkandb)
@@ -225,7 +227,7 @@ class TeamBuilder:
             friend = copy.copy(leader)
             friend.is_friend_leader = True
 
-        combat_team = list(cards[:6]) + [friend]
+        combat_team = [*cards[:6], friend]
         rot_a, rot_b, floaters = self.optimize_rotations_for_team(
             combat_team, boss_stage=boss_stage
         )
@@ -350,7 +352,7 @@ class TeamBuilder:
         else:
             top_subs = remaining_sorted[:5]
 
-        chosen_team = [chosen_leader] + top_subs
+        chosen_team = [chosen_leader, *top_subs]
         if len(chosen_team) < 6:
             chosen_team = eligible[:6]
 
@@ -607,32 +609,32 @@ ThreeLevelTeamBuilder = TeamBuilder
 RotationOptimizer = optimize_rotations_for_team
 
 __all__ = [
+    "ELEMENT_ADVANTAGE",
+    "ELEMENT_DISADVANTAGE",
+    "KI_LINKS",
+    "TOP_TIER_STAT_LINKS",
     "CandidateEvaluation",
     "ConstraintSolverResult",
     "DokkanConstraintSolver",
     "FailureReport",
+    "RotationOptimizer",
     "TeamBuilder",
     "ThreeLevelTeamBuilder",
-    "RotationOptimizer",
-    "KI_LINKS",
-    "TOP_TIER_STAT_LINKS",
-    "ELEMENT_ADVANTAGE",
-    "ELEMENT_DISADVANTAGE",
+    "_get_global_category_map",
+    "_resolve_category_name",
+    "build_team",
     "calculate_link_synergy",
     "calculate_slot1_anchor_weight",
     "calculate_slot2_partner_weight",
     "consult_ollama_advisor",
-    "recommend_candidate",
-    "build_team",
-    "optimize_rotations_for_team",
     "evaluate_rotation_pair",
-    "select_best_friend_leader",
     "find_best_partners_for_card",
-    "format_team_summary_table",
-    "render_team_summary_table_rich",
-    "format_stage_tactical_briefing",
-    "render_stage_intel_rich",
     "format_card_for_strategy",
-    "_get_global_category_map",
-    "_resolve_category_name",
+    "format_stage_tactical_briefing",
+    "format_team_summary_table",
+    "optimize_rotations_for_team",
+    "recommend_candidate",
+    "render_stage_intel_rich",
+    "render_team_summary_table_rich",
+    "select_best_friend_leader",
 ]

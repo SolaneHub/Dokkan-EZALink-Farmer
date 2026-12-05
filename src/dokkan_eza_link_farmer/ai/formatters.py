@@ -11,13 +11,13 @@ from dokkan_eza_link_farmer.core.system_tools import AppPaths
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.models import DokkanCard
 
-_GLOBAL_CATEGORIES_CACHE: dict[int, str] | None = None
+_CATEGORIES_CACHE: dict[str, dict[int, str] | None] = {"map": None}
 
 
 def _get_global_category_map() -> dict[int, str]:
-    global _GLOBAL_CATEGORIES_CACHE
-    if _GLOBAL_CATEGORIES_CACHE is not None:
-        return _GLOBAL_CATEGORIES_CACHE
+    cached = _CATEGORIES_CACHE["map"]
+    if cached is not None:
+        return cached
 
     cat_map: dict[int, str] = {}
     cache_dir = AppPaths.get_cache_dir()
@@ -40,7 +40,7 @@ def _get_global_category_map() -> dict[int, str]:
             except Exception:
                 pass
 
-    _GLOBAL_CATEGORIES_CACHE = cat_map
+    _CATEGORIES_CACHE["map"] = cat_map
     return cat_map
 
 
@@ -64,7 +64,9 @@ def format_team_summary_table(
 
     from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
     from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.core.i18n import get_language
 
+    lang = get_language()
     lead = leader or team_cards[0]
     headers = [
         "Slot",
@@ -94,12 +96,11 @@ def format_team_summary_table(
                 on_hit = getattr(c, "has_on_hit_defense", False)
                 if stacks and on_hit:
                     return f"Slot 2 Stacker / On-Hit Tank ({rot_name})"
-                elif on_hit:
+                if on_hit:
                     return f"Slot 2 On-Hit Partner ({rot_name})"
-                elif stacks:
+                if stacks:
                     return f"Slot 2 Stacker ({rot_name})"
-                else:
-                    return f"Slot 2 DPS ({rot_name})"
+                return f"Slot 2 DPS ({rot_name})"
 
             rot_a_s1_viable = DokkanConstraintSolver.is_slot1_viable(
                 rot_a.slot1, boss_stage=boss_stage
@@ -119,12 +120,18 @@ def format_team_summary_table(
                 or getattr(rot_b.slot1, "has_slot_1_buff", False)
                 else "Slot 1 Tank (Rot B)"
             )
+            s1_unviable_label_a = (
+                "Slot 1 (Vulnerabile) (Rot A)" if lang == "it" else "Slot 1 (Vulnerable) (Rot A)"
+            )
+            s1_unviable_label_b = (
+                "Slot 1 (Vulnerabile) (Rot B)" if lang == "it" else "Slot 1 (Vulnerable) (Rot B)"
+            )
             rot_role_map[rot_a.slot1.id] = (
-                rot_a_s1_label if rot_a_s1_viable else "Slot 2 / Partner (Rot A)"
+                rot_a_s1_label if rot_a_s1_viable else s1_unviable_label_a
             )
             rot_role_map[rot_a.slot2.id] = _slot2_role_label(rot_a.slot2, "Rot A")
             rot_role_map[rot_b.slot1.id] = (
-                rot_b_s1_label if rot_b_s1_viable else "Slot 2 / Partner (Rot B)"
+                rot_b_s1_label if rot_b_s1_viable else s1_unviable_label_b
             )
             rot_role_map[rot_b.slot2.id] = _slot2_role_label(rot_b.slot2, "Rot B")
             for fl in floaters:
@@ -189,35 +196,30 @@ def format_team_summary_table(
                 shared_str = f"{main_str} | {extra_str}"
             else:
                 shared_str = ", ".join(lead.categories[:2]) if lead.categories else "None"
-        else:
-            if lead.leader_spec and (
-                lead.leader_spec.main_category_ids or lead.leader_spec.extra_category_ids
-            ):
-                main_set = set(lead.leader_spec.main_category_ids)
-                extra_set = set(lead.leader_spec.extra_category_ids)
+        elif lead.leader_spec and (
+            lead.leader_spec.main_category_ids or lead.leader_spec.extra_category_ids
+        ):
+            main_set = set(lead.leader_spec.main_category_ids)
+            extra_set = set(lead.leader_spec.extra_category_ids)
 
-                shared_main = [
-                    _resolve_category_name(cid, c, lead)
-                    for cid in c.category_ids
-                    if cid in main_set
-                ]
-                shared_extra = [
-                    _resolve_category_name(cid, c, lead)
-                    for cid in c.category_ids
-                    if cid in extra_set
-                ]
+            shared_main = [
+                _resolve_category_name(cid, c, lead) for cid in c.category_ids if cid in main_set
+            ]
+            shared_extra = [
+                _resolve_category_name(cid, c, lead) for cid in c.category_ids if cid in extra_set
+            ]
 
-                if shared_main:
-                    main_str = f"Main: [{', '.join(shared_main)}]"
-                    extra_str = (
-                        f"Extra: [{', '.join(shared_extra)}]" if shared_extra else "Extra: Nessuna"
-                    )
-                    shared_str = f"{main_str} | {extra_str}"
-                else:
-                    shared_str = "Main: Nessuna | Extra: Nessuna"
+            if shared_main:
+                main_str = f"Main: [{', '.join(shared_main)}]"
+                extra_str = (
+                    f"Extra: [{', '.join(shared_extra)}]" if shared_extra else "Extra: Nessuna"
+                )
+                shared_str = f"{main_str} | {extra_str}"
             else:
-                shared_names = [cat for cat in c.categories if cat in lead.categories]
-                shared_str = ", ".join(shared_names) if shared_names else "None"
+                shared_str = "Main: Nessuna | Extra: Nessuna"
+        else:
+            shared_names = [cat for cat in c.categories if cat in lead.categories]
+            shared_str = ", ".join(shared_names) if shared_names else "None"
 
         # Ruolo (Designated battle role or individual archetype)
         if c.id in rot_role_map:
@@ -280,8 +282,7 @@ def format_team_summary_table(
                 for b in c.base_form.passive_tags.team_conditional_buffs
                 if b.dr_percent
             )
-            if cond_sum > max_dr:
-                max_dr = cond_sum
+            max_dr = max(max_dr, cond_sum)
 
         dr_limit = getattr(c, "dr_turns_limit", None)
         perm_dr = getattr(c, "permanent_damage_reduction_percent", 0)
@@ -343,12 +344,12 @@ def format_team_summary_table(
             ]
         )
 
-    col_widths = [max(len(headers[i]), max(len(r[i]) for r in rows)) for i in range(len(headers))]
+    col_widths = [max(len(headers[i]), *(len(r[i]) for r in rows)) for i in range(len(headers))]
     header_line = " | ".join(h.ljust(col_widths[i]) for i, h in enumerate(headers))
     divider_line = "-+-".join("-" * col_widths[i] for i in range(len(headers)))
     data_lines = [" | ".join(col.ljust(col_widths[i]) for i, col in enumerate(row)) for row in rows]
 
-    return "\n".join([header_line, divider_line] + data_lines)
+    return "\n".join([header_line, divider_line, *data_lines])
 
 
 def render_team_summary_table_rich(
@@ -413,12 +414,11 @@ def render_team_summary_table_rich(
                 on_hit = getattr(c, "has_on_hit_defense", False)
                 if stacks and on_hit:
                     return f"Slot 2 Stacker / On-Hit Tank ({rot_name})"
-                elif on_hit:
+                if on_hit:
                     return f"Slot 2 On-Hit Partner ({rot_name})"
-                elif stacks:
+                if stacks:
                     return f"Slot 2 Stacker ({rot_name})"
-                else:
-                    return f"Slot 2 DPS ({rot_name})"
+                return f"Slot 2 DPS ({rot_name})"
 
             rot_a_s1_viable = DokkanConstraintSolver.is_slot1_viable(
                 rot_a.slot1, boss_stage=boss_stage
@@ -438,12 +438,18 @@ def render_team_summary_table_rich(
                 or getattr(rot_b.slot1, "has_slot_1_buff", False)
                 else "Slot 1 Tank (Rot B)"
             )
+            s1_unviable_label_a = (
+                "Slot 1 (Vulnerabile) (Rot A)" if lang == "it" else "Slot 1 (Vulnerable) (Rot A)"
+            )
+            s1_unviable_label_b = (
+                "Slot 1 (Vulnerabile) (Rot B)" if lang == "it" else "Slot 1 (Vulnerable) (Rot B)"
+            )
             rot_role_map[rot_a.slot1.id] = (
-                rot_a_s1_label if rot_a_s1_viable else "Slot 2 / Partner (Rot A)"
+                rot_a_s1_label if rot_a_s1_viable else s1_unviable_label_a
             )
             rot_role_map[rot_a.slot2.id] = _slot2_role_label(rot_a.slot2, "Rot A")
             rot_role_map[rot_b.slot1.id] = (
-                rot_b_s1_label if rot_b_s1_viable else "Slot 2 / Partner (Rot B)"
+                rot_b_s1_label if rot_b_s1_viable else s1_unviable_label_b
             )
             rot_role_map[rot_b.slot2.id] = _slot2_role_label(rot_b.slot2, "Rot B")
             for fl in floaters:
@@ -470,7 +476,7 @@ def render_team_summary_table_rich(
     for idx, c in enumerate(team_cards, start=1):
         slot_str = str(idx)
         color = c.element_color
-        type_str = c.element_name if c.element_name else c.type_tag
+        type_str = c.element_name or c.type_tag
 
         clean_name = " ".join(c.name.split())
         clean_sub = " ".join(c.subname.split()) if c.subname else ""
@@ -494,16 +500,15 @@ def render_team_summary_table_rich(
                     boost_text = Text("Leader", style="bold cyan")
             else:
                 boost_text = Text("Leader", style="bold cyan")
-        else:
-            if lead:
-                is_cov, boost_val, _ = c.is_covered_by_leader(lead)
-                if is_cov:
-                    boost_style = "bold green" if boost_val >= 200 else "cyan"
-                    boost_text = Text(f"{int(boost_val)}%", style=boost_style)
-                else:
-                    boost_text = Text("0%", style="dim red")
+        elif lead:
+            is_cov, boost_val, _ = c.is_covered_by_leader(lead)
+            if is_cov:
+                boost_style = "bold green" if boost_val >= 200 else "cyan"
+                boost_text = Text(f"{int(boost_val)}%", style=boost_style)
             else:
-                boost_text = Text("N/A", style="dim")
+                boost_text = Text("0%", style="dim red")
+        else:
+            boost_text = Text("N/A", style="dim")
 
         # Ruolo (Designated battle role or individual archetype)
         if c.id in rot_role_map:
@@ -1002,23 +1007,18 @@ def generate_deterministic_tactical_guide(
         if is_it:
             if stacks and on_hit:
                 return f"in Slot 2 attacca prima con Super Attack (attivando il boost DEF post-super e accumulando stack difensivi), assorbendo poi in sicurezza i colpi successivi per caricare i bonus on-hit ({shared_links_count} link attivi)"
-            elif stacks:
+            if stacks:
                 return f"in Slot 2 lancia la Super Attack per accumulare DEF (stacking) turno dopo turno e massimizzare i danni ({shared_links_count} link attivi)"
-            elif on_hit:
+            if on_hit:
                 return f"in Slot 2 attacca per prima sfruttando i bonus post-super, per poi assorbire i colpi in sicurezza e attivare le abilità on-hit ({shared_links_count} link attivi)"
-            else:
-                return f"in Slot 2 attiva {shared_links_count} link e guida la fase offensiva"
-        else:
-            if stacks and on_hit:
-                return f"in Slot 2 attacks first with Super Attack (triggering post-super DEF boost and stacking DEF), then safely absorbs subsequent attacks to build on-hit buffs ({shared_links_count} active links)"
-            elif stacks:
-                return f"in Slot 2 launches Super Attack to stack DEF turn after turn and maximize damage ({shared_links_count} active links)"
-            elif on_hit:
-                return f"in Slot 2 attacks first to leverage post-super buffs, then safely takes hits to trigger on-hit abilities ({shared_links_count} active links)"
-            else:
-                return (
-                    f"in Slot 2 activates {shared_links_count} links and drives the offensive phase"
-                )
+            return f"in Slot 2 attiva {shared_links_count} link e guida la fase offensiva"
+        if stacks and on_hit:
+            return f"in Slot 2 attacks first with Super Attack (triggering post-super DEF boost and stacking DEF), then safely absorbs subsequent attacks to build on-hit buffs ({shared_links_count} active links)"
+        if stacks:
+            return f"in Slot 2 launches Super Attack to stack DEF turn after turn and maximize damage ({shared_links_count} active links)"
+        if on_hit:
+            return f"in Slot 2 attacks first to leverage post-super buffs, then safely takes hits to trigger on-hit abilities ({shared_links_count} active links)"
+        return f"in Slot 2 activates {shared_links_count} links and drives the offensive phase"
 
     warnings_section = ""
     on_hit_units = [
@@ -1045,7 +1045,7 @@ def generate_deterministic_tactical_guide(
 
     cond_warn_lines = []
     if boss_stage:
-        all_units = [rot_a.slot1, rot_a.slot2, rot_b.slot1, rot_b.slot2] + list(floaters)
+        all_units = [rot_a.slot1, rot_a.slot2, rot_b.slot1, rot_b.slot2, *floaters]
         seen_ids = set()
         for u in all_units:
             if u.id in seen_ids:
@@ -1092,7 +1092,7 @@ def generate_deterministic_tactical_guide(
         warnings_section += f"\n\n{header}\n" + "\n".join(slot1_floater_warn_lines)
 
     pre_attack_warn_lines = []
-    all_team_units = [rot_a.slot1, rot_a.slot2, rot_b.slot1, rot_b.slot2] + list(floaters)
+    all_team_units = [rot_a.slot1, rot_a.slot2, rot_b.slot1, rot_b.slot2, *floaters]
     seen_pa_ids = set()
     for u in all_team_units:
         if u.id in seen_pa_ids:
@@ -1125,11 +1125,29 @@ def generate_deterministic_tactical_guide(
         )
         warnings_section += f"\n\n{header}\n" + "\n".join(pre_attack_warn_lines)
 
+    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+    rot_a_s1_viable = DokkanConstraintSolver.is_slot1_viable(rot_a.slot1, boss_stage=boss_stage)
+    rot_b_s1_viable = DokkanConstraintSolver.is_slot1_viable(rot_b.slot1, boss_stage=boss_stage)
+
+    def _slot1_desc(is_viable: bool) -> str:
+        if is_it:
+            return (
+                "in Slot 1 come difensore primario (assorbe i colpi pre-attacco)"
+                if is_viable
+                else "in Slot 1 (⚠️ non è un vero tank per questo boss: alto rischio di oneshot pre-attacco, proteggilo con Whis o invertilo se ci sono colpi pre-SA)"
+            )
+        return (
+            "in Slot 1 as primary defender (absorbs pre-attack hits)"
+            if is_viable
+            else "in Slot 1 (⚠️ not a true Slot 1 tank against this boss: high pre-attack oneshot risk, protect with Whis or swap if attacks precede SA)"
+        )
+
     if is_it:
         return (
             f"### 🛡️ Piano Tattico Deterministico - Rotazioni\n"
-            f"- **Rotazione A**: Mantieni **{_name_with_badge(rot_a.slot1)}** in Slot 1 come difensore primario (assorbe i colpi pre-attacco). **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
-            f"- **Rotazione B**: Mantieni **{_name_with_badge(rot_b.slot1)}** in Slot 1 come difensore primario. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
+            f"- **Rotazione A**: Mantieni **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
+            f"- **Rotazione B**: Mantieni **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
             f"- **Floaters (Slot 3)**: Fai ruotare **{', '.join(_name_with_badge(f) for f in floaters)}** in Slot 3 per Ki support, gestione orbi e rotazione difensiva.\n\n"
             f"### 💊 Gestione Oggetti di Supporto\n"
             f"- **Whis**: Attivalo nei turni ad alto rischio o contro la Super Attack nemica per ridurre il danno del 40% per 2 turni.\n"
@@ -1139,8 +1157,8 @@ def generate_deterministic_tactical_guide(
         )
     return (
         f"### 🛡️ Deterministic Tactical Plan - Rotations\n"
-        f"- **Rotation A**: Keep **{_name_with_badge(rot_a.slot1)}** in Slot 1 as primary defender (absorbs pre-attack hits). **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
-        f"- **Rotation B**: Keep **{_name_with_badge(rot_b.slot1)}** in Slot 1 as primary defender. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
+        f"- **Rotation A**: Keep **{_name_with_badge(rot_a.slot1)}** {_slot1_desc(rot_a_s1_viable)}. **{_name_with_badge(rot_a.slot2)}** {_slot2_desc(rot_a.slot2, len(rot_a.shared_links))}.\n"
+        f"- **Rotation B**: Keep **{_name_with_badge(rot_b.slot1)}** {_slot1_desc(rot_b_s1_viable)}. **{_name_with_badge(rot_b.slot2)}** {_slot2_desc(rot_b.slot2, len(rot_b.shared_links))}.\n"
         f"- **Floaters (Slot 3)**: Rotate **{', '.join(_name_with_badge(f) for f in floaters)}** in Slot 3 for Ki support, orb changing, and rotation defense.\n\n"
         f"### 💊 Support Items Usage\n"
         f"- **Whis**: Activate on dangerous turns or against enemy Super Attack to reduce damage by 40% for 2 turns.\n"
@@ -1151,12 +1169,12 @@ def generate_deterministic_tactical_guide(
 
 
 __all__ = [
-    "format_team_summary_table",
-    "render_team_summary_table_rich",
-    "format_stage_tactical_briefing",
-    "render_stage_intel_rich",
-    "format_card_for_strategy",
-    "generate_deterministic_tactical_guide",
     "_get_global_category_map",
     "_resolve_category_name",
+    "format_card_for_strategy",
+    "format_stage_tactical_briefing",
+    "format_team_summary_table",
+    "generate_deterministic_tactical_guide",
+    "render_stage_intel_rich",
+    "render_team_summary_table_rich",
 ]

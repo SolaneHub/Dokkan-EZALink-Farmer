@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
@@ -46,12 +46,14 @@ from dokkan_eza_link_farmer.ai.team_builder import (
     TeamBuilder,
     format_team_summary_table,
 )
-from dokkan_eza_link_farmer.automation.game_state import StateDetector
 from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
-from dokkan_eza_link_farmer.automation.vision import Vision
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.automation.game_state import StateDetector
+    from dokkan_eza_link_farmer.automation.vision import Vision
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +136,7 @@ class EndgameRunner:
         enable_telemetry: bool = False,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
-    ):
+    ) -> None:
         self.adb = adb
         self.vision = vision
         self.detector = detector
@@ -449,9 +451,10 @@ class EndgameRunner:
         stage: BossStage,
     ) -> tuple[EndgameStageOutcome, TurnSnapshot | None, list[CombatFrame]]:
         """Executes the combat attempt delegating live navigation and battle loop to ChallengeTask."""
-        assert self.adb is not None
-        assert self.vision is not None
-        assert self.detector is not None
+        if self.adb is None or self.vision is None or self.detector is None:
+            raise RuntimeError(
+                "Live combat loop requires initialized ADB, Vision, and StateDetector."
+            )
 
         # Build synthetic target event and challenge task for execution
         target_event = {
@@ -520,7 +523,7 @@ class EndgameRunner:
             )
 
         self.current_state = EndgameRunnerState.STEP_C_OBSERVE
-        success = challenge._run_stage_attempt(batch, team_rec, attempt_num=attempt_num)
+        success = challenge.run_stage_attempt(batch, team_rec, attempt_num=attempt_num)
 
         last_phase = stage.phases[-1] if stage.phases else BossPhase()
         snapshot = self.telemetry_tracker.start_turn(
@@ -574,7 +577,7 @@ class EndgameRunner:
                 cur_phase_idx = self.telemetry_tracker.current_phase_index
                 is_final = cur_phase_idx >= len(stage.phases)
 
-            attrib, report, decision = self.telemetry_tracker.handle_defeat(
+            _attrib, report, decision = self.telemetry_tracker.handle_defeat(
                 stage_id=stage.stage_id,
                 current_team=self.current_team,
                 user_box=self.user_box,
@@ -704,19 +707,18 @@ class EndgameRunner:
                 failure_reports=self.failure_reports_history,
                 message=msg,
             )
-        else:
-            self.current_state = EndgameRunnerState.MAX_ATTEMPTS_REACHED
-            msg = f"Failed to clear stage after {self.current_attempt} attempts."
-            self.log(f"\n❌ LIMIT REACHED: {msg}")
-            return EndgameResult(
-                success=False,
-                attempts=self.current_attempt,
-                winning_team=[],
-                stage=target_stage,
-                decisions=self.decisions_history,
-                failure_reports=self.failure_reports_history,
-                message=msg,
-            )
+        self.current_state = EndgameRunnerState.MAX_ATTEMPTS_REACHED
+        msg = f"Failed to clear stage after {self.current_attempt} attempts."
+        self.log(f"\n❌ LIMIT REACHED: {msg}")
+        return EndgameResult(
+            success=False,
+            attempts=self.current_attempt,
+            winning_team=[],
+            stage=target_stage,
+            decisions=self.decisions_history,
+            failure_reports=self.failure_reports_history,
+            message=msg,
+        )
 
 
 __all__ = [

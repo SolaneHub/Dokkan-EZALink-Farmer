@@ -13,6 +13,48 @@ if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 
+def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:
+    """Determines (has_eza_data, has_seza_data) from DokkanDB card metadata.
+
+    DokkanDB populates ``*_pre`` fields on regular EZA cards too (``step - 1``);
+    Super-EZA is signaled by explicit ``has_seza`` or ``step >= 8`` (UR) / ``step >= 4`` (LR).
+    """
+    has_eza_data = bool(
+        data.get("has_eza")
+        or data.get("eza_leader_skill")
+        or data.get("passive_skills_rows_eza")
+        or data.get("eza_leader_skill_set_id")
+        or data.get("eza_passive_skill_description")
+    )
+
+    try:
+        rarity = int(data.get("rarity") or 4)
+    except (ValueError, TypeError):
+        rarity = 4
+
+    step_val = data.get("step")
+    step_pre_val = data.get("step_pre")
+    has_seza_step = False
+    if step_val is not None or step_pre_val is not None:
+        try:
+            step_int = int(step_val) if step_val is not None else 0
+        except (ValueError, TypeError):
+            step_int = 0
+        try:
+            step_pre_int = int(step_pre_val) if step_pre_val is not None else 0
+        except (ValueError, TypeError):
+            step_pre_int = 0
+
+        has_seza_step = (
+            (step_int >= 4 or step_pre_int >= 3)
+            if rarity == 5
+            else (step_int >= 8 or step_pre_int >= 7)
+        )
+
+    has_seza_data = bool(data.get("has_seza") or has_seza_step)
+    return has_eza_data, has_seza_data
+
+
 def parse_card_from_dokkandb(
     cls: Any,
     data: dict[str, Any],
@@ -20,16 +62,7 @@ def parse_card_from_dokkandb(
     is_eza: bool | None = None,
     is_seza: bool | None = None,
 ) -> DokkanCard:
-    has_seza_data = bool(
-        data.get("eza_passive_skill_description_pre")
-        or data.get("passive_skills_rows_eza_pre")
-        or data.get("eza_leader_skill_set_id_pre")
-    )
-    has_eza_data = bool(
-        data.get("eza_leader_skill")
-        or data.get("passive_skills_rows_eza")
-        or data.get("eza_leader_skill_set_id")
-    )
+    has_eza_data, has_seza_data = infer_eza_seza_flags(data)
 
     if is_seza is not None:
         card_is_seza = bool(is_seza)
@@ -125,17 +158,20 @@ def parse_card_from_dokkandb(
     except (ValueError, TypeError):
         element = 0
 
+    def _parse_optional_int(item: Any) -> int | None:
+        try:
+            return int(item)
+        except (ValueError, TypeError):
+            return None
+
     def _safe_int_list(raw: Any) -> list[int]:
         if not isinstance(raw, (list, tuple, set)):
             return []
-        res: list[int] = []
-        for item in raw:
-            try:
-                if item is not None:
-                    res.append(int(item))
-            except (ValueError, TypeError):
-                continue
-        return res
+        return [
+            parsed
+            for item in raw
+            if item is not None and (parsed := _parse_optional_int(item)) is not None
+        ]
 
     category_ids = _safe_int_list(cat_ids)
     parsed_link_ids = _safe_int_list(link_ids)
@@ -303,4 +339,4 @@ def parse_card_from_dokkandb(
     )
 
 
-__all__ = ["parse_card_from_dokkandb"]
+__all__ = ["infer_eza_seza_flags", "parse_card_from_dokkandb"]

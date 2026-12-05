@@ -44,20 +44,19 @@ _DEFAULT_IMPORT_MEMORY_PATH = DEFAULT_MEMORY_CACHE_PATH
 
 # Global flag to control extended memory telemetry tracking.
 # In standard farming runs (EZA 999, Link Leveling), extended frame recording in CombatTelemetryTracker is frozen.
-_DEBUG_TELEMETRY: bool = False
+_TELEMETRY_CONFIG: dict[str, bool] = {"debug": False}
 
 
 def is_debug_telemetry_enabled() -> bool:
     """Returns True if extended telemetry observation is enabled."""
-    return _DEBUG_TELEMETRY or (
+    return _TELEMETRY_CONFIG["debug"] or (
         os.environ.get("DEBUG_TELEMETRY", "").lower() in ("1", "true", "yes")
     )
 
 
 def set_debug_telemetry(enabled: bool) -> None:
     """Explicitly enables or disables extended telemetry observation."""
-    global _DEBUG_TELEMETRY
-    _DEBUG_TELEMETRY = enabled
+    _TELEMETRY_CONFIG["debug"] = enabled
 
 
 @dataclass
@@ -240,7 +239,7 @@ def attribute_culprit(
                 lethal_frame=lethal_frame,
                 reason="Defeat attributed to Friend Leader (Slot 7) — classified as Bad RNG",
             )
-        elif slot in (1, 2, 3):
+        if slot in (1, 2, 3):
             # Direct attribution to player rotation unit
             culprit_card: DokkanCard | None = None
             if len(snapshot.active_rotation) >= slot:
@@ -282,16 +281,10 @@ def attribute_culprit(
         matchup = DokkanConstraintSolver.check_type_matchup(c.element, boss_elem)
         if matchup < 0:
             has_guard = c.has_guard or (
-                c.base_form is not None
-                and c.base_form.passive_tags is not None
-                and c.base_form.passive_tags.has_guard
+                c.base_form is not None and c.base_form.passive_tags.has_guard
             )
             dr = c.damage_reduction_percent
-            if (
-                c.base_form is not None
-                and c.base_form.passive_tags is not None
-                and c.base_form.passive_tags.dr_base_percent > dr
-            ):
+            if c.base_form is not None and c.base_form.passive_tags.dr_base_percent > dr:
                 dr = c.base_form.passive_tags.dr_base_percent
             if not has_guard and dr < 60:
                 disadvantaged_units.append(c)
@@ -416,8 +409,8 @@ class EpisodicMemory:
                 temp_file = tf.name
                 json.dump(self._data, tf, indent=2)
             os.replace(temp_file, self.cache_path)
-        except Exception as e:
-            logger.error("Failed to atomically write episodic memory: %s", e)
+        except Exception:
+            logger.exception("Failed to atomically write episodic memory")
             if temp_file and os.path.exists(temp_file):
                 with contextlib.suppress(OSError):
                     os.remove(temp_file)
@@ -533,13 +526,12 @@ class EpisodicMemory:
             l_score = 0.0
             if c.leader_spec:
                 l_score += c.leader_spec.base_boost_pct * 0.2 + c.leader_spec.extra_boost_pct * 0.1
-            else:
-                if "200%" in c.leader_skill:
-                    l_score += 40.0
-                elif "170%" in c.leader_skill:
-                    l_score += 34.0
-                elif "150%" in c.leader_skill:
-                    l_score += 20.0
+            elif "200%" in c.leader_skill:
+                l_score += 40.0
+            elif "170%" in c.leader_skill:
+                l_score += 34.0
+            elif "150%" in c.leader_skill:
+                l_score += 20.0
 
             kit_power, _ = c.evaluate_kit_power()
             l_score += kit_power * 0.1
@@ -649,15 +641,11 @@ class EpisodicMemory:
                 except Exception as e:
                     logger.warning("Solver failed during leader demotion: %s", e)
                     new_team = [second_leader] + [
-                        c
-                        for c in current_team
-                        if c.id != current_leader.id and c.id != second_leader.id
+                        c for c in current_team if c.id not in (current_leader.id, second_leader.id)
                     ]
             elif second_leader:
                 new_team = [second_leader] + [
-                    c
-                    for c in current_team
-                    if c.id != current_leader.id and c.id != second_leader.id
+                    c for c in current_team if c.id not in (current_leader.id, second_leader.id)
                 ]
             else:
                 new_team = list(current_team)
@@ -1036,11 +1024,11 @@ class CombatTelemetryTracker:
 EpisodicMemoryManager = EpisodicMemory
 
 __all__ = [
+    "DEFAULT_MEMORY_CACHE_PATH",
     "CombatFrame",
     "CombatRingBuffer",
     "CombatTelemetryTracker",
     "CulpritAttribution",
-    "DEFAULT_MEMORY_CACHE_PATH",
     "EpisodicMemory",
     "EpisodicMemoryManager",
     "FailureReport",

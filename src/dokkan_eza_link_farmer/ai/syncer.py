@@ -9,7 +9,7 @@ import random
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 import requests
 
@@ -20,6 +20,14 @@ from dokkan_eza_link_farmer.ai.models import (
     PassiveTags,
     SATags,
     TeamConditionalBuff,
+)
+from dokkan_eza_link_farmer.ai.passive_parser import (
+    BEFORE_RECEIVING_PATTERNS,
+    BUILDUP_ACTION_PATTERNS,
+    DOMAIN_CONDITIONAL_PATTERNS,
+    extract_enemy_condition_targets,
+    is_ally_targeted_defense_line,
+    parse_dodge_percentage_from_text,
 )
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
@@ -85,7 +93,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
             comb_m = re.findall(
                 r"(?:(?:chance of evading|evasion).*?&.*?damage reduction rate|damage reduction rate.*?&.*?(?:chance of evading|chance to evade|evasion)|chance of performing a critical hit.*?&.*?(?:damage reduction rate|chance of evading)).*?(\d+)%",
                 bullet,
-                re.I,
+                re.IGNORECASE,
             )
             for val_s in comb_m:
                 val = int(val_s)
@@ -99,7 +107,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
             dr_matches = re.findall(
                 r"(?:damage reduction (?:rate|of)?|reduces? damage(?: received)? by|damage received\s*-\s*)\s*(\d+)%",
                 bullet,
-                re.I,
+                re.IGNORECASE,
             )
             for d in dr_matches:
                 val = int(d)
@@ -108,7 +116,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
                 else:
                     dr = max(dr, val)
 
-            up_to_dr = re.search(r"damage reduction[^)]*\(up to (\d+)%\)", bullet, re.I)
+            up_to_dr = re.search(r"damage reduction[^)]*\(up to (\d+)%\)", bullet, re.IGNORECASE)
             if up_to_dr:
                 max_dr = int(up_to_dr.group(1))
 
@@ -122,15 +130,15 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
                     line_dodge = 30
                 elif "guaranteed to evade" in bullet_lower or "guaranteed evasion" in bullet_lower:
                     line_dodge = 100
-                for m in re.finditer(r"(\d+)%\s*chance of evading", bullet, re.I):
+                for m in re.finditer(r"(\d+)%\s*chance of evading", bullet, re.IGNORECASE):
                     line_dodge = max(line_dodge, int(m.group(1)))
                 for m in re.finditer(
                     r"(?:chance of evading|chance to evade|chance of dodging|chance to dodge|evasion rate)\s*(?:enemy(?:'s)?\s+attacks?)?\s*(?:\([^)]*\))?\s*(?:rate\s*)?\+?\s*(\d+)%",
                     bullet,
-                    re.I,
+                    re.IGNORECASE,
                 ):
                     line_dodge = max(line_dodge, int(m.group(1)))
-                for m in re.finditer(r"evad\w*[^)]*\(up to (\d+)%\)", bullet, re.I):
+                for m in re.finditer(r"evad\w*[^)]*\(up to (\d+)%\)", bullet, re.IGNORECASE):
                     max_dodge = max(max_dodge, int(m.group(1)))
 
                 if is_per_ally:
@@ -146,7 +154,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
         m_dual = re.search(
             r"(\d+)\s+or\s+more\s+ki\s+spheres?\s+obtained,\s*or\s+when\s+(\d+)\s+or\s+more\s+(extreme|super)\s+class\s+allies\s+are\s+on\s+the\s+team",
             h,
-            re.I,
+            re.IGNORECASE,
         )
         if m_dual:
             buffs.append(
@@ -166,7 +174,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
 
         # 2. All allies class
         m_all_class = re.search(
-            r"when\s+all\s+allies\s+are\s+(extreme|super)\s+class\s+characters", h, re.I
+            r"when\s+all\s+allies\s+are\s+(extreme|super)\s+class\s+characters", h, re.IGNORECASE
         )
         if m_all_class:
             buffs.append(
@@ -187,7 +195,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
         m_class_count = re.search(
             r"(?:when\s+)?(\d+)\s+or\s+more\s+(extreme|super)\s+class\s+allies\s+are\s+on\s+the\s+team",
             h,
-            re.I,
+            re.IGNORECASE,
         )
         if m_class_count:
             buffs.append(
@@ -207,7 +215,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
         m_turn = re.search(
             r"when\s+there\s+are\s+(\d+)\s*(?:(extreme|super)\s+class)?\s*(?:.*Category\s+)?allies\s+attacking\s+in\s+the\s+same\s+turn",
             h,
-            re.I,
+            re.IGNORECASE,
         )
         if m_turn:
             req_c = m_turn.group(2).title() if m_turn.group(2) else None
@@ -229,7 +237,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
         m_cat_count = re.search(
             r"(?:when\s+)?(\d+)\s+or\s+more(?:\s+extreme|\s+super)?\s+(?:.*Category\s+)?allies\s+are\s+on\s+the\s+team",
             h,
-            re.I,
+            re.IGNORECASE,
         )
         if m_cat_count and cats:
             buffs.append(
@@ -249,7 +257,7 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
         m_another_cat = re.search(
             r"when\s+there\s+is\s+another\s+(?:.*Category\s+ally\s+)?(on\s+the\s+team|attacking\s+in\s+the\s+same\s+turn)",
             h,
-            re.I,
+            re.IGNORECASE,
         )
         if (m_another_cat or "when there is another" in h_lower) and cats:
             buffs.append(
@@ -266,7 +274,9 @@ def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
             continue
 
         # 7. Per name
-        m_per_name = re.search(r'per\s+ally\s+whose\s+name\s+includes\s+"([^"]+)"', h, re.I)
+        m_per_name = re.search(
+            r'per\s+ally\s+whose\s+name\s+includes\s+"([^"]+)"', h, re.IGNORECASE
+        )
         if m_per_name:
             buffs.append(
                 TeamConditionalBuff(
@@ -319,7 +329,7 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
             content = blocks[i + 1].lower().strip() if i + 1 < len(blocks) else ""
             sections.append((header, content))
 
-    ON_HIT_PATTERNS = (
+    on_hit_patterns = (
         "when receiving an attack",
         "after receiving an attack",
         "after receiving attack",
@@ -334,41 +344,41 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
         "when receiving damage",
         "after receiving damage",
     )
-    ONCE_ONLY_PATTERNS = (
+    once_only_patterns = (
         "{passiveimg:once}",
         "(once only)",
         "once only",
     )
-    SLOT_1_PATTERNS = (
+    slot_1_patterns = (
         "as the 1st attacker in a turn",
         "as the 1st attacker",
         "in the 1st slot",
         "1st attacker in a turn",
         "1st slot",
     )
-    SLOT_2_ONLY_PATTERNS = (
+    slot_2_only_patterns = (
         "as the 2nd attacker in a turn",
         "as the 2nd attacker",
         "in the 2nd slot",
         "2nd attacker in a turn",
         "2nd slot",
     )
-    SLOT_3_ONLY_PATTERNS = (
+    slot_3_only_patterns = (
         "as the 3rd attacker in a turn",
         "as the 3rd attacker",
         "in the 3rd slot",
         "3rd attacker in a turn",
         "3rd slot",
     )
-    SLOT_2_AND_3_PATTERNS = (
+    slot_2_and_3_patterns = (
         "as the 2nd or 3rd attacker",
         "in the 2nd or 3rd slot",
         "2nd or 3rd attacker",
         "2nd or 3rd slot",
     )
-    SLOT_2_PATTERNS = SLOT_2_ONLY_PATTERNS + SLOT_2_AND_3_PATTERNS
-    SLOT_3_PATTERNS = SLOT_3_ONLY_PATTERNS + SLOT_2_AND_3_PATTERNS
-    ALLY_CONDITIONAL_PATTERNS = (
+    slot_2_patterns = slot_2_only_patterns + slot_2_and_3_patterns
+    slot_3_patterns = slot_3_only_patterns + slot_2_and_3_patterns
+    ally_conditional_patterns = (
         "allies attacking in the same turn",
         "when there are",
         "when there is another",
@@ -382,7 +392,7 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
         "for each ally",
         "on the team",
     )
-    PRE_ATTACK_PATTERNS = (
+    pre_attack_patterns = (
         "before attacking",
         "before the character attacks",
         "before launching a super attack",
@@ -427,46 +437,24 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
     has_orb_conditional_guard = False
 
     for header, content in sections:
-        header_is_on_hit = any(p in header for p in ON_HIT_PATTERNS)
-        header_is_once_only = any(p in header for p in ONCE_ONLY_PATTERNS)
-        header_is_slot_1 = any(p in header for p in SLOT_1_PATTERNS)
-        header_is_slot_2 = any(p in header for p in SLOT_2_PATTERNS)
-        header_is_slot_3 = any(p in header for p in SLOT_3_PATTERNS)
+        header_is_on_hit = any(p in header for p in on_hit_patterns)
+        header_is_once_only = any(p in header for p in once_only_patterns)
+        header_is_slot_1 = any(p in header for p in slot_1_patterns)
+        header_is_slot_2 = any(p in header for p in slot_2_patterns)
+        header_is_slot_3 = any(p in header for p in slot_3_patterns)
         header_is_slot_2_3 = header_is_slot_2 or header_is_slot_3
-        header_is_ally_conditional = any(p in header for p in ALLY_CONDITIONAL_PATTERNS)
-        header_is_pre_attack = any(p in header for p in PRE_ATTACK_PATTERNS)
+        header_is_ally_conditional = any(p in header for p in ally_conditional_patterns)
+        header_is_pre_attack = any(p in header for p in pre_attack_patterns)
+        header_is_domain = any(p in header for p in DOMAIN_CONDITIONAL_PATTERNS)
+        header_is_before_receiving = any(p in header for p in BEFORE_RECEIVING_PATTERNS)
+        header_is_buildup = any(p in header for p in BUILDUP_ACTION_PATTERNS)
         m_hki = re.search(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki", header)
         header_ki_req = int(m_hki.group(1)) if m_hki else None
 
         header_clean = " ".join(header.split())
-        header_is_enemy_conditional = (
-            any(
-                p in header_clean
-                for p in ("category enemy", "category enemies", "class enemy", "class enemies")
-            )
-            or (
-                "when facing" in header_clean
-                and any(k in header_clean for k in ("enemy", "enemies"))
-            )
-            or (
-                "when there is a" in header_clean
-                and any(k in header_clean for k in ("enemy", "enemies"))
-            )
-            or ("against" in header_clean and any(k in header_clean for k in ("enemy", "enemies")))
+        header_is_enemy_conditional, header_req_cats, header_req_classes = (
+            extract_enemy_condition_targets(header_clean)
         )
-        header_req_cats: list[str] = []
-        header_req_classes: list[str] = []
-        if header_is_enemy_conditional:
-            cats_found = [x.title() for x in re.findall(r'"([^"]+)"', header_clean)]
-            header_req_cats = [c for c in cats_found if "class" not in c.lower()]
-            class_m = re.search(r"(extreme|super)\s+class", header_clean, re.I)
-            if class_m:
-                header_req_classes.append(class_m.group(1).title())
-            for c in cats_found:
-                if "extreme" in c.lower() and "Extreme" not in header_req_classes:
-                    header_req_classes.append("Extreme")
-                elif "super" in c.lower() and "Super" not in header_req_classes:
-                    header_req_classes.append("Super")
 
         is_basic = "basic effect" in header or header == ""
         is_conditional_header = (
@@ -475,12 +463,17 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
             or "spheres" in header
             or "collecting" in header
             or "when hp is" in header
+            or "whenever hp is" in header
             or "when attacking" in header
             or header_is_slot_2_3
             or header_is_on_hit
             or header_is_pre_attack
             or header_is_ally_conditional
             or header_is_enemy_conditional
+            or header_is_domain
+            or header_is_before_receiving
+            or header_is_buildup
+            or "at the start of each turn" in header
             or "starting from" in header
             or "after the character's" in header
         )
@@ -494,16 +487,34 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                 lines[-1] = f"{lines[-1]} {rline}"
         for line in lines:
             line_clean = " ".join(line.split())
-            line_is_on_hit = header_is_on_hit or any(p in line for p in ON_HIT_PATTERNS)
-            line_is_once_only = header_is_once_only or any(p in line for p in ONCE_ONLY_PATTERNS)
-            line_is_slot_1 = header_is_slot_1 or any(p in line for p in SLOT_1_PATTERNS)
-            line_is_slot_2 = header_is_slot_2 or any(p in line for p in SLOT_2_PATTERNS)
-            line_is_slot_3 = header_is_slot_3 or any(p in line for p in SLOT_3_PATTERNS)
+            line_is_ally_targeted = is_ally_targeted_defense_line(line_clean)
+            line_is_on_hit = header_is_on_hit or any(p in line for p in on_hit_patterns)
+            line_is_once_only = header_is_once_only or any(p in line for p in once_only_patterns)
+            line_is_slot_1 = header_is_slot_1 or any(p in line for p in slot_1_patterns)
+            line_is_slot_2 = header_is_slot_2 or any(p in line for p in slot_2_patterns)
+            line_is_slot_3 = header_is_slot_3 or any(p in line for p in slot_3_patterns)
             line_is_slot_2_3 = line_is_slot_2 or line_is_slot_3
             line_is_ally_conditional = header_is_ally_conditional or any(
-                p in line for p in ALLY_CONDITIONAL_PATTERNS
+                p in line for p in ally_conditional_patterns
             )
-            line_is_pre_attack = header_is_pre_attack or any(p in line for p in PRE_ATTACK_PATTERNS)
+            line_is_pre_attack = header_is_pre_attack or any(p in line for p in pre_attack_patterns)
+            line_is_domain = header_is_domain or any(p in line for p in DOMAIN_CONDITIONAL_PATTERNS)
+            line_is_before_receiving = header_is_before_receiving or any(
+                p in line for p in BEFORE_RECEIVING_PATTERNS
+            )
+            line_is_buildup = (
+                header_is_buildup
+                or any(p in line for p in BUILDUP_ACTION_PATTERNS)
+                or (
+                    "(up to " in line
+                    and (
+                        "per " in line
+                        or "each " in line
+                        or "every " in line
+                        or "at the start of each turn" in header
+                    )
+                )
+            )
             line_ki_req = header_ki_req
             if not line_ki_req:
                 m_lki = re.search(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki", line)
@@ -517,34 +528,10 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
             if line_is_slot_3:
                 has_slot_3_buff = True
 
-            line_is_enemy_conditional = header_is_enemy_conditional or (
-                any(
-                    p in line_clean
-                    for p in ("category enemy", "category enemies", "class enemy", "class enemies")
-                )
-                or (
-                    "when facing" in line_clean
-                    and any(k in line_clean for k in ("enemy", "enemies"))
-                )
-                or (
-                    "when there is a" in line_clean
-                    and any(k in line_clean for k in ("enemy", "enemies"))
-                )
-                or ("against" in line_clean and any(k in line_clean for k in ("enemy", "enemies")))
-            )
-            line_req_cats = list(header_req_cats)
-            line_req_classes = list(header_req_classes)
-            if line_is_enemy_conditional and not line_req_cats and not line_req_classes:
-                cats_found = [x.title() for x in re.findall(r'"([^"]+)"', line_clean)]
-                line_req_cats = [c for c in cats_found if "class" not in c.lower()]
-                class_m = re.search(r"(extreme|super)\s+class", line_clean, re.I)
-                if class_m:
-                    line_req_classes.append(class_m.group(1).title())
-                for c in cats_found:
-                    if "extreme" in c.lower() and "Extreme" not in line_req_classes:
-                        line_req_classes.append("Extreme")
-                    elif "super" in c.lower() and "Super" not in line_req_classes:
-                        line_req_classes.append("Super")
+            line_own_enemy_cond, l_cats, l_classes = extract_enemy_condition_targets(line_clean)
+            line_is_enemy_conditional = header_is_enemy_conditional or line_own_enemy_cond
+            line_req_cats = list(header_req_cats) if header_req_cats else l_cats
+            line_req_classes = list(header_req_classes) if header_req_classes else l_classes
 
             if line_is_slot_2_3:
                 has_slot_2_3_buff = True
@@ -566,32 +553,31 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
             dr_m = re.findall(
                 r"(?:damage reduction rate\s*&[^\d%]*|damage reduction (?:rate|of)?|damage received by(?:\s+up to)?|reduces damage(?: received)? by(?:\s+up to)?(?:\s+an additional)?|damage received\s*-\s*)\s*(\d+)%",
                 line,
-                re.I,
+                re.IGNORECASE,
             )
             for d in dr_m:
+                if line_is_ally_targeted:
+                    continue
                 val = int(d)
                 if line_is_slot_1:
                     has_slot_1_only_dr = True
-                    if val > slot_1_dr:
-                        slot_1_dr = val
+                    slot_1_dr = max(slot_1_dr, val)
                 if line_is_slot_3 and val > slot_3_dr:
                     slot_3_dr = val
                 if line_is_pre_attack:
                     has_pre_attack_only_dr = True
-                    if val > pre_attack_dr:
-                        pre_attack_dr = val
+                    pre_attack_dr = max(pre_attack_dr, val)
                     if line_ki_req:
                         pre_attack_ki_req = line_ki_req
                 if line_is_sphere_rel:
                     has_orb_conditional_dr = True
                 if line_is_on_hit:
                     has_on_hit_dr = True
-                if line_is_once_only:
+                if line_is_once_only or line_is_before_receiving:
                     is_once_only_dr = True
                 if line_is_enemy_conditional:
                     has_enemy_conditional_defense = True
-                    if val > enemy_conditional_dr:
-                        enemy_conditional_dr = val
+                    enemy_conditional_dr = max(enemy_conditional_dr, val)
                     for c in line_req_cats:
                         if c not in enemy_conditional_categories:
                             enemy_conditional_categories.append(c)
@@ -599,12 +585,24 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                         if cl not in enemy_conditional_classes:
                             enemy_conditional_classes.append(cl)
                 else:
-                    if not line_is_pre_attack and val > unconditional_dr_base:
+                    if (
+                        not line_is_pre_attack
+                        and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_on_hit
+                        and not line_is_buildup
+                        and not line_is_domain
+                        and not (line_is_sphere_rel and not is_basic)
+                        and val > unconditional_dr_base
+                    ):
                         unconditional_dr_base = val
                     if (
                         (is_basic or not is_conditional_header)
                         and not line_is_on_hit
                         and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_buildup
+                        and not line_is_domain
                         and not line_is_slot_2_3
                         and not line_is_ally_conditional
                         and not line_is_sphere_rel
@@ -615,7 +613,8 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
 
             # Guard
             if (
-                "guard" in line
+                not line_is_ally_targeted
+                and "guard" in line
                 and "chance of guarding" not in line
                 and "disables enemy" not in line
                 and any(
@@ -653,6 +652,9 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                         (is_basic or not is_conditional_header)
                         and not line_is_on_hit
                         and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_buildup
+                        and not line_is_domain
                         and not line_is_ally_conditional
                         and not line_is_slot_2_3
                         and not line_is_sphere_rel
@@ -661,40 +663,10 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                         pre_hit_guard = True
 
             # Dodge %
-            if any(k in line for k in ("evad", "evasion", "dodge")):
+            if not line_is_ally_targeted and any(k in line for k in ("evad", "evasion", "dodge")):
                 if line_is_sphere_rel:
                     has_orb_conditional_dodge = True
-                line_dodge = 0
-                if any(
-                    g in line
-                    for g in ("guaranteed to evade", "guaranteed to dodge", "guaranteed evasion")
-                ):
-                    line_dodge = 100
-                elif "great chance" in line:
-                    line_dodge = 70
-                elif "high chance" in line:
-                    line_dodge = 50
-                elif "medium chance" in line or "med chance" in line:
-                    line_dodge = 30
-                elif "rare chance" in line:
-                    line_dodge = 20
-                elif re.search(
-                    r"(?<!chance of )(?<!chance to )(?<!great )(?<!high )(?<!medium )(?<!rare )(?<!med )(?<!guaranteed to )evades?\s+enemy(?:'s)?\s+attacks?",
-                    line,
-                ):
-                    line_dodge = 100
-                for m in re.finditer(r"(\d+)%\s*chance of evading", line):
-                    line_dodge = max(line_dodge, int(m.group(1)))
-                for m in re.finditer(
-                    r"(?:chance of evading|chance to evade|chance of dodging|chance to dodge|evasion rate)\s*(?:enemy(?:'s)?\s+attacks?)?\s*(?:&[^\d%]*|\([^)]*\))?\s*(?:rate\s*)?\+?\s*(\d+)%",
-                    line,
-                ):
-                    line_dodge = max(line_dodge, int(m.group(1)))
-                for m in re.finditer(
-                    r"(?:evad\w*|dodge\w*)[^.\n\*\-]{0,60}\(up to (\d+)%\)",
-                    line,
-                ):
-                    line_dodge = max(line_dodge, int(m.group(1)))
+                line_dodge = parse_dodge_percentage_from_text(line)
 
                 if line_dodge > 0:
                     if line_is_slot_1 and line_dodge > slot_1_dodge:
@@ -703,8 +675,7 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                         slot_3_dodge = line_dodge
                     if line_is_enemy_conditional:
                         has_enemy_conditional_defense = True
-                        if line_dodge > enemy_conditional_dodge:
-                            enemy_conditional_dodge = line_dodge
+                        enemy_conditional_dodge = max(enemy_conditional_dodge, line_dodge)
                         for c in line_req_cats:
                             if c not in enemy_conditional_categories:
                                 enemy_conditional_categories.append(c)
@@ -714,24 +685,37 @@ def parse_passive_tags(passive_text: str, sa_tags: SATags | None = None) -> Pass
                     elif (
                         (is_basic or not is_conditional_header)
                         and not line_is_on_hit
+                        and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_buildup
+                        and not line_is_domain
                         and line_dodge > dodge_chance
                     ):
                         dodge_chance = line_dodge
 
-    # Global text fallbacks for unconditional Guard / Dodge / Support
+    # Global text fallbacks for personal unconditional Guard
+    text_without_ally_guard = re.sub(
+        r"guards?\s+(?:against\s+)?all(?:\s+attacks)?\s+for\s+(?:all\s+|category\s+)?allies[^\n.]*",
+        "",
+        text,
+    )
     if (
         not has_guard
         and not has_enemy_conditional_defense
         and (
-            bool(re.search(r"guard(?:s|ing)?\s+(?:against\s+)?all", text))
-            or "all attacks guarded" in text
-            or "guaranteed to guard" in text
+            bool(re.search(r"guard(?:s|ing)?\s+(?:against\s+)?all", text_without_ally_guard))
+            or "all attacks guarded" in text_without_ally_guard
+            or "guaranteed to guard" in text_without_ally_guard
         )
-        and "chance of guarding" not in text
-        and "disables enemy" not in text
+        and "chance of guarding" not in text_without_ally_guard
+        and "disables enemy" not in text_without_ally_guard
     ):
         has_guard = True
-        if not has_on_hit_guard and not any(p in text for p in ALLY_CONDITIONAL_PATTERNS):
+        if (
+            not has_on_hit_guard
+            and not any(p in text for p in ally_conditional_patterns)
+            and not any(p in text for p in DOMAIN_CONDITIONAL_PATTERNS)
+        ):
             pre_hit_guard = True
 
     # 4. Revive, Taunt, Support, Mechanics
@@ -936,27 +920,14 @@ def parse_sa_tags(sa_text: str) -> SATags:
     )
 
 
-def parse_leader_spec(
-    leader_text: str, categories_catalog: list[dict[str, Any]] | None = None
-) -> LeaderSkillSpec:
-    """
-    Parses a Leader Skill description into a structured LeaderSkillSpec object,
-    extracting main categories (170/200%), extra bonus categories (+30%), and sub-elements.
-    """
-    if not leader_text or not isinstance(leader_text, str):
-        return LeaderSkillSpec()
+def _strip_excluded_leader_clauses(text: str) -> str:
+    """Removes '(... excluded)' parentheticals before matching bonus leader categories."""
+    return re.sub(r"\([^)]*\bexcluded\b[^)]*\)", "", text, flags=re.IGNORECASE)
 
-    lead_clean = leader_text.replace("\n", " ").strip()
 
-    # Split into base part and extra bonus part (+30%)
-    parts = re.split(
-        r"plus an (?:additional|extra)|plus (?:additional|extra)", lead_clean, flags=re.IGNORECASE
-    )
-    base_part = parts[0]
-    extra_part = parts[1] if len(parts) > 1 else ""
-
-    # Detect base and extra boost percentages (prioritizing ATK & DEF over standalone HP)
-    base_pct = 170
+def _parse_leader_boost_pct(base_part: str) -> tuple[int, int]:
+    """Extracts (atk_def_boost_pct, hp_boost_pct) from a leader branch; 0 if none found."""
+    base_pct = 0
     match_atk_def = re.search(
         r"(?:atk\s*(?:and|&)\s*def|def\s*(?:and|&)\s*atk|hp,\s*atk\s*(?:and|&)\s*def)\s*\+\s*(\d{2,3})%",
         base_part,
@@ -976,73 +947,134 @@ def parse_leader_spec(
                 with contextlib.suppress(ValueError):
                     base_pct = int(match_base.group(1))
 
-    extra_pct = 0
-    if extra_part:
-        extra_pct = 30
-        match_extra_stat = re.search(
-            r"(?:atk\s*(?:and|&)\s*def|def\s*(?:and|&)\s*atk|hp,\s*atk\s*(?:and|&)\s*def|atk|def)?\s*\+\s*(\d{1,3})%",
-            extra_part,
-            re.IGNORECASE,
-        )
-        if match_extra_stat:
-            with contextlib.suppress(ValueError):
-                extra_pct = int(match_extra_stat.group(1))
-        else:
-            match_extra = re.search(r"(\d{1,3})%", extra_part)
-            if match_extra:
-                with contextlib.suppress(ValueError):
-                    extra_pct = int(match_extra.group(1))
-
     hp_pct = base_pct
     match_hp = re.search(r"hp\s*\+\s*(\d{2,3})%", base_part, re.IGNORECASE)
     if match_hp:
         with contextlib.suppress(ValueError):
             hp_pct = int(match_hp.group(1))
+    return base_pct, hp_pct
 
-    main_category_ids: list[int] = []
-    extra_category_ids: list[int] = []
 
-    # Extract quoted categories in base and extra parts
-    base_quoted = [q.lower().strip() for q in re.findall(r'"([^"]+)"', base_part)]
-    extra_quoted = (
-        [q.lower().strip() for q in re.findall(r'"([^"]+)"', extra_part)] if extra_part else []
-    )
+def _match_leader_category_ids(fragment: str, cat_lookup: list[tuple[int, str]]) -> list[int]:
+    """Matches category names cleanly against a leader-skill fragment without excluded terms."""
+    if not fragment or not cat_lookup:
+        return []
+    frag_clean = _strip_excluded_leader_clauses(fragment)
+    quoted = [q.lower().strip() for q in re.findall(r'"([^"]+)"', frag_clean)]
+    frag_lower = frag_clean.lower()
+    matched: list[int] = []
+    for cid_int, c_name_lower in cat_lookup:
+        if (
+            c_name_lower in quoted
+            or (not quoted and re.search(rf"\b{re.escape(c_name_lower)}\s+category\b", frag_lower))
+        ) and cid_int not in matched:
+            matched.append(cid_int)
+    return matched
 
-    # Map category names to IDs if catalog is available
-    if categories_catalog and isinstance(categories_catalog, list):
-        for cat in categories_catalog:
-            if not isinstance(cat, dict):
+
+def parse_leader_spec(
+    leader_text: str, categories_catalog: list[dict[str, Any]] | None = None
+) -> LeaderSkillSpec:
+    """Parses a Leader Skill into LeaderSkillSpec, supporting `;` branches and `excluded` clauses."""
+    raw_leader_text: Any = leader_text
+    if not raw_leader_text or not isinstance(raw_leader_text, str):
+        return LeaderSkillSpec()
+
+    lead_clean = " ".join(raw_leader_text.split()).strip()
+
+    cat_lookup: list[tuple[int, str]] = []
+    raw_catalog: Any = categories_catalog
+    if raw_catalog and isinstance(raw_catalog, list):
+        for raw_cat_item in raw_catalog:
+            raw_cat: Any = raw_cat_item
+            if not isinstance(raw_cat, dict):
                 continue
-            c_name = cat.get("name")
-            c_id = cat.get("id")
+            c_name = raw_cat.get("name")
+            c_id = raw_cat.get("id")
             if not c_name or not isinstance(c_name, str) or c_id is None:
                 continue
-
-            c_name_lower = c_name.lower().strip()
             try:
-                cid_int = int(c_id)
+                cat_lookup.append((int(c_id), c_name.lower().strip()))
             except (ValueError, TypeError):
                 continue
 
-            # Check base part: quoted match first, then word-boundary fallback
-            if (
-                c_name_lower in base_quoted
-                or not base_quoted
-                and re.search(rf"\b{re.escape(c_name_lower)}\s+category\b", base_part.lower())
-            ) and cid_int not in main_category_ids:
-                main_category_ids.append(cid_int)
+    raw_branches = [b.strip() for b in lead_clean.split(";") if b.strip()]
+    cat_branches: list[tuple[list[int], list[int], int, int, int]] = []
 
-            # Check extra part: quoted match first, then word-boundary fallback
-            if (
-                extra_part
-                and (
-                    c_name_lower in extra_quoted
-                    or not extra_quoted
-                    and re.search(rf"\b{re.escape(c_name_lower)}\s+category\b", extra_part.lower())
-                )
-                and cid_int not in extra_category_ids
-            ):
-                extra_category_ids.append(cid_int)
+    for b_text in raw_branches:
+        # Sub-element fallback like '; or INT Type ...' is handled by sub_clause_match below
+        if re.match(r"^or\s+", b_text, re.IGNORECASE) and not re.search(r'"[^"]+"', b_text):
+            continue
+        b_parts = re.split(
+            r"plus an (?:additional|extra)|plus (?:additional|extra)",
+            b_text,
+            flags=re.IGNORECASE,
+        )
+        b_base = b_parts[0]
+        b_extra = b_parts[1] if len(b_parts) > 1 else ""
+
+        b_base_pct, b_hp_pct = _parse_leader_boost_pct(b_base)
+        b_extra_pct = 0
+        if b_extra:
+            match_extra_stat = re.search(
+                r"(?:atk\s*(?:and|&)\s*def|def\s*(?:and|&)\s*atk|hp,\s*atk\s*(?:and|&)\s*def|atk|def)?\s*\+\s*(\d{1,3})%",
+                b_extra,
+                re.IGNORECASE,
+            )
+            if match_extra_stat:
+                with contextlib.suppress(ValueError):
+                    b_extra_pct = int(match_extra_stat.group(1))
+            else:
+                match_extra = re.search(r"(\d{1,3})%", b_extra)
+                if match_extra:
+                    with contextlib.suppress(ValueError):
+                        b_extra_pct = int(match_extra.group(1))
+                else:
+                    b_extra_pct = 30
+
+        b_main_ids = _match_leader_category_ids(b_base, cat_lookup)
+        b_extra_ids = _match_leader_category_ids(b_extra, cat_lookup) if b_extra else []
+        if b_main_ids or b_extra_ids or len(raw_branches) == 1:
+            cat_branches.append((b_main_ids, b_extra_ids, b_base_pct, b_extra_pct, b_hp_pct))
+
+    main_category_ids: list[int] = []
+    extra_category_ids: list[int] = []
+    category_base_boosts: dict[int, float] = {}
+    extra_eligible_main_category_ids: list[int] = []
+
+    for b_main_ids, b_extra_ids, b_base_pct, b_extra_pct, _b_hp in cat_branches:
+        for cid in b_main_ids:
+            if cid not in main_category_ids:
+                main_category_ids.append(cid)
+            category_base_boosts[cid] = max(category_base_boosts.get(cid, 0.0), float(b_base_pct))
+            if b_extra_ids and b_extra_pct > 0 and cid not in extra_eligible_main_category_ids:
+                extra_eligible_main_category_ids.append(cid)
+        for cid in b_extra_ids:
+            if cid not in extra_category_ids:
+                extra_category_ids.append(cid)
+
+    branches_with_main = [b for b in cat_branches if b[0]]
+    if len(branches_with_main) <= 1:
+        if branches_with_main:
+            _, _, base_pct, extra_pct, hp_pct = branches_with_main[0]
+        elif cat_branches:
+            _, _, base_pct, extra_pct, hp_pct = cat_branches[0]
+        else:
+            base_pct, hp_pct = _parse_leader_boost_pct(lead_clean)
+            extra_pct = 0
+        category_base_boosts = {}
+        extra_eligible_main_category_ids = []
+    else:
+        extra_branches = [b for b in branches_with_main if b[1] and b[3] > 0]
+        if extra_branches:
+            base_pct = min(b[2] for b in extra_branches)
+            max_cap = max(b[2] + b[3] for b in branches_with_main)
+            extra_pct = max(0, max_cap - base_pct)
+        else:
+            base_pct = max(b[2] for b in branches_with_main)
+            extra_pct = 0
+            extra_eligible_main_category_ids = []
+        hp_pct = max(b[4] for b in branches_with_main)
 
     # Detect sub-elements and classes
     sub_elements: list[int] = []
@@ -1055,31 +1087,31 @@ def parse_leader_spec(
         sub_elements.extend([20, 21, 22, 23, 24])
 
     # Check mono types (e.g. "Super AGL", "Extreme TEQ", or general "AGL Type")
-    mono_tokens = {
-        "agl": {"all": [0, 10, 20], "super": 10, "extreme": 20},
-        "teq": {"all": [1, 11, 21], "super": 11, "extreme": 21},
-        "int": {"all": [2, 12, 22], "super": 12, "extreme": 22},
-        "str": {"all": [3, 13, 23], "super": 13, "extreme": 23},
-        "phy": {"all": [4, 14, 24], "super": 14, "extreme": 24},
+    mono_tokens: dict[str, tuple[list[int], int, int]] = {
+        "agl": ([0, 10, 20], 10, 20),
+        "teq": ([1, 11, 21], 11, 21),
+        "int": ([2, 12, 22], 12, 22),
+        "str": ([3, 13, 23], 13, 23),
+        "phy": ([4, 14, 24], 14, 24),
     }
-    for t_str, t_info in mono_tokens.items():
-        if f"super {t_str}" in lead_lower and t_info["super"] not in sub_elements:
-            sub_elements.append(t_info["super"])
-        if f"extreme {t_str}" in lead_lower and t_info["extreme"] not in sub_elements:
-            sub_elements.append(t_info["extreme"])
+    for t_str, (all_eids, super_eid, extreme_eid) in mono_tokens.items():
+        if f"super {t_str}" in lead_lower and super_eid not in sub_elements:
+            sub_elements.append(super_eid)
+        if f"extreme {t_str}" in lead_lower and extreme_eid not in sub_elements:
+            sub_elements.append(extreme_eid)
         if (
             f"{t_str} type" in lead_lower
             and f"super {t_str}" not in lead_lower
             and f"extreme {t_str}" not in lead_lower
         ):
-            for eid in t_info["all"]:
+            for eid in all_eids:
                 if eid not in sub_elements:
                     sub_elements.append(eid)
 
     # Extract secondary clause boost (e.g. "; or INT Type Ki +3 and HP, ATK & DEF +90%")
     sub_boost_pct = 0
     sub_clause_match = re.search(r";\s*or\s+([^;\n]+)", lead_clean, re.IGNORECASE)
-    if sub_clause_match:
+    if sub_clause_match and not re.search(r'"[^"]+"', sub_clause_match.group(1)):
         sub_text = sub_clause_match.group(1)
         m_sub = re.search(r"(\d{2,3})%", sub_text)
         if m_sub:
@@ -1097,6 +1129,12 @@ def parse_leader_spec(
             sub_boost_pct = 0
             sub_elements.clear()
 
+    # Do not fabricate a leader stat boost on pure nuker/utility/character-name leaders
+    if not main_category_ids and not sub_elements:
+        base_pct = 0
+        extra_pct = 0
+        hp_pct = 0
+
     return LeaderSkillSpec(
         main_category_ids=main_category_ids,
         extra_category_ids=extra_category_ids,
@@ -1107,6 +1145,8 @@ def parse_leader_spec(
         hp_stat_pct=hp_pct,
         atk_stat_pct=base_pct,
         def_stat_pct=base_pct,
+        category_base_boosts=category_base_boosts,
+        extra_eligible_main_category_ids=extra_eligible_main_category_ids,
     )
 
 
@@ -1125,7 +1165,7 @@ class DokkanSyncer:
         "/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
     )
 
-    DEFAULT_HEADERS = {
+    DEFAULT_HEADERS: ClassVar[dict[str, str]] = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -1208,8 +1248,8 @@ class DokkanSyncer:
                 with open(self.categories_cache_file, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
                 return self._categories_catalog
-        except Exception as e:
-            logger.error(f"Error fetching categories from DokkanDB: {e}")
+        except Exception:
+            logger.exception("Error fetching categories from DokkanDB")
 
         return self._categories_catalog
 
@@ -1268,19 +1308,21 @@ class DokkanSyncer:
                 combined.extend(data)
                 logger.info(f"Downloaded chunk {chunk_id}: {len(data)} cards.")
                 chunk_id += 1
-            except Exception as e:
+            except Exception:
                 if chunk_id > 2:
-                    logger.debug(f"Finished downloading catalog at chunk {chunk_id}: {e}")
+                    logger.debug(f"Finished downloading catalog at chunk {chunk_id}")
                 else:
-                    logger.error(f"Failed to fetch chunk {chunk_id} from {url}: {e}")
+                    logger.exception(f"Failed to fetch chunk {chunk_id} from {url}")
                 break
 
         # Save all standard valid cards with rarities in {3, 4, 5} to disk cache
         all_cacheable_cards: list[dict[str, Any]] = []
         seen_all_ids: set[int] = set()
-        for card in combined:
-            if not isinstance(card, dict):
+        for raw_card in combined:
+            raw_obj: Any = raw_card
+            if not isinstance(raw_obj, dict):
                 continue
+            card: dict[str, Any] = raw_obj
             cid = card.get("id")
             rarity = card.get("rarity")
             if rarity in (allowed_rarities | {3, 4, 5}) and cid and int(cid) not in seen_all_ids:
@@ -1406,7 +1448,7 @@ class DokkanSyncer:
                     if retry_after_str and retry_after_str.strip().isdigit():
                         backoff = float(retry_after_str.strip())
                     else:
-                        backoff = 2.0 * (2**attempt) + random.uniform(0.2, 0.6)
+                        backoff = 2.0 * (2**attempt) + random.uniform(0.2, 0.6)  # noqa: S311
 
                     self._set_rate_limit_cooldown(backoff)
                     if attempt < max_retries and not cached:
@@ -1416,16 +1458,15 @@ class DokkanSyncer:
                         )
                         time.sleep(backoff)
                         continue
-                    else:
-                        if cached:
-                            logger.info(
-                                f"DokkanDB rate limited (429) for card {card_id}; smoothly utilizing existing disk cache."
-                            )
-                            return cached
-                        logger.warning(
-                            f"DokkanDB rate limit (429) for card {card_id} could not be resolved after {max_retries} retries."
+                    if cached:
+                        logger.info(
+                            f"DokkanDB rate limited (429) for card {card_id}; smoothly utilizing existing disk cache."
                         )
-                        return None
+                        return cached
+                    logger.warning(
+                        f"DokkanDB rate limit (429) for card {card_id} could not be resolved after {max_retries} retries."
+                    )
+                    return None
 
                 resp.raise_for_status()
                 data = resp.json()
@@ -1458,10 +1499,6 @@ class DokkanSyncer:
                                         break
                             except Exception:
                                 pass
-                if card_info:
-                    with open(target_path, "w", encoding="utf-8") as f:
-                        json.dump(card_info, f, ensure_ascii=False, indent=2)
-                return card_info
             except requests.exceptions.RequestException as e:
                 if attempt < max_retries and not cached:
                     time.sleep(1.0 * (attempt + 1))
@@ -1471,11 +1508,17 @@ class DokkanSyncer:
                         f"Network error fetching card {card_id} ({e}); using cached version."
                     )
                     return cached
-                logger.error(f"Error fetching card detail for {card_id} ({url}): {e}")
+                logger.exception(f"Error fetching card detail for {card_id} ({url})")
                 return cached
-            except Exception as e:
-                logger.error(f"Error processing card detail for {card_id} ({url}): {e}")
+            except Exception:
+                logger.exception(f"Error processing card detail for {card_id} ({url})")
                 return cached
+            else:
+                if card_info:
+                    with open(target_path, "w", encoding="utf-8") as f:
+                        json.dump(card_info, f, ensure_ascii=False, indent=2)
+                return card_info
+        return None
 
     async def fetch_card_detail_async(
         self,
@@ -1608,10 +1651,8 @@ class DokkanSyncer:
                     if card.is_seza and tdetail.get("eza_passive_skill_description"):
                         t_pass = tdetail.get("eza_passive_skill_description")
                     elif card.is_eza and tdetail.get("eza_passive_skill_description"):
-                        t_pass = (
-                            tdetail.get("eza_passive_skill_description_pre")
-                            if tdetail.get("eza_passive_skill_description_pre")
-                            else tdetail.get("eza_passive_skill_description")
+                        t_pass = tdetail.get("eza_passive_skill_description_pre") or tdetail.get(
+                            "eza_passive_skill_description"
                         )
                     else:
                         t_pass = tdetail.get("passive_skill_description") or ""
@@ -1666,8 +1707,8 @@ class DokkanSyncer:
         try:
             with open(box_path, encoding="utf-8") as f:
                 raw_box = json.load(f)
-        except Exception as e:
-            logger.error(f"Failed to read user box file {box_path}: {e}")
+        except Exception:
+            logger.exception(f"Failed to read user box file {box_path}")
             return []
 
         card_entries = raw_box if isinstance(raw_box, list) else raw_box.get("cards", [])
@@ -1800,7 +1841,7 @@ class DokkanSyncer:
                 logger.info(
                     f"Enriched and saved {len(cards)} cards to {target_path} and {self.user_box_file}."
                 )
-            except Exception as e:
-                logger.error(f"Failed to write enriched box to {target_path}: {e}")
+            except Exception:
+                logger.exception(f"Failed to write enriched box to {target_path}")
 
         return cards

@@ -38,6 +38,7 @@ def check_type_matchup(attacker_type: int, defender_type: int) -> int:
         +1: Attacker has type advantage
         -1: Attacker has type disadvantage
          0: Neutral matchup
+
     """
     attacker = attacker_type % 10
     defender = defender_type % 10
@@ -53,8 +54,8 @@ def calculate_damage_taken(
     enemy_atk: int,
     type_matchup: int = 0,
     has_passive_guard: bool = False,
-    dr_pct: int | float = 0,
-    def_stat: int | float = 0,
+    dr_pct: float = 0,
+    def_stat: float = 0,
     is_super_vs_extreme: bool = True,
     variance: float = 1.0,
 ) -> int:

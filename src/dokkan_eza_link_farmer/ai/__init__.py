@@ -63,7 +63,7 @@ from dokkan_eza_link_farmer.automation.tasks.box_scanner import (
 BoxScanner = BoxScannerTask
 
 if TYPE_CHECKING:
-    import dokkan_eza_link_farmer.ai.endgame as endgame
+    from dokkan_eza_link_farmer.ai import endgame
     from dokkan_eza_link_farmer.ai.endgame import (
         DEFAULT_MEMORY_CACHE_PATH,
         BattleSimulatorFn,
@@ -136,6 +136,10 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "DEFAULT_BOSS_CATALOG_PATH",
+    "DEFAULT_BOX_SCAN_LOG_PATH",
+    "DEFAULT_MEMORY_CACHE_PATH",
+    "TYPE_NAMES",
     "AIConfig",
     "AIModelFamily",
     "BattleSimulatorFn",
@@ -145,7 +149,6 @@ __all__ = [
     "BossStage",
     "BoxScanner",
     "BoxScannerTask",
-    "calculate_damage_taken",
     "CandidateEvaluation",
     "CardForm",
     "ChallengeMission",
@@ -155,9 +158,6 @@ __all__ = [
     "CombatTelemetryTracker",
     "ConstraintSolverResult",
     "CulpritAttribution",
-    "DEFAULT_BOSS_CATALOG_PATH",
-    "DEFAULT_BOX_SCAN_LOG_PATH",
-    "DEFAULT_MEMORY_CACHE_PATH",
     "DokkanAIClient",
     "DokkanCard",
     "DokkanConstraintSolver",
@@ -178,12 +178,12 @@ __all__ = [
     "RotationPair",
     "SATags",
     "SupportedAIModel",
-    "TYPE_NAMES",
     "TeamBuilder",
     "TeamRecommendation",
     "TurnSnapshot",
     "apply_team_in_game",
     "attribute_culprit",
+    "calculate_damage_taken",
     "create_failure_report",
     "endgame",
     "get_boss_catalog_path",

@@ -385,9 +385,11 @@ class LeaderSkillSpec:
     hp_stat_pct: float = 170.0
     atk_stat_pct: float = 170.0
     def_stat_pct: float = 170.0
+    category_base_boosts: dict[int, float] = field(default_factory=dict)
+    extra_eligible_main_category_ids: list[int] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "main_category_ids": self.main_category_ids,
             "extra_category_ids": self.extra_category_ids,
             "sub_elements_classes": self.sub_elements_classes,
@@ -398,6 +400,15 @@ class LeaderSkillSpec:
             "atk_stat_pct": self.atk_stat_pct,
             "def_stat_pct": self.def_stat_pct,
         }
+        if self.category_base_boosts:
+            payload["category_base_boosts"] = {
+                str(int(k)): float(v) for k, v in self.category_base_boosts.items()
+            }
+        if self.extra_eligible_main_category_ids:
+            payload["extra_eligible_main_category_ids"] = list(
+                self.extra_eligible_main_category_ids
+            )
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | Any) -> LeaderSkillSpec:
@@ -405,6 +416,18 @@ class LeaderSkillSpec:
             return data
         if not data or not isinstance(data, dict):
             return cls()
+        raw_cat_boosts = data.get("category_base_boosts") or {}
+        cat_boosts = (
+            {int(k): _safe_float(v, 0.0) for k, v in raw_cat_boosts.items()}
+            if isinstance(raw_cat_boosts, dict)
+            else {}
+        )
+        raw_extra_main = data.get("extra_eligible_main_category_ids") or []
+        extra_main = (
+            [_safe_int(x, 0) for x in raw_extra_main if _safe_int(x, 0) > 0]
+            if isinstance(raw_extra_main, list)
+            else []
+        )
         return cls(
             main_category_ids=list(data.get("main_category_ids") or []),
             extra_category_ids=list(data.get("extra_category_ids") or []),
@@ -415,6 +438,8 @@ class LeaderSkillSpec:
             hp_stat_pct=_safe_float(data.get("hp_stat_pct"), 170.0),
             atk_stat_pct=_safe_float(data.get("atk_stat_pct"), 170.0),
             def_stat_pct=_safe_float(data.get("def_stat_pct"), 170.0),
+            category_base_boosts=cat_boosts,
+            extra_eligible_main_category_ids=extra_main,
         )
 
 
@@ -552,13 +577,13 @@ class DokkanCard:
                 self.element_name = base_type
                 self.card_class = "Super" if self.element >= 10 else ""
 
-        if self.links is None:
+        if not self.links:
             self.links = []
-        if self.link_ids is None:
+        if not self.link_ids:
             self.link_ids = []
-        if self.categories is None:
+        if not self.categories:
             self.categories = []
-        if self.category_ids is None:
+        if not self.category_ids:
             self.category_ids = []
 
         # Default base_form if omitted
@@ -632,18 +657,22 @@ class DokkanCard:
 
     @property
     def is_lr(self) -> bool:
-        if isinstance(self.rarity, int):
-            return self.rarity >= 5
+        raw_rarity: Any = self.rarity
+        if isinstance(raw_rarity, int):
+            return raw_rarity >= 5
         try:
-            return int(self.rarity) >= 5
+            return int(raw_rarity) >= 5
         except (ValueError, TypeError):
-            return str(self.rarity).upper() == "LR"
+            return str(raw_rarity).upper() == "LR"
 
-    def _parse_defense_mechanics(self) -> dict[str, Any]:
+    def parse_defense_mechanics(self) -> dict[str, Any]:
         """Parses passive skill and super attack to extract permanent vs timed defense attributes."""
         from dokkan_eza_link_farmer.ai.passive_parser import parse_defense_mechanics
 
         return parse_defense_mechanics(self)
+
+    def _parse_defense_mechanics(self) -> dict[str, Any]:
+        return self.parse_defense_mechanics()
 
     @property
     def permanent_damage_reduction_percent(self) -> int:
@@ -679,13 +708,13 @@ class DokkanCard:
 
     @property
     def pre_hit_guard(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.pre_hit_guard:
-            return True
+        if not (self.passive_skill or "").strip() and self.base_form:
+            return bool(self.base_form.passive_tags.pre_hit_guard)
         return bool(self._parse_defense_mechanics().get("pre_hit_guard", False))
 
     @property
     def pre_hit_dr_percent(self) -> int:
-        if self.base_form and self.base_form.passive_tags.pre_hit_dr_percent > 0:
+        if not (self.passive_skill or "").strip() and self.base_form:
             return self.base_form.passive_tags.pre_hit_dr_percent
         return int(self._parse_defense_mechanics().get("pre_hit_dr", 0))
 
@@ -877,52 +906,65 @@ class DokkanCard:
 
     @property
     def has_guard(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_guard:
+        if (
+            not (self.passive_skill or "").strip()
+            and self.base_form
+            and self.base_form.passive_tags.has_guard
+        ):
             return True
         return bool(self._parse_defense_mechanics()["has_guard"])
 
     @property
     def has_damage_reduction(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.dr_base_percent > 0:
+        if (
+            not (self.passive_skill or "").strip()
+            and self.base_form
+            and self.base_form.passive_tags.dr_base_percent > 0
+        ):
             return True
         return bool(self._parse_defense_mechanics()["max_dr"] > 0)
 
     @property
     def damage_reduction_percent(self) -> int:
-        if self.base_form and self.base_form.passive_tags.dr_base_percent > 0:
+        if (
+            not (self.passive_skill or "").strip()
+            and self.base_form
+            and self.base_form.passive_tags.dr_base_percent > 0
+        ):
             return self.base_form.passive_tags.dr_base_percent
         return int(self._parse_defense_mechanics()["max_dr"])
 
     @property
     def has_dodge(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.dodge_chance_percent > 0:
+        if (
+            not (self.passive_skill or "").strip()
+            and self.base_form
+            and self.base_form.passive_tags
+            and self.base_form.passive_tags.dodge_chance_percent > 0
+        ):
             return True
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return (
-            "evades enemy" in text
-            or "evade enemy" in text
-            or "chance of evading" in text
-            or "chance of dodging" in text
-            or "chance to evade" in text
-            or "chance to dodge" in text
-            or "evasion" in text
-            or "dodge" in text
-            or self._parse_defense_mechanics()["has_dodge"]
-        )
+        if self._parse_defense_mechanics()["has_dodge"]:
+            return True
+        return parse_dodge_percentage_from_text(self.super_attack or "") > 0
 
     @property
     def dodge_chance_percent(self) -> int:
         if (
-            self.base_form
+            not (self.passive_skill or "").strip()
+            and self.base_form
             and self.base_form.passive_tags
             and self.base_form.passive_tags.dodge_chance_percent > 0
         ):
             return self.base_form.passive_tags.dodge_chance_percent
 
-        if not self.has_dodge:
+        mech = self._parse_defense_mechanics()
+        mech_dodge = int(mech.get("max_dodge") or 0)
+        if mech_dodge > 0:
+            return mech_dodge
+        sa_text = (self.super_attack or "").lower()
+        if "for 1 turn" in sa_text or "causes ultimate damage" in sa_text:
             return 0
-
-        return parse_dodge_percentage_from_text(f"{self.passive_skill} {self.super_attack}")
+        return parse_dodge_percentage_from_text(sa_text)
 
     @property
     def has_stacking_def(self) -> bool:
@@ -1112,30 +1154,18 @@ class DokkanCard:
 
     @property
     def has_orb_conditional_defense(self) -> bool:
-        if self.base_form and self.base_form.passive_tags:
+        if (
+            not (self.passive_skill or "").strip()
+            and self.base_form
+            and self.base_form.passive_tags
+        ):
             t = self.base_form.passive_tags
-            if (
+            return bool(
                 t.has_orb_conditional_dr
                 or t.has_orb_conditional_dodge
                 or t.has_orb_conditional_guard
-            ):
-                return True
-        text = (self.passive_skill or "").lower()
-        has_sphere = (
-            "ki sphere" in text or "rainbow ki sphere" in text or "spheres obtained" in text
-        )
-        if not has_sphere:
-            return False
-        has_def = (
-            "damage reduction" in text
-            or "reduces damage" in text
-            or "guard" in text
-            or "evad" in text
-            or "dodge" in text
-        )
-        return has_def and (
-            "per ki sphere" in text or "spheres obtained" in text or "rainbow ki sphere" in text
-        )
+            )
+        return bool(self._parse_defense_mechanics().get("has_orb_conditional_defense", False))
 
     @property
     def is_extreme(self) -> bool:
@@ -1410,6 +1440,7 @@ class TeamRecommendation:
 
 __all__ = [
     "CANONICAL_POTENTIAL_PERCENTAGES",
+    "TYPE_NAMES",
     "CardForm",
     "DokkanCard",
     "LeaderSkillSpec",
@@ -1418,7 +1449,6 @@ __all__ = [
     "SATags",
     "TeamConditionalBuff",
     "TeamRecommendation",
-    "TYPE_NAMES",
     "parse_dodge_percentage_from_text",
     "snap_potential_percentage",
 ]

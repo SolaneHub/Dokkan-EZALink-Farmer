@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from dokkan_eza_link_farmer.ai.boss_models import TYPE_NAMES
-
-if TYPE_CHECKING:
-    pass
 
 
 def get_tactical_form_timeline(card: Any) -> list[dict[str, str]]:
@@ -71,11 +68,7 @@ def get_tactical_form_timeline(card: Any) -> list[dict[str, str]]:
             or "potara" in eff_lower
             or "potara" in name_lower
         ):
-            timing = (
-                "Turno 5+"
-                if "5" in cond_lower
-                else ("Turno 4+" if "4" in cond_lower else "Turno 4+")
-            )
+            timing = "Turno 5+" if "5" in cond_lower else "Turno 4+"
             events.append(
                 {
                     "type": "Fusione (Potara / Fusion)",
@@ -118,7 +111,10 @@ def get_tactical_form_timeline(card: Any) -> list[dict[str, str]]:
     return events
 
 
-def evaluate_kit_power(card: Any) -> tuple[float, dict[str, Any]]:
+def evaluate_kit_power(
+    card: Any,
+    conservative_potential_baseline: bool = False,
+) -> tuple[float, dict[str, Any]]:
     self = card
     def_score = 0.0
     breakdown: dict[str, Any] = {}
@@ -170,7 +166,7 @@ def evaluate_kit_power(card: Any) -> tuple[float, dict[str, Any]]:
     is_true_god_tank = (
         self.is_guard_permanent
         and self.is_guard_unconditional
-        and (self.permanent_damage_reduction_percent >= 30 or dr_pct >= 50)
+        and self.permanent_damage_reduction_percent >= 30
     )
     if is_true_god_tank:
         def_score += 35.0
@@ -241,7 +237,11 @@ def evaluate_kit_power(card: Any) -> tuple[float, dict[str, Any]]:
     if self.has_eza:
         tier_score += 4.0
         breakdown["eza"] = 4.0
-    pot_pct = getattr(self, "potential_percent", 100 if self.is_rainbow else 0)
+    pot_pct = (
+        get_effective_potential_percent(self)
+        if conservative_potential_baseline
+        else getattr(self, "potential_percent", 100 if self.is_rainbow else 0)
+    )
     if self.is_rainbow or pot_pct > 0:
         pot_bonus = (pot_pct / 100.0) * 4.0 if pot_pct > 0 else (4.0 if self.is_rainbow else 0.0)
         tier_score += pot_bonus
@@ -254,6 +254,90 @@ def evaluate_kit_power(card: Any) -> tuple[float, dict[str, Any]]:
     return total_score, breakdown
 
 
+def get_effective_potential_percent(card: Any) -> int:
+    """Returns effective Hidden Potential %, using 55% baseline when OCR fell back to 0/None on UR/LR."""
+    if getattr(card, "is_rainbow", False):
+        return 100
+    raw_pot = getattr(card, "potential_percent", None)
+    if raw_pot is not None and int(raw_pot) > 0:
+        return int(raw_pot)
+    try:
+        rarity = int(getattr(card, "rarity", 4) or 0)
+    except (ValueError, TypeError):
+        rarity = 0
+    return 55 if rarity >= 4 else 0
+
+
+def evaluate_leader_spec_coverage(
+    card: Any,
+    spec: Any,
+    allow_sub_elements: bool = True,
+) -> tuple[bool, float, str]:
+    """Evaluates LeaderSkillSpec coverage supporting per-branch base boosts and extra exclusions."""
+    my_cats = set(card.category_ids)
+    main_cats = set(spec.main_category_ids)
+    extra_cats = set(spec.extra_category_ids)
+    shared_main = my_cats & main_cats
+
+    if shared_main:
+        has_extra = bool(my_cats & extra_cats)
+        cat_base_map = getattr(spec, "category_base_boosts", None) or {}
+        extra_main_allow = set(getattr(spec, "extra_eligible_main_category_ids", None) or [])
+
+        if cat_base_map or extra_main_allow:
+            best_total = 0.0
+            best_base = float(spec.base_boost_pct)
+            best_extra = 0.0
+            for cid in shared_main:
+                c_base = float(cat_base_map.get(cid, spec.base_boost_pct))
+                can_extra = (not extra_main_allow) or (cid in extra_main_allow)
+                c_extra = (
+                    float(spec.extra_boost_pct)
+                    if (can_extra and has_extra and spec.extra_boost_pct > 0)
+                    else 0.0
+                )
+                cand_total = c_base + c_extra
+                if cand_total > best_total:
+                    best_total = cand_total
+                    best_base = c_base
+                    best_extra = c_extra
+            if best_extra > 0:
+                label = "200%" if int(best_total) == 200 else f"{int(best_total)}%"
+                return (
+                    True,
+                    best_total,
+                    f"{label} ({best_base}+{best_extra}%) Leader Spec Match",
+                )
+            return True, best_base, f"{best_base}% Leader Spec Match"
+
+        if has_extra and spec.extra_boost_pct > 0:
+            total_pct = float(spec.base_boost_pct + spec.extra_boost_pct)
+            label = "200%" if int(total_pct) == 200 else f"{int(total_pct)}%"
+            return (
+                True,
+                total_pct,
+                f"{label} ({spec.base_boost_pct}+{spec.extra_boost_pct}%) Leader Spec Match",
+            )
+        return True, float(spec.base_boost_pct), f"{spec.base_boost_pct}% Leader Spec Match"
+
+    if (
+        allow_sub_elements
+        and spec.sub_elements_classes
+        and (
+            card.element in spec.sub_elements_classes
+            or (card.element % 10) in spec.sub_elements_classes
+        )
+    ):
+        boost = (
+            float(spec.sub_boost_pct)
+            if spec.sub_boost_pct > 0
+            else (float(spec.base_boost_pct) if not spec.main_category_ids else 90.0)
+        )
+        return True, boost, f"{int(boost)}% Sub-Element/Class Leader Spec Match"
+
+    return False, 0.0, "No matching main category or sub-element on Leader Skill"
+
+
 def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
     self = card
     # Fast path: check leader_spec if available
@@ -262,34 +346,7 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
         or leader.leader_spec.extra_category_ids
         or leader.leader_spec.sub_elements_classes
     ):
-        spec = leader.leader_spec
-        my_cats = set(self.category_ids)
-        has_main = bool(my_cats & set(spec.main_category_ids))
-        has_extra = bool(my_cats & set(spec.extra_category_ids))
-
-        if has_main:
-            if has_extra and spec.extra_boost_pct > 0:
-                total_pct = float(spec.base_boost_pct + spec.extra_boost_pct)
-                label = "200%" if int(total_pct) == 200 else f"{int(total_pct)}%"
-                return (
-                    True,
-                    total_pct,
-                    f"{label} ({spec.base_boost_pct}+{spec.extra_boost_pct}%) Leader Spec Match",
-                )
-            return True, float(spec.base_boost_pct), f"{spec.base_boost_pct}% Leader Spec Match"
-
-        if spec.sub_elements_classes and (
-            self.element in spec.sub_elements_classes
-            or (self.element % 10) in spec.sub_elements_classes
-        ):
-            boost = (
-                float(spec.sub_boost_pct)
-                if spec.sub_boost_pct > 0
-                else (float(spec.base_boost_pct) if not spec.main_category_ids else 90.0)
-            )
-            return True, boost, f"{int(boost)}% Sub-Element/Class Leader Spec Match"
-
-        return False, 0.0, "No matching main category or sub-element on Leader Skill"
+        return evaluate_leader_spec_coverage(self, leader.leader_spec, allow_sub_elements=True)
 
     lead_text = leader.leader_skill.strip()
     if not lead_text:
@@ -303,7 +360,11 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
 
     parts = re.split(r"plus an (?:additional|extra)", lead_text, flags=re.IGNORECASE)
     base_part = parts[0]
-    extra_part = parts[1] if len(parts) > 1 else ""
+    extra_part = (
+        re.sub(r"\([^)]*\bexcluded\b[^)]*\)", "", parts[1], flags=re.IGNORECASE)
+        if len(parts) > 1
+        else ""
+    )
 
     for cat in self.categories:
         if cat.lower() in base_part.lower():
@@ -318,7 +379,7 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
 
         if "200%" in base_part:
             return True, 200.0, f"Flat 200% on '{matched_base_cat}'"
-        elif matched_extra_cat:
+        if matched_extra_cat:
             extra_pct = 50.0 if "50%" in extra_part else 30.0
             total_pct = 170.0 + extra_pct
             label = f"{int(total_pct)}%"
@@ -327,14 +388,13 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
                 total_pct,
                 f"170%+{int(extra_pct)}% ({label}) on '{matched_base_cat}' & '{matched_extra_cat}'",
             )
-        elif "170%" in base_part:
+        if "170%" in base_part:
             return True, 170.0, f"170% on '{matched_base_cat}'"
-        elif "150%" in base_part:
+        if "150%" in base_part:
             return True, 150.0, f"150% on '{matched_base_cat}'"
-        elif "130%" in base_part:
+        if "130%" in base_part:
             return True, 130.0, f"130% on '{matched_base_cat}'"
-        else:
-            return True, 120.0, f"Category lead on '{matched_base_cat}'"
+        return True, 120.0, f"Category lead on '{matched_base_cat}'"
 
     # Case B: All Types / Super Class / Extreme Class Leader
     is_super = 10 <= self.element < 20
@@ -363,4 +423,10 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
     return False, 0.0, "No matching category or type on Leader Skill"
 
 
-__all__ = ["get_tactical_form_timeline", "evaluate_kit_power", "is_covered_by_leader"]
+__all__ = [
+    "evaluate_kit_power",
+    "evaluate_leader_spec_coverage",
+    "get_effective_potential_percent",
+    "get_tactical_form_timeline",
+    "is_covered_by_leader",
+]

@@ -9,8 +9,116 @@ if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import TeamConditionalBuff
 
 
+_NAMED_DODGE_CHANCES: dict[str, int] = {
+    "guaranteed": 100,
+    "great": 70,
+    "high": 50,
+    "medium": 30,
+    "med": 30,
+    "rare": 20,
+}
+
+_ANCHORED_DODGE_RE = re.compile(
+    r"\b(guaranteed|great|high|medium|med|rare)\s+(?:chance\s+(?:of|to)|to)\s+"
+    r"(?:(?:(?!\bchance\b|\bcritical\b|\bsuper attack\b|\badditional attack\b|\bstun\w*|\bseal\w*|\bguard\w*|\batk\b|\bdef\b|[.;\n,])[^.;\n,])*\b)?"
+    r"(?:evad\w*|dodge\w*|evasion)",
+    re.IGNORECASE,
+)
+
+DOMAIN_CONDITIONAL_PATTERNS = (
+    "when the domain",
+    "while a domain",
+    "while the domain",
+    "domain is active",
+)
+
+BEFORE_RECEIVING_PATTERNS = (
+    "before receiving",
+    "before taking an attack",
+)
+
+BUILDUP_ACTION_PATTERNS = (
+    "for every super attack",
+    "for each super attack",
+    "with each super attack",
+    "per super attack",
+    "for every attack performed",
+    "for each attack performed",
+    "with each attack performed",
+    "per attack performed",
+    "for every attack evaded",
+    "for each attack evaded",
+    "with each attack evaded",
+    "per attack evaded",
+    "after receiving",
+    "after guard is activated",
+    "when guard is activated",
+)
+
+
+def has_orb_conditional_defense_clause(text: str) -> bool:
+    """Returns True only when DR, Guard, or Dodge is gated by Ki Spheres in the same section/line."""
+    if not text:
+        return False
+    blocks = re.split(r"\*([^*]+)\*", text.lower())
+    sections: list[tuple[str, str]] = [("", blocks[0])]
+    if len(blocks) > 1:
+        sections = [("", blocks[0])]
+        for i in range(1, len(blocks), 2):
+            hdr = blocks[i].strip()
+            body = blocks[i + 1].strip() if i + 1 < len(blocks) else ""
+            sections.append((hdr, body))
+
+    sphere_tokens = (
+        "ki sphere",
+        "ki spheres",
+        "rainbow ki sphere",
+        "spheres obtained",
+        "collecting",
+    )
+    def_tokens = (
+        "damage reduction",
+        "reduces damage",
+        "damage received",
+        "guards all",
+        "guards against all",
+        "all attacks guarded",
+        "guaranteed to guard",
+        "evad",
+        "evasion",
+        "dodge",
+    )
+    for hdr, body in sections:
+        hdr_has_sphere = any(tok in hdr for tok in sphere_tokens)
+        for line in body.splitlines():
+            line_clean = line.strip()
+            if not line_clean or is_ally_targeted_defense_line(line_clean):
+                continue
+            line_has_sphere = hdr_has_sphere or (
+                any(tok in line_clean for tok in sphere_tokens)
+                and "changes" not in line_clean
+                and "ki +" not in line_clean.split("with")[0]
+            )
+            if line_has_sphere and any(d in line_clean for d in def_tokens):
+                # Ignore pure Ki-per-orb or HP-recovery lines without defensive effect on the same clause
+                if "per ki sphere" in line_clean and not any(
+                    re.search(p, line_clean)
+                    for p in (
+                        r"damage reduction",
+                        r"reduces damage",
+                        r"damage received",
+                        r"guard",
+                        r"evad",
+                        r"dodge",
+                    )
+                ):
+                    continue
+                return True
+    return False
+
+
 def parse_dodge_percentage_from_text(text: str) -> int:
-    """Extracts dodge / evasion percentage from passive skill or SA description."""
+    """Extracts dodge / evasion percentage anchored to dodge/evasion clauses."""
     clean_text = " ".join(text.lower().split())
     if not any(k in clean_text for k in ("evad", "evasion", "dodge")):
         return 0
@@ -22,39 +130,114 @@ def parse_dodge_percentage_from_text(text: str) -> int:
         or "guaranteed evasion" in clean_text
     ):
         named = 100
-    elif "great chance" in clean_text:
-        named = 70
-    elif "high chance" in clean_text:
-        named = 50
-    elif "medium chance" in clean_text or "med chance" in clean_text:
-        named = 30
-    elif "rare chance" in clean_text:
-        named = 20
-    elif re.search(
+    else:
+        for m in _ANCHORED_DODGE_RE.finditer(clean_text):
+            val = _NAMED_DODGE_CHANCES.get(m.group(1).lower(), 0)
+            named = max(named, val)
+
+    if re.search(
         r"(?<!chance of )(?<!chance to )(?<!great )(?<!high )(?<!medium )(?<!rare )(?<!med )(?<!guaranteed to )evades?\s+enemy(?:'s)?\s+attacks?",
         clean_text,
     ):
-        named = 100
+        named = max(named, 100)
 
-    explicit_vals: list[int] = []
-    for m in re.finditer(r"(\d+)%\s*chance of evading", clean_text):
-        explicit_vals.append(int(m.group(1)))
-    for m in re.finditer(
-        r"(?:chance of evading|chance to evade|chance of dodging|chance to dodge|evasion rate)\s*(?:enemy(?:'s)?\s+attacks?)?\s*(?:&[^\d%]*|\([^)]*\))?\s*(?:rate\s*)?\+?\s*(\d+)%",
-        clean_text,
-    ):
-        explicit_vals.append(int(m.group(1)))
-    for m in re.finditer(
-        r"(?:evad\w*|dodge\w*)[^.\n\*\-]{0,60}\(up to (\d+)%\)",
-        clean_text,
-    ):
-        explicit_vals.append(int(m.group(1)))
+    explicit_vals: list[int] = [
+        int(m.group(1)) for m in re.finditer(r"(\d+)%\s*chance of evading", clean_text)
+    ]
+    explicit_vals.extend(
+        int(m.group(1))
+        for m in re.finditer(
+            r"(?:chance of evading|chance to evade|chance of dodging|chance to dodge|evasion rate)\s*(?:enemy(?:'s)?\s+attacks?)?\s*(?:&[^\d%]*|\([^)]*\))?\s*(?:rate\s*)?\+?\s*(\d+)%",
+            clean_text,
+        )
+    )
+    explicit_vals.extend(
+        int(m.group(1))
+        for m in re.finditer(
+            r"(?:evad\w*|dodge\w*)[^.\n\*\-]{0,60}\(up to (\d+)%\)",
+            clean_text,
+        )
+    )
 
     valid_explicit = [v for v in explicit_vals if v <= 100]
     if valid_explicit:
-        return max(named, max(valid_explicit))
+        return max(named, *valid_explicit)
 
-    return named if named > 0 else 30
+    if named > 0:
+        return named
+    if any(
+        k in clean_text
+        for k in (
+            "chance of evading",
+            "chance to evade",
+            "chance of dodging",
+            "chance to dodge",
+            "evasion",
+        )
+    ):
+        return 30
+    return 0
+
+
+def is_ally_targeted_defense_line(line_clean: str) -> bool:
+    """Returns True when guard/DR/dodge on a line is granted to allies rather than unconditionally self."""
+    if re.search(r"\bfor\s+(?:all\s+|category\s+)?allies\b", line_clean):
+        return True
+    if re.search(r'\bfor\s+"[^"]+"(?!\s+category\s+enem)', line_clean):
+        return True
+    return bool(
+        re.search(
+            r"\ballies'\s+(?:guard|damage reduction|chance of evad|evasion|dodge)", line_clean
+        )
+    )
+
+
+def extract_enemy_condition_targets(text_clean: str) -> tuple[bool, list[str], list[str]]:
+    """Extracts enemy category/class conditions while ignoring enemy-count and ally-name clauses."""
+    # Ignore pure count checks such as "when facing 3 or less enemies"
+    cleaned_for_check = re.sub(
+        r"\bwhen facing\s+\d+\s+or\s+(?:more|less|fewer)\s+enem(?:y|ies)\b",
+        "",
+        text_clean,
+    )
+    cleaned_for_check = re.sub(r'\bfor\s+"[^"]+"', "", cleaned_for_check)
+    cleaned_for_check = re.sub(r'"[^"]+"\s+category\s+all(?:y|ies)\b', "", cleaned_for_check)
+
+    is_enemy_cond = (
+        any(
+            p in cleaned_for_check
+            for p in ("category enemy", "category enemies", "class enemy", "class enemies")
+        )
+        or (
+            "when facing" in cleaned_for_check
+            and any(k in cleaned_for_check for k in ("enemy", "enemies"))
+        )
+        or (
+            "when there is a" in cleaned_for_check
+            and any(k in cleaned_for_check for k in ("enemy", "enemies"))
+        )
+        or (
+            "against" in cleaned_for_check
+            and any(k in cleaned_for_check for k in ("enemy", "enemies"))
+        )
+    )
+
+    req_cats: list[str] = []
+    req_classes: list[str] = []
+    if not is_enemy_cond:
+        return False, req_cats, req_classes
+
+    cats_found = [x.title() for x in re.findall(r'"([^"]+)"', cleaned_for_check)]
+    req_cats = [c for c in cats_found if "class" not in c.lower()]
+    class_m = re.search(r"(extreme|super)\s+class", cleaned_for_check, re.IGNORECASE)
+    if class_m:
+        req_classes.append(class_m.group(1).title())
+    for c in cats_found:
+        if "extreme" in c.lower() and "Extreme" not in req_classes:
+            req_classes.append("Extreme")
+        elif "super" in c.lower() and "Super" not in req_classes:
+            req_classes.append("Super")
+    return True, req_cats, req_classes
 
 
 def parse_defense_mechanics(card: Any) -> dict[str, Any]:
@@ -78,7 +261,7 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
             content = blocks[i + 1].lower().strip() if i + 1 < len(blocks) else ""
             sections.append((header, content))
 
-    ON_HIT_PATTERNS = (
+    on_hit_patterns = (
         "when receiving an attack",
         "after receiving an attack",
         "after receiving attack",
@@ -93,41 +276,41 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         "when receiving damage",
         "after receiving damage",
     )
-    ONCE_ONLY_PATTERNS = (
+    once_only_patterns = (
         "{passiveimg:once}",
         "(once only)",
         "once only",
     )
-    SLOT_1_PATTERNS = (
+    slot_1_patterns = (
         "as the 1st attacker in a turn",
         "as the 1st attacker",
         "in the 1st slot",
         "1st attacker in a turn",
         "1st slot",
     )
-    SLOT_2_ONLY_PATTERNS = (
+    slot_2_only_patterns = (
         "as the 2nd attacker in a turn",
         "as the 2nd attacker",
         "in the 2nd slot",
         "2nd attacker in a turn",
         "2nd slot",
     )
-    SLOT_3_ONLY_PATTERNS = (
+    slot_3_only_patterns = (
         "as the 3rd attacker in a turn",
         "as the 3rd attacker",
         "in the 3rd slot",
         "3rd attacker in a turn",
         "3rd slot",
     )
-    SLOT_2_AND_3_PATTERNS = (
+    slot_2_and_3_patterns = (
         "as the 2nd or 3rd attacker",
         "in the 2nd or 3rd slot",
         "2nd or 3rd attacker",
         "2nd or 3rd slot",
     )
-    SLOT_2_PATTERNS = SLOT_2_ONLY_PATTERNS + SLOT_2_AND_3_PATTERNS
-    SLOT_3_PATTERNS = SLOT_3_ONLY_PATTERNS + SLOT_2_AND_3_PATTERNS
-    ALLY_CONDITIONAL_PATTERNS = (
+    slot_2_patterns = slot_2_only_patterns + slot_2_and_3_patterns
+    slot_3_patterns = slot_3_only_patterns + slot_2_and_3_patterns
+    ally_conditional_patterns = (
         "allies attacking in the same turn",
         "when there are",
         "when there is another",
@@ -136,7 +319,7 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         "category ally",
         "category allies",
     )
-    PRE_ATTACK_PATTERNS = (
+    pre_attack_patterns = (
         "before attacking",
         "before the character attacks",
         "before launching a super attack",
@@ -152,6 +335,9 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
     is_guard_unconditional = False
     pre_hit_guard = False
     guard_turn_limits: list[int] = []
+    has_domain_guard = False
+    has_non_domain_perm_guard = False
+    has_orb_conditional_defense = False
 
     has_on_hit_guard = False
     has_on_hit_dr = False
@@ -183,6 +369,9 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
 
     has_dodge = False
     base_dodge = 0
+    max_dodge = 0
+    repeatable_max_dodge = 0
+    once_only_dodge = 0
     is_dodge_permanent = True
     dodge_turn_limits: list[int] = []
 
@@ -199,53 +388,35 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
 
         is_entrance = "entrance animation" in header or "upon the character's entry" in header
 
-        header_is_on_hit = any(p in header for p in ON_HIT_PATTERNS)
-        header_is_once_only = any(p in header for p in ONCE_ONLY_PATTERNS)
-        header_is_slot_1 = any(p in header for p in SLOT_1_PATTERNS)
-        header_is_slot_2 = any(p in header for p in SLOT_2_PATTERNS)
-        header_is_slot_3 = any(p in header for p in SLOT_3_PATTERNS)
+        header_is_on_hit = any(p in header for p in on_hit_patterns)
+        header_is_once_only = any(p in header for p in once_only_patterns)
+        header_is_slot_1 = any(p in header for p in slot_1_patterns)
+        header_is_slot_2 = any(p in header for p in slot_2_patterns)
+        header_is_slot_3 = any(p in header for p in slot_3_patterns)
         header_is_slot_2_3 = header_is_slot_2 or header_is_slot_3
-        header_is_ally_conditional = any(p in header for p in ALLY_CONDITIONAL_PATTERNS)
-        header_is_pre_attack = any(p in header for p in PRE_ATTACK_PATTERNS)
-        m_hki = re.search(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki", header)
-        header_ki_req = int(m_hki.group(1)) if m_hki else None
-
-        header_clean = " ".join(header.split())
-        header_is_enemy_conditional = (
-            any(
-                p in header_clean
-                for p in ("category enemy", "category enemies", "class enemy", "class enemies")
-            )
-            or (
-                "when facing" in header_clean
-                and any(k in header_clean for k in ("enemy", "enemies"))
-            )
-            or (
-                "when there is a" in header_clean
-                and any(k in header_clean for k in ("enemy", "enemies"))
-            )
-            or ("against" in header_clean and any(k in header_clean for k in ("enemy", "enemies")))
-        )
-        header_req_cats: list[str] = []
-        header_req_classes: list[str] = []
-        if header_is_enemy_conditional:
-            cats_found = [x.title() for x in re.findall(r'"([^"]+)"', header_clean)]
-            header_req_cats = [c for c in cats_found if "class" not in c.lower()]
-            class_m = re.search(r"(extreme|super)\s+class", header_clean, re.I)
-            if class_m:
-                header_req_classes.append(class_m.group(1).title())
-            for c in cats_found:
-                if "extreme" in c.lower() and "Extreme" not in header_req_classes:
-                    header_req_classes.append("Extreme")
-                elif "super" in c.lower() and "Super" not in header_req_classes:
-                    header_req_classes.append("Super")
-
-        is_conditional_header = (
+        header_is_ally_conditional = any(p in header for p in ally_conditional_patterns)
+        header_is_pre_attack = any(p in header for p in pre_attack_patterns)
+        header_is_domain = any(p in header for p in DOMAIN_CONDITIONAL_PATTERNS)
+        header_is_before_receiving = any(p in header for p in BEFORE_RECEIVING_PATTERNS)
+        header_is_buildup = any(p in header for p in BUILDUP_ACTION_PATTERNS)
+        is_sphere_header = (
             "ki spheres obtained" in header
             or "sphere" in header
             or "spheres" in header
             or "collecting" in header
+        )
+        m_hki = re.search(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki", header)
+        header_ki_req = int(m_hki.group(1)) if m_hki else None
+
+        header_clean = " ".join(header.split())
+        header_is_enemy_conditional, header_req_cats, header_req_classes = (
+            extract_enemy_condition_targets(header_clean)
+        )
+
+        is_conditional_header = (
+            is_sphere_header
             or "when hp is" in header
+            or "whenever hp is" in header
             or "when attacking" in header
             or header_is_slot_1
             or header_is_slot_2_3
@@ -253,6 +424,10 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
             or header_is_pre_attack
             or header_is_ally_conditional
             or header_is_enemy_conditional
+            or header_is_domain
+            or header_is_before_receiving
+            or header_is_buildup
+            or "at the start of each turn" in header
             or "starting from" in header
             or "after the character's" in header
             or is_timed_header
@@ -286,16 +461,37 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                 line_timed = True
                 line_turns = 4
 
-            line_is_on_hit = header_is_on_hit or any(p in line for p in ON_HIT_PATTERNS)
-            line_is_once_only = header_is_once_only or any(p in line for p in ONCE_ONLY_PATTERNS)
-            line_is_slot_1 = header_is_slot_1 or any(p in line for p in SLOT_1_PATTERNS)
-            line_is_slot_2 = header_is_slot_2 or any(p in line for p in SLOT_2_PATTERNS)
-            line_is_slot_3 = header_is_slot_3 or any(p in line for p in SLOT_3_PATTERNS)
+            line_is_on_hit = header_is_on_hit or any(p in line for p in on_hit_patterns)
+            line_is_once_only = header_is_once_only or any(p in line for p in once_only_patterns)
+            line_is_slot_1 = header_is_slot_1 or any(p in line for p in slot_1_patterns)
+            line_is_slot_2 = header_is_slot_2 or any(p in line for p in slot_2_patterns)
+            line_is_slot_3 = header_is_slot_3 or any(p in line for p in slot_3_patterns)
             line_is_slot_2_3 = line_is_slot_2 or line_is_slot_3
             line_is_ally_conditional = header_is_ally_conditional or any(
-                p in line for p in ALLY_CONDITIONAL_PATTERNS
+                p in line for p in ally_conditional_patterns
             )
-            line_is_pre_attack = header_is_pre_attack or any(p in line for p in PRE_ATTACK_PATTERNS)
+            line_is_pre_attack = header_is_pre_attack or any(p in line for p in pre_attack_patterns)
+            line_is_domain = header_is_domain or any(p in line for p in DOMAIN_CONDITIONAL_PATTERNS)
+            line_is_before_receiving = header_is_before_receiving or any(
+                p in line for p in BEFORE_RECEIVING_PATTERNS
+            )
+            line_has_buildup_phrase = any(p in line for p in BUILDUP_ACTION_PATTERNS) or (
+                "(up to " in line
+                and (
+                    "per " in line
+                    or "each " in line
+                    or "every " in line
+                    or "at the start of each turn" in header
+                )
+            )
+            line_is_buildup = header_is_buildup or line_has_buildup_phrase
+            line_is_sphere_rel = (
+                is_sphere_header
+                or "per ki sphere" in line
+                or "per rainbow" in line
+                or "ki sphere" in line
+                or "spheres obtained" in line
+            )
             line_ki_req = header_ki_req
             if not line_ki_req:
                 m_lki = re.search(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki", line)
@@ -310,39 +506,11 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                 has_slot_3_buff = True
 
             line_clean = " ".join(line.split())
-            line_is_enemy_conditional = header_is_enemy_conditional or (
-                any(
-                    p in line_clean
-                    for p in (
-                        "category enemy",
-                        "category enemies",
-                        "class enemy",
-                        "class enemies",
-                    )
-                )
-                or (
-                    "when facing" in line_clean
-                    and any(k in line_clean for k in ("enemy", "enemies"))
-                )
-                or (
-                    "when there is a" in line_clean
-                    and any(k in line_clean for k in ("enemy", "enemies"))
-                )
-                or ("against" in line_clean and any(k in line_clean for k in ("enemy", "enemies")))
-            )
-            line_req_cats = list(header_req_cats)
-            line_req_classes = list(header_req_classes)
-            if line_is_enemy_conditional and not line_req_cats and not line_req_classes:
-                cats_found = [x.title() for x in re.findall(r'"([^"]+)"', line_clean)]
-                line_req_cats = [c for c in cats_found if "class" not in c.lower()]
-                class_m = re.search(r"(extreme|super)\s+class", line_clean, re.I)
-                if class_m:
-                    line_req_classes.append(class_m.group(1).title())
-                for c in cats_found:
-                    if "extreme" in c.lower() and "Extreme" not in line_req_classes:
-                        line_req_classes.append("Extreme")
-                    elif "super" in c.lower() and "Super" not in line_req_classes:
-                        line_req_classes.append("Super")
+            line_is_ally_targeted = is_ally_targeted_defense_line(line_clean)
+            line_own_enemy_cond, l_cats, l_classes = extract_enemy_condition_targets(line_clean)
+            line_is_enemy_conditional = header_is_enemy_conditional or line_own_enemy_cond
+            line_req_cats = list(header_req_cats) if header_req_cats else l_cats
+            line_req_classes = list(header_req_classes) if header_req_classes else l_classes
 
             if line_is_slot_2_3:
                 _has_slot_2_3_buff = True
@@ -355,20 +523,22 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
             dr_m = re.findall(
                 r"(?:damage reduction rate\s*&[^\d%]*|damage reduction (?:rate|of)?|damage received by(?:\s+up to)?|reduces damage(?: received)? by(?:\s+up to)?(?:\s+an additional)?|damage received\s*-\s*)\s*(\d+)%",
                 line,
-                re.I,
+                re.IGNORECASE,
             )
             for d in dr_m:
+                if line_is_ally_targeted:
+                    continue
                 val = int(d)
-                if val > max_dr:
-                    max_dr = val
+                max_dr = max(max_dr, val)
+                if line_is_sphere_rel:
+                    has_orb_conditional_defense = True
                 if line_is_on_hit:
                     has_on_hit_dr = True
-                if line_is_once_only:
+                if line_is_once_only or line_is_before_receiving:
                     is_once_only_dr = True
                 if line_is_enemy_conditional:
                     has_enemy_conditional_defense = True
-                    if val > enemy_conditional_dr:
-                        enemy_conditional_dr = val
+                    enemy_conditional_dr = max(enemy_conditional_dr, val)
                     for c in line_req_cats:
                         if c not in enemy_conditional_categories:
                             enemy_conditional_categories.append(c)
@@ -378,14 +548,12 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
 
                 if line_is_pre_attack:
                     has_pre_attack_only_dr = True
-                    if val > pre_attack_dr:
-                        pre_attack_dr = val
+                    pre_attack_dr = max(pre_attack_dr, val)
                     if line_ki_req:
                         pre_attack_ki_req = line_ki_req
                 if line_is_slot_1:
                     has_slot_1_only_dr = True
-                    if val > slot_1_dr:
-                        slot_1_dr = val
+                    slot_1_dr = max(slot_1_dr, val)
                 if line_is_slot_3 and val > slot_3_dr:
                     slot_3_dr = val
 
@@ -396,19 +564,22 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                     (is_basic or not is_conditional_header)
                     and not line_is_on_hit
                     and not line_is_once_only
+                    and not line_is_before_receiving
+                    and not line_is_buildup
+                    and not line_is_domain
                     and not line_is_slot_1
                     and not line_is_slot_2_3
                     and not line_is_enemy_conditional
                     and not line_is_pre_attack
+                    and not (line_is_sphere_rel and not is_basic)
                 ):
-                    if val > permanent_dr:
-                        permanent_dr = val
-                    if val > pre_hit_dr:
-                        pre_hit_dr = val
+                    permanent_dr = max(permanent_dr, val)
+                    pre_hit_dr = max(pre_hit_dr, val)
 
             # Guard
             if (
-                "guard" in line
+                not line_is_ally_targeted
+                and "guard" in line
                 and "chance of guarding" not in line
                 and "disables enemy" not in line
                 and any(
@@ -422,6 +593,10 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                 )
             ):
                 has_guard = True
+                if line_is_sphere_rel:
+                    has_orb_conditional_defense = True
+                if line_is_domain:
+                    has_domain_guard = True
                 if line_is_slot_2_3:
                     has_slot_2_3_guard = True
                 if line_is_on_hit:
@@ -449,12 +624,19 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                         and not line_is_slot_1
                         and not line_is_slot_2_3
                         and not line_is_pre_attack
+                        and not line_is_domain
+                        and not line_is_before_receiving
+                        and not line_is_buildup
                     ):
                         is_guard_permanent = True
+                        has_non_domain_perm_guard = True
                     if (
                         (is_basic or not is_conditional_header)
                         and not line_is_on_hit
                         and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_buildup
+                        and not line_is_domain
                         and not line_is_ally_conditional
                         and not line_is_slot_1
                         and not line_is_slot_2_3
@@ -465,35 +647,46 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
                         pre_hit_guard = True
 
             # Dodge
-            if any(k in line for k in ("evad", "evasion", "dodge")):
-                has_dodge = True
+            if not line_is_ally_targeted and any(k in line for k in ("evad", "evasion", "dodge")):
                 line_val = parse_dodge_percentage_from_text(line)
+                if line_val > 0:
+                    has_dodge = True
+                    if line_is_sphere_rel and not is_basic:
+                        has_orb_conditional_defense = True
+                    if line_is_once_only:
+                        once_only_dodge = max(once_only_dodge, line_val)
+                    else:
+                        repeatable_max_dodge = max(repeatable_max_dodge, line_val)
+                        max_dodge = repeatable_max_dodge
 
-                if line_is_enemy_conditional:
-                    has_enemy_conditional_defense = True
-                    if line_val > enemy_conditional_dodge:
-                        enemy_conditional_dodge = line_val
-                    for c in line_req_cats:
-                        if c not in enemy_conditional_categories:
-                            enemy_conditional_categories.append(c)
-                    for cl in line_req_classes:
-                        if cl not in enemy_conditional_classes:
-                            enemy_conditional_classes.append(cl)
+                    if line_is_enemy_conditional:
+                        has_enemy_conditional_defense = True
+                        enemy_conditional_dodge = max(enemy_conditional_dodge, line_val)
+                        for c in line_req_cats:
+                            if c not in enemy_conditional_categories:
+                                enemy_conditional_categories.append(c)
+                        for cl in line_req_classes:
+                            if cl not in enemy_conditional_classes:
+                                enemy_conditional_classes.append(cl)
 
-                if line_is_slot_1 and line_val > slot_1_dodge:
-                    slot_1_dodge = line_val
-                if line_is_slot_3 and line_val > slot_3_dodge:
-                    slot_3_dodge = line_val
+                    if line_is_slot_1 and line_val > slot_1_dodge:
+                        slot_1_dodge = line_val
+                    if line_is_slot_3 and line_val > slot_3_dodge:
+                        slot_3_dodge = line_val
 
-                if line_timed:
-                    if line_turns:
-                        dodge_turn_limits.append(line_turns)
-                elif (
-                    (is_basic or not is_conditional_header)
-                    and not line_is_enemy_conditional
-                    and line_val > base_dodge
-                ):
-                    base_dodge = line_val
+                    if line_timed:
+                        if line_turns:
+                            dodge_turn_limits.append(line_turns)
+                    elif (
+                        (is_basic or not is_conditional_header)
+                        and not line_is_once_only
+                        and not line_is_before_receiving
+                        and not line_is_buildup
+                        and not line_is_domain
+                        and not line_is_enemy_conditional
+                        and line_val > base_dodge
+                    ):
+                        base_dodge = line_val
 
     if not has_guard and re.search(r"guard(?:s|ing)?\s+(?:against\s+)?all", sa.lower()):
         has_guard = True
@@ -512,16 +705,23 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         and not has_on_hit_guard
         and not has_slot_1_only_guard
         and not has_slot_2_3_guard
+        and not (has_domain_guard and not has_non_domain_perm_guard)
     ):
         is_guard_permanent = True
     elif (
         has_guard
-        and (guard_turn_limits or has_on_hit_guard or has_slot_1_only_guard or has_slot_2_3_guard)
+        and (
+            guard_turn_limits
+            or has_on_hit_guard
+            or has_slot_1_only_guard
+            or has_slot_2_3_guard
+            or (has_domain_guard and not has_non_domain_perm_guard)
+        )
         and not is_guard_permanent
     ):
         is_guard_permanent = False
 
-    if self.base_form and self.base_form.passive_tags:
+    if not passive.strip() and self.base_form and self.base_form.passive_tags:
         bt = self.base_form.passive_tags
         if getattr(bt, "has_slot_1_only_guard", False):
             has_slot_1_only_guard = True
@@ -537,12 +737,9 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
             is_guard_unconditional = True
         if bt.pre_hit_guard:
             pre_hit_guard = True
-        if bt.permanent_dr_percent > permanent_dr:
-            permanent_dr = bt.permanent_dr_percent
-        if bt.pre_hit_dr_percent > pre_hit_dr:
-            pre_hit_dr = bt.pre_hit_dr_percent
-        if bt.dr_base_percent > max_dr:
-            max_dr = bt.dr_base_percent
+        permanent_dr = max(permanent_dr, bt.permanent_dr_percent)
+        pre_hit_dr = max(pre_hit_dr, bt.pre_hit_dr_percent)
+        max_dr = max(max_dr, bt.dr_base_percent)
         if bt.has_on_hit_defense:
             has_on_hit_def = True
         if bt.has_on_hit_guard:
@@ -607,6 +804,10 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
     ):
         has_slot_1_only_guard = False
 
+    if max_dodge == 0 and once_only_dodge > 0:
+        max_dodge = once_only_dodge
+    dodge_turns_limit = min(dodge_turn_limits) if dodge_turn_limits else None
+
     res = {
         "max_dr": max_dr,
         "permanent_dr": permanent_dr,
@@ -618,6 +819,16 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         "is_guard_permanent": is_guard_permanent,
         "guard_turns_limit": min(guard_turn_limits) if guard_turn_limits else None,
         "is_guard_unconditional": is_guard_unconditional,
+        "has_domain_guard": has_domain_guard,
+        "has_domain_only_guard": bool(
+            has_guard
+            and has_domain_guard
+            and not has_non_domain_perm_guard
+            and not is_guard_unconditional
+            and not pre_hit_guard
+        ),
+        "has_orb_conditional_defense": has_orb_conditional_defense
+        or has_orb_conditional_defense_clause(passive),
         "has_on_hit_guard": has_on_hit_guard,
         "has_on_hit_dr": has_on_hit_dr,
         "has_on_hit_def": has_on_hit_def,
@@ -646,8 +857,13 @@ def parse_defense_mechanics(card: Any) -> dict[str, Any]:
         "enemy_conditional_dodge": enemy_conditional_dodge,
         "has_dodge": has_dodge,
         "base_dodge": base_dodge,
-        "is_dodge_permanent": is_dodge_permanent and (not dodge_turn_limits or base_dodge > 0),
-        "dodge_turns_limit": min(dodge_turn_limits) if dodge_turn_limits else None,
+        "max_dodge": max_dodge,
+        "is_dodge_permanent": bool(
+            has_dodge
+            and is_dodge_permanent
+            and (dodge_turns_limit is None or dodge_turns_limit <= 0)
+        ),
+        "dodge_turns_limit": dodge_turns_limit,
     }
     self._cached_defense_mechanics = res
     return res
@@ -757,7 +973,7 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
                 is_ext = getattr(c, "is_extreme", False) or c_elem >= 20
                 is_sup = getattr(c, "is_super", False) or (10 <= c_elem < 20)
                 class_ok = True
-                if req_c == "Extreme" and not is_ext or req_c == "Super" and not is_sup:
+                if (req_c == "Extreme" and not is_ext) or (req_c == "Super" and not is_sup):
                     class_ok = False
                 cat_ok = True
                 if req_cats:
@@ -859,7 +1075,9 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
 
 
 __all__ = [
-    "parse_dodge_percentage_from_text",
-    "parse_defense_mechanics",
     "calculate_team_conditional_defense",
+    "extract_enemy_condition_targets",
+    "is_ally_targeted_defense_line",
+    "parse_defense_mechanics",
+    "parse_dodge_percentage_from_text",
 ]

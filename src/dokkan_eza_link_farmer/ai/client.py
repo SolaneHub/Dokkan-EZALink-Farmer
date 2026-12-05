@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class DokkanAIClient:
     """Client for local Ollama AI model Qwen 3.5 4B."""
 
-    def __init__(self, config: AIConfig | None = None):
+    def __init__(self, config: AIConfig | None = None) -> None:
         self.config = config or AIConfig()
 
     def _get_endpoint(self, path: str = "chat/completions") -> str:
@@ -35,9 +35,9 @@ class DokkanAIClient:
                 pass
             try:
                 resp = requests.get(base_root, timeout=timeout)
-                return resp.status_code == 200
             except Exception:
                 return False
+            return resp.status_code == 200
 
         models_url = self._get_endpoint("models")
         headers = {
@@ -55,9 +55,9 @@ class DokkanAIClient:
         try:
             base_root = self.config.base_url.split("/v1")[0].rstrip("/")
             resp = requests.get(base_root, timeout=timeout)
-            return resp.status_code in (200, 404)
         except Exception:
             return False
+        return resp.status_code in (200, 404)
 
     def list_available_models(self, timeout: float = 5.0) -> list[str]:
         """Lists model IDs currently registered on the server."""
@@ -107,14 +107,20 @@ class DokkanAIClient:
                 "messages": messages,
                 "stream": False,
                 "options": {
-                    "num_ctx": 4096,
+                    "num_ctx": int(getattr(self.config, "num_ctx", 8192)),
                     "temperature": temp,
                     "num_predict": max_tokens,
                 },
-                "think": False,
+                "think": bool(getattr(self.config, "think", False)),
+                "keep_alive": str(getattr(self.config, "keep_alive", "30s")),
             }
-            if response_format and response_format.get("type") == "json_object":
-                payload["format"] = "json"
+            if response_format:
+                if response_format.get("type") == "json_schema" and isinstance(
+                    response_format.get("json_schema"), dict
+                ):
+                    payload["format"] = response_format["json_schema"].get("schema", "json")
+                elif response_format.get("type") == "json_object":
+                    payload["format"] = "json"
         else:
             url = self._get_endpoint("chat/completions")
             payload = {
@@ -130,6 +136,20 @@ class DokkanAIClient:
             resp = requests.post(
                 url, headers=headers, json=payload, timeout=self.config.timeout_seconds
             )
+            if (
+                resp.status_code == 400
+                and self._is_ollama()
+                and "think" in payload
+                and "think" in (resp.text or "").lower()
+            ):
+                logger.debug(
+                    "Model %s does not support 'think'; retrying without it.",
+                    self.config.model_name,
+                )
+                retry_payload = {k: v for k, v in payload.items() if k != "think"}
+                resp = requests.post(
+                    url, headers=headers, json=retry_payload, timeout=self.config.timeout_seconds
+                )
             resp.raise_for_status()
             res_json = resp.json()
 
@@ -159,12 +179,12 @@ class DokkanAIClient:
             with contextlib.suppress(Exception):
                 if e.response is not None:
                     err_body = e.response.text[:500]
-            logger.error(
-                f"HTTP error communicating with AI model ({self.config.model_name}): {e}. Server response: {err_body}"
+            logger.exception(
+                f"HTTP error communicating with AI model ({self.config.model_name}). Server response: {err_body}"
             )
             raise
-        except Exception as e:
-            logger.error(f"Error communicating with AI model ({self.config.model_name}): {e}")
+        except Exception:
+            logger.exception(f"Error communicating with AI model ({self.config.model_name})")
             raise
 
     def analyze_team_strategy(

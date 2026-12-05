@@ -94,7 +94,7 @@ class RotationPair:
 
 
 def calculate_link_synergy(
-    card_a: DokkanCard, card_b: DokkanCard
+    card_a: DokkanCard | None, card_b: DokkanCard | None
 ) -> tuple[float, list[str], list[str]]:
     """Calculates synergy score between two cards based on shared link skills.
 
@@ -145,7 +145,7 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
         cancels_dodge = any(getattr(p, "cancels_dodge", False) for p in phases)
         is_long_event = len(phases) >= 3 or getattr(boss_stage, "is_multi_battle", False)
 
-    def_mech = card._parse_defense_mechanics() if hasattr(card, "_parse_defense_mechanics") else {}
+    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
     pre_hit_guard = def_mech.get("pre_hit_guard", False)
     pre_hit_dr = def_mech.get("pre_hit_dr", 0)
     has_on_hit_guard = def_mech.get("has_on_hit_guard", False)
@@ -205,30 +205,29 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
     is_s1 = DokkanConstraintSolver.is_slot1_viable(card, boss_stage)
     if is_s1:
         priority += 25.0
-    else:
-        # Severe penalty for units whose defense is on-hit, once-only, or missing required enemy categories:
-        # They MUST NOT take Slot 1 over true tanks or safer slot 1 units
-        if getattr(card, "has_enemy_conditional_defense", False):
-            if boss_stage:
-                all_match, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
-                if not all_match:
-                    priority -= 60.0
-                else:
-                    priority -= 20.0
+    # Severe penalty for units whose defense is on-hit, once-only, or missing required enemy categories:
+    # They MUST NOT take Slot 1 over true tanks or safer slot 1 units
+    elif getattr(card, "has_enemy_conditional_defense", False):
+        if boss_stage:
+            all_match, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
+            if not all_match:
+                priority -= 60.0
             else:
-                priority -= 40.0
-        elif (
-            getattr(card, "has_on_hit_defense", False)
-            or has_on_hit_guard
-            or has_on_hit_dr
-            or is_once_only_dr
-            or getattr(card, "has_slot_2_3_guard", False)
-            or getattr(card, "has_orb_conditional_defense", False)
-            or getattr(card, "has_pre_attack_only_dr", False)
-        ):
-            priority -= 45.0
+                priority -= 20.0
         else:
-            priority -= 20.0
+            priority -= 40.0
+    elif (
+        getattr(card, "has_on_hit_defense", False)
+        or has_on_hit_guard
+        or has_on_hit_dr
+        or is_once_only_dr
+        or getattr(card, "has_slot_2_3_guard", False)
+        or getattr(card, "has_orb_conditional_defense", False)
+        or getattr(card, "has_pre_attack_only_dr", False)
+    ):
+        priority -= 45.0
+    else:
+        priority -= 20.0
 
     # Strict lock: Cards with guard/DR limited to slot 2/3 must never be placed in Slot 1
     if getattr(card, "id", None) in SLOT_2_3_LOCKED_IDS:
@@ -257,7 +256,7 @@ def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> f
         if not all_match:
             return 0.0
 
-    def_mech = card._parse_defense_mechanics() if hasattr(card, "_parse_defense_mechanics") else {}
+    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
     if def_mech.get("has_on_hit_defense", False) or getattr(card, "has_on_hit_defense", False):
         # Only disqualify if unit lacks pre-hit guard or high pre-hit DR (>= 40%) or high dodge
         has_solid_guard = (
@@ -295,7 +294,7 @@ def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> f
     return bonus
 
 
-def calculate_slot2_partner_weight(card: DokkanCard, boss_stage: Any = None) -> float:
+def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = None) -> float:
     """Evaluates suitability of a card to be locked as the Slot 2 partner in a main rotation.
 
     Heavily rewards:
@@ -342,19 +341,28 @@ def calculate_slot2_partner_weight(card: DokkanCard, boss_stage: Any = None) -> 
     if getattr(card, "raises_def_on_sa", False) or has_stacking:
         weight += 6.0
 
-    # 3. On-Hit Defense: Needs Slot 2 to attack first, then absorb hits safely
-    has_on_hit = (
-        getattr(card, "has_on_hit_defense", False)
-        or getattr(card, "has_on_hit_dr", False)
-        or getattr(card, "has_on_hit_def", False)
-        or getattr(card, "has_on_hit_guard", False)
+    # 3. On-Hit Defense: true on-hit DR/Guard needs Slot 2 strongly; bare on-hit DEF less so
+    has_on_hit_mitigation = getattr(card, "has_on_hit_dr", False) or getattr(
+        card, "has_on_hit_guard", False
     )
-    if has_on_hit:
-        # High bonus for Slot 2 placement: attacks first, then safely absorbs hits!
+    has_on_hit_stat = getattr(card, "has_on_hit_defense", False) or getattr(
+        card, "has_on_hit_def", False
+    )
+    if has_on_hit_mitigation:
         weight += 14.0
-        # If it ALSO stacks or raises DEF on SA, the synergy is exceptional
         if has_stacking or getattr(card, "raises_def_on_sa", False):
             weight += 6.0
+    elif has_on_hit_stat:
+        weight += 8.0
+        if has_stacking or getattr(card, "raises_def_on_sa", False):
+            weight += 4.0
+
+    # 3b. Persistent Slot 2 defensive durability (permanent Guard + DR / high permanent DR)
+    perm_dr = getattr(card, "permanent_damage_reduction_percent", 0)
+    if getattr(card, "is_guard_permanent", False) and perm_dr >= 30:
+        weight += 8.0
+    elif perm_dr >= 50:
+        weight += 4.0
 
     # 4. Slot 2 specific passive bonus
     if getattr(card, "has_slot_2_3_guard", False):
@@ -368,7 +376,7 @@ def calculate_slot2_partner_weight(card: DokkanCard, boss_stage: Any = None) -> 
 
     # 6. Kit power / damage output in Slot 2
     kit_power, _ = card.evaluate_kit_power() if hasattr(card, "evaluate_kit_power") else (0.0, None)
-    weight += min(kit_power * 0.1, 10.0)
+    weight += min(kit_power * 0.15, 22.0)
 
     return weight
 
@@ -385,14 +393,21 @@ def evaluate_rotation_pair(
     kit_a, _ = card_a.evaluate_kit_power() if hasattr(card_a, "evaluate_kit_power") else (0.0, None)
     kit_b, _ = card_b.evaluate_kit_power() if hasattr(card_b, "evaluate_kit_power") else (0.0, None)
 
+    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
     # Check SLOT_2_3_LOCKED_IDS: Cards in this set must NEVER be in Slot 1
     a_locked = getattr(card_a, "id", None) in SLOT_2_3_LOCKED_IDS
     b_locked = getattr(card_b, "id", None) in SLOT_2_3_LOCKED_IDS
 
+    a_s1_viable = DokkanConstraintSolver.is_slot1_viable(card_a, boss_stage)
+    b_s1_viable = DokkanConstraintSolver.is_slot1_viable(card_b, boss_stage)
+
     if a_locked and not b_locked:
         slot1, slot2 = card_b, card_a
-    elif b_locked and not a_locked:
+    elif (b_locked and not a_locked) or (a_s1_viable and not b_s1_viable):
         slot1, slot2 = card_a, card_b
+    elif b_s1_viable and not a_s1_viable:
+        slot1, slot2 = card_b, card_a
     elif a_def_priority != b_def_priority:
         slot1, slot2 = (card_a, card_b) if a_def_priority > b_def_priority else (card_b, card_a)
     else:
@@ -413,11 +428,15 @@ def evaluate_rotation_pair(
     # True Slot 1 Tank shields pre-attack hits, while Slot 2 attacks first, raises DEF/stacks, and safely absorbs hits
     from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 
-    if DokkanConstraintSolver.is_slot1_viable(slot1, boss_stage) and (
-        getattr(slot2, "has_stacking_def", False)
-        or getattr(slot2, "has_on_hit_defense", False)
-        or getattr(slot2, "has_slot_2_3_buff", False)
-        or getattr(slot2, "raises_def_on_sa", False)
+    if (
+        shared
+        and DokkanConstraintSolver.is_slot1_viable(slot1, boss_stage)
+        and (
+            getattr(slot2, "has_stacking_def", False)
+            or getattr(slot2, "has_on_hit_defense", False)
+            or getattr(slot2, "has_slot_2_3_buff", False)
+            or getattr(slot2, "raises_def_on_sa", False)
+        )
     ):
         score += 5.0
 
@@ -490,8 +509,34 @@ def optimize_rotations_for_team(
                 )
             )
 
-            # Orb Synergy: Pairing orb-hungry units with orb changers (especially Rainbow)
+            # Defensive anchor balance: If the team possesses at least 2 Slot 1 viable units,
+            # each rotation MUST have one in Slot 1. Heavy penalty if a rotation lacks a Slot 1 tank.
+            from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+
+            team_s1_count = sum(
+                1 for c in cards if DokkanConstraintSolver.is_slot1_viable(c, boss_stage)
+            )
+            if team_s1_count >= 2:
+                s1_rot1 = DokkanConstraintSolver.is_slot1_viable(rot1.slot1, boss_stage)
+                s1_rot2 = DokkanConstraintSolver.is_slot1_viable(rot2.slot1, boss_stage)
+                if not s1_rot1 or not s1_rot2:
+                    total -= 100.0
+
+            # Orb Synergy & Ki-link / same-name consistency per rotation
             for rot in (rot1, rot2):
+                u1_id = getattr(rot.slot1, "id", None)
+                u2_id = getattr(rot.slot2, "id", None)
+                u1_name = (getattr(rot.slot1, "name", "") or "").strip().lower()
+                u2_name = (getattr(rot.slot2, "name", "") or "").strip().lower()
+                if (u1_id is not None and u1_id == u2_id) or (u1_name and u1_name == u2_name):
+                    total -= 50.0
+
+                ki_count = len(rot.shared_ki_links)
+                if ki_count >= 2:
+                    total += 4.0
+                elif ki_count == 0:
+                    total -= 6.0
+
                 u1, u2 = rot.slot1, rot.slot2
                 u1_hungry = getattr(u1, "is_orb_hungry", False) or getattr(
                     u1, "has_orb_conditional_defense", False
@@ -543,7 +588,11 @@ def optimize_rotations_for_team(
                 elif fl_stacks:
                     # Floating a stacking unit cuts its SA frequency by ~33-50%
                     total -= 12.0
-                elif fl_on_hit and not getattr(fl, "has_support", False):
+                elif (
+                    fl_on_hit
+                    and not getattr(fl, "has_support", False)
+                    and not getattr(fl, "has_rainbow_orb_changing", False)
+                ):
                     total -= 8.0
 
             # Rotation consistency: Friend Leader should not displace a core unit if receiving lower boost
@@ -804,18 +853,18 @@ RotationOptimizer = optimize_rotations_for_team
 __all__ = [
     "KI_LINKS",
     "TOP_TIER_STAT_LINKS",
-    "RotationPair",
     "RotationOptimizer",
+    "RotationPair",
+    "calculate_leader_boost_coverage",
     "calculate_link_synergy",
-    "calculate_slot1_def_priority",
     "calculate_slot1_anchor_weight",
+    "calculate_slot1_def_priority",
     "calculate_slot2_partner_weight",
+    "check_type_matchup",
     "evaluate_rotation_pair",
-    "optimize_rotations_for_team",
-    "select_best_friend_leader",
     "find_best_partners_for_card",
+    "optimize_rotations_for_team",
     "rate_leader_for_batch",
     "rate_sub_unit",
-    "check_type_matchup",
-    "calculate_leader_boost_coverage",
+    "select_best_friend_leader",
 ]

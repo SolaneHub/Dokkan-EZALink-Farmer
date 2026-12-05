@@ -106,7 +106,8 @@ def discover_art_variants_from_catalog(catalog: list[dict[str, Any]]) -> dict[in
     standard_cands: list[dict[str, Any]] = []
 
     for card in catalog:
-        if not isinstance(card, dict):
+        raw_card: Any = card
+        if not isinstance(raw_card, dict):
             continue
         cid = card.get("id")
         if not cid:
