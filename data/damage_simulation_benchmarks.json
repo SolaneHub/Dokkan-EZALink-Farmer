@@ -3,7 +3,7 @@
   "metadata": {
     "version": "1.0.0",
     "target_release": "10th_anniversary",
-    "generated_at": "2026-10-29T18:45:54.687707+00:00",
+    "generated_at": "2026-12-05T02:13:01.018099+00:00",
     "formula_specification": {
       "expression": "Damage = floor(max(0, ((Enemy_ATK * Variance * Type_Mod) * (1 - DR%)) - Ally_DEF) * Guard_Reduction)",
       "order_of_operations": [
@@ -41,10 +41,10 @@
   },
   "summary_metrics": {
     "total_cards_benchmarked": 354,
-    "slot1_viable_count": 93,
-    "slot1_lethal_count": 261,
+    "slot1_viable_count": 92,
+    "slot1_lethal_count": 262,
     "god_tank_count": 23,
-    "slot2_specialist_count": 81
+    "slot2_specialist_count": 76
   },
   "benchmarks": {
     "4034771": {
@@ -705,7 +705,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 4,
         "dr_percent": 50,
-        "dodge_percent": 100
+        "dodge_percent": 90
       },
       "stats": {
         "sot_def_slot1": 350000,
@@ -743,7 +743,7 @@
           "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 4 turns. Shift to Slot 2/3 before expiration."
         },
         "slot_2": {
-          "slot_score": 98.0,
+          "slot_score": 97.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -2969,12 +2969,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 6,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -3004,13 +3004,42 @@
               "effective_dr": 6
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
           "viable": false,
           "status": "LETHAL",
           "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
+              "damage_taken": 2252500,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 6
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 3333499,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 6
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 4090200,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 6
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
@@ -3029,35 +3058,6 @@
             "boss_4_2m": {
               "enemy_atk": 4200000,
               "damage_taken": 3840200,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 6
-            }
-          }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 1602500,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 6
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 2683499,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 6
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 3440200,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 6
@@ -3185,7 +3185,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -3223,7 +3223,7 @@
           "vulnerability_reason": null
         },
         "slot_2": {
-          "slot_score": 79.0,
+          "slot_score": 71.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -3252,7 +3252,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 88.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -3616,11 +3616,11 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 1100000,
+        "post_super_def_slot2": 700000,
         "post_super_def_slot3": 1100000
       },
       "slot_evaluations": {
@@ -3651,31 +3651,31 @@
               "effective_dr": 50
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 85.0,
-          "viable": true,
-          "status": "SURVIVES",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 337500,
-              "status": "SURVIVES",
+              "damage_taken": 737500,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 912499,
+              "damage_taken": 1312499,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1315000,
+              "damage_taken": 1715000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -3683,7 +3683,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 97.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -3898,7 +3898,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 99.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -4693,12 +4693,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -4728,10 +4728,10 @@
               "effective_dr": 50
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 84.0,
+          "slot_score": 73.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -4760,28 +4760,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 83.0,
           "viable": true,
-          "status": "SAFE",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
-              "status": "SAFE",
+              "damage_taken": 550000,
+              "status": "VULNERABLE",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 1050000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1000000,
+              "damage_taken": 1400000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -4801,12 +4801,12 @@
         "has_intro_cliff": true,
         "cliff_turn": 1,
         "dr_percent": 20,
-        "dodge_percent": 70
+        "dodge_percent": 25
       },
       "stats": {
         "sot_def_slot1": 280000,
-        "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -4846,6 +4846,35 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
+              "damage_taken": 1550000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 20
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 2350000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 20
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 2910000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 20
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
               "damage_taken": 1300000,
               "status": "LETHAL",
               "effective_guard": false,
@@ -4861,35 +4890,6 @@
             "boss_4_2m": {
               "enemy_atk": 4200000,
               "damage_taken": 2660000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 20
-            }
-          }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 900000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 20
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 1700000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 20
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 2260000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
@@ -5448,7 +5448,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 1,
         "dr_percent": 30,
-        "dodge_percent": 70
+        "dodge_percent": 25
       },
       "stats": {
         "sot_def_slot1": 280000,
@@ -5457,7 +5457,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 93.0,
+          "slot_score": 88.0,
           "viable": true,
           "status": "VULNERABLE",
           "simulations": {
@@ -5515,7 +5515,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 99.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -6738,101 +6738,102 @@
       "element_name": "Extreme STR",
       "class": "Extreme",
       "tags": {
-        "guard_type": "permanent",
+        "guard_type": "none",
         "has_intro_cliff": true,
         "cliff_turn": 31,
-        "dr_percent": 50,
-        "dodge_percent": 70
+        "dr_percent": 0,
+        "dodge_percent": 0
       },
       "stats": {
-        "sot_def_slot1": 320000,
-        "post_super_def_slot2": 1100000,
-        "post_super_def_slot3": 1100000
+        "sot_def_slot1": 280000,
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 97.0,
-          "viable": true,
-          "status": "SURVIVES",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 340000,
-              "status": "SURVIVES",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 2220000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 540000,
-              "status": "VULNERABLE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3220000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 680000,
-              "status": "VULNERABLE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3920000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             }
-          }
+          },
+          "vulnerability_reason": "FATAL TRAP: Insufficient defensive mitigation for Slot 1 against endgame bosses."
         },
         "slot_2": {
-          "slot_score": 100.0,
-          "viable": true,
-          "status": "IMMUNE",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 2050000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 150000,
-              "status": "SAFE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3050000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 290000,
-              "status": "SURVIVES",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3750000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             }
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
-          "viable": true,
-          "status": "IMMUNE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 2050000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 150000,
-              "status": "SAFE",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3050000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 290000,
-              "status": "SURVIVES",
-              "effective_guard": true,
-              "effective_dr": 50
+              "damage_taken": 3750000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
             }
           }
         }
@@ -7065,7 +7066,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 320000,
@@ -7074,7 +7075,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 95.0,
+          "slot_score": 92.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -7280,12 +7281,12 @@
         "has_intro_cliff": true,
         "cliff_turn": 4,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 280000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -7354,21 +7355,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1800000,
+              "damage_taken": 2050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2800000,
+              "damage_taken": 3050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3500000,
+              "damage_taken": 3750000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -8250,7 +8251,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 50
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -8285,7 +8286,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -8393,10 +8394,10 @@
               "effective_dr": 60
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 83.0,
+          "slot_score": 80.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -8425,7 +8426,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 99.0,
+          "slot_score": 97.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -8574,12 +8575,12 @@
         "has_intro_cliff": true,
         "cliff_turn": 6,
         "dr_percent": 25,
-        "dodge_percent": 50
+        "dodge_percent": 25
       },
       "stats": {
         "sot_def_slot1": 280000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -8609,7 +8610,7 @@
               "effective_dr": 25
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -8648,21 +8649,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 775000,
+              "damage_taken": 1175000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1525000,
+              "damage_taken": 1925000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2050000,
+              "damage_taken": 2450000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
@@ -10082,16 +10083,16 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 66,
-        "dodge_percent": 70
+        "dodge_percent": 33
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 600000,
-        "post_super_def_slot3": 900000
+        "post_super_def_slot3": 600000
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 80.0,
+          "slot_score": 38.0,
           "viable": true,
           "status": "VULNERABLE",
           "simulations": {
@@ -10120,7 +10121,7 @@
           "vulnerability_reason": ""
         },
         "slot_2": {
-          "slot_score": 55.0,
+          "slot_score": 49.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -10149,29 +10150,29 @@
           }
         },
         "slot_3": {
-          "slot_score": 83.0,
+          "slot_score": 58.0,
           "viable": true,
-          "status": "IMMUNE",
+          "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
+              "damage_taken": 249999,
+              "status": "SAFE",
               "effective_guard": false,
               "effective_dr": 66
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 290000,
-              "status": "SURVIVES",
+              "damage_taken": 590000,
+              "status": "VULNERABLE",
               "effective_guard": false,
               "effective_dr": 66
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 527999,
-              "status": "VULNERABLE",
+              "damage_taken": 827999,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 66
             }
@@ -10190,12 +10191,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -10264,21 +10265,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 800000,
+              "damage_taken": 1050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1400000,
+              "damage_taken": 1650000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1820000,
+              "damage_taken": 2070000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -10406,7 +10407,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 40
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -10730,12 +10731,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot2": 300000,
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -10765,13 +10766,42 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
           "viable": false,
           "status": "LETHAL",
           "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
+              "damage_taken": 2575000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 3724999,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 4530000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 0
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
@@ -10795,35 +10825,6 @@
               "effective_dr": 0
             }
           }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 2175000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 0
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 3324999,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 0
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 4130000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 0
-            }
-          }
         }
       }
     },
@@ -10838,12 +10839,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 15,
-        "dodge_percent": 50
+        "dodge_percent": 15
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -10873,7 +10874,7 @@
               "effective_dr": 15
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -10912,21 +10913,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1743750,
+              "damage_taken": 1993750,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 15
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2721249,
+              "damage_taken": 2971249,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 15
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3405500,
+              "damage_taken": 3655500,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 15
@@ -10946,12 +10947,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 25
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -10981,7 +10982,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -11020,21 +11021,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 2175000,
+              "damage_taken": 2425000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 3324999,
+              "damage_taken": 3574999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 4130000,
+              "damage_taken": 4380000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -11162,7 +11163,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 5,
         "dr_percent": 44,
-        "dodge_percent": 70
+        "dodge_percent": 44
       },
       "stats": {
         "sot_def_slot1": 320000,
@@ -11171,7 +11172,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 86.0,
+          "slot_score": 83.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -11377,12 +11378,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 20
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 600000,
-        "post_super_def_slot3": 900000
+        "post_super_def_slot3": 600000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -11412,7 +11413,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -11451,21 +11452,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1975000,
+              "damage_taken": 2275000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 3124999,
+              "damage_taken": 3424999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3930000,
+              "damage_taken": 4230000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -11809,7 +11810,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 300000,
@@ -11844,7 +11845,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -12456,12 +12457,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 50
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -12530,21 +12531,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1800000,
+              "damage_taken": 2050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2800000,
+              "damage_taken": 3050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3500000,
+              "damage_taken": 3750000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -12564,7 +12565,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 300000,
@@ -12599,10 +12600,10 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 80.0,
+          "slot_score": 70.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -12631,7 +12632,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 87.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -13103,12 +13104,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 10,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -13138,13 +13139,42 @@
               "effective_dr": 10
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
           "viable": false,
           "status": "LETHAL",
           "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
+              "damage_taken": 2137500,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 3172499,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 3897000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
@@ -13163,35 +13193,6 @@
             "boss_4_2m": {
               "enemy_atk": 4200000,
               "damage_taken": 3647000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            }
-          }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 1487500,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 2522499,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 3247000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 10
@@ -13857,7 +13858,7 @@
         "guard_type": "permanent",
         "has_intro_cliff": false,
         "cliff_turn": null,
-        "dr_percent": 10,
+        "dr_percent": 0,
         "dodge_percent": 0
       },
       "stats": {
@@ -13873,83 +13874,83 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 750000,
+              "damage_taken": 850000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1110000,
+              "damage_taken": 1250000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1362000,
+              "damage_taken": 1530000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             }
           },
           "vulnerability_reason": null
         },
         "slot_2": {
-          "slot_score": 94.0,
+          "slot_score": 86.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
+              "damage_taken": 250000,
               "status": "SAFE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 510000,
+              "damage_taken": 650000,
               "status": "VULNERABLE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 762000,
+              "damage_taken": 930000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             }
           }
         },
         "slot_3": {
-          "slot_score": 80.0,
+          "slot_score": 73.0,
           "viable": true,
-          "status": "SURVIVES",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 450000,
-              "status": "SURVIVES",
+              "damage_taken": 550000,
+              "status": "VULNERABLE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 810000,
+              "damage_taken": 950000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1062000,
+              "damage_taken": 1230000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             }
           }
         }
@@ -14938,12 +14939,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -14973,7 +14974,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -15012,21 +15013,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1400000,
+              "damage_taken": 1800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2400000,
+              "damage_taken": 2800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3100000,
+              "damage_taken": 3500000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -15046,12 +15047,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -15081,7 +15082,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -15120,21 +15121,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1400000,
+              "damage_taken": 1800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2400000,
+              "damage_taken": 2800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3100000,
+              "damage_taken": 3500000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -15910,12 +15911,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 30
+        "dodge_percent": 0
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 900000,
-        "post_super_def_slot3": 900000
+        "post_super_def_slot3": 600000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -15977,28 +15978,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 65.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 550000,
-              "status": "VULNERABLE",
+              "damage_taken": 700000,
+              "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 950000,
+              "damage_taken": 1100000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1230000,
+              "damage_taken": 1380000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
@@ -16018,12 +16019,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 100
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 600000,
-        "post_super_def_slot3": 900000
+        "post_super_def_slot3": 1500000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -16085,28 +16086,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
+          "slot_score": 85.0,
+          "viable": true,
+          "status": "SAFE",
+          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 825000,
-              "status": "LETHAL",
+              "damage_taken": 225000,
+              "status": "SAFE",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1514999,
+              "damage_taken": 914999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1998000,
+              "damage_taken": 1398000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -16989,7 +16990,7 @@
         "guard_type": "slot_2_3_locked",
         "has_intro_cliff": false,
         "cliff_turn": null,
-        "dr_percent": 10,
+        "dr_percent": 0,
         "dodge_percent": 50
       },
       "stats": {
@@ -17028,60 +17029,60 @@
           "vulnerability_reason": "FATAL TRAP: Guard restricted to 2nd or 3rd attacker in a turn. LETHAL in Slot 1 against high-power boss SAs."
         },
         "slot_2": {
-          "slot_score": 95.0,
+          "slot_score": 87.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
+              "damage_taken": 250000,
               "status": "SAFE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 510000,
+              "damage_taken": 650000,
               "status": "VULNERABLE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 762000,
+              "damage_taken": 930000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             }
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 94.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
+              "damage_taken": 250000,
               "status": "SAFE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 510000,
+              "damage_taken": 650000,
               "status": "VULNERABLE",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 762000,
+              "damage_taken": 930000,
               "status": "LETHAL",
               "effective_guard": true,
-              "effective_dr": 10
+              "effective_dr": 0
             }
           }
         }
@@ -17638,16 +17639,16 @@
         "has_intro_cliff": true,
         "cliff_turn": 7,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 22
       },
       "stats": {
         "sot_def_slot1": 320000,
         "post_super_def_slot2": 1100000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 95.0,
+          "slot_score": 90.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -17704,29 +17705,29 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 75.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 50000,
+              "damage_taken": 250000,
               "status": "SAFE",
               "effective_guard": true,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 290000,
+              "damage_taken": 490000,
               "status": "SURVIVES",
               "effective_guard": true,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 458000,
-              "status": "SURVIVES",
+              "damage_taken": 658000,
+              "status": "VULNERABLE",
               "effective_guard": true,
               "effective_dr": 40
             }
@@ -18567,7 +18568,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 97.0,
+          "slot_score": 94.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -19685,7 +19686,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 90,
-        "dodge_percent": 50
+        "dodge_percent": 45
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -19694,7 +19695,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 80.0,
+          "slot_score": 45.0,
           "viable": true,
           "status": "SAFE",
           "simulations": {
@@ -19722,7 +19723,7 @@
           }
         },
         "slot_2": {
-          "slot_score": 73.0,
+          "slot_score": 68.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -19751,7 +19752,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 98.0,
+          "slot_score": 87.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -20224,12 +20225,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 35,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -20298,21 +20299,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 768750,
+              "damage_taken": 1168750,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 35
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1516250,
+              "damage_taken": 1916250,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 35
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2039500,
+              "damage_taken": 2439500,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 35
@@ -20548,7 +20549,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 50
+        "dodge_percent": 100
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -20583,7 +20584,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": null
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -20764,7 +20765,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 100
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -20872,7 +20873,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 4,
         "dr_percent": 59,
-        "dodge_percent": 70
+        "dodge_percent": 100
       },
       "stats": {
         "sot_def_slot1": 280000,
@@ -20910,7 +20911,7 @@
           "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 4 turns. Shift to Slot 2/3 before expiration."
         },
         "slot_2": {
-          "slot_score": 80.0,
+          "slot_score": 83.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -20984,7 +20985,7 @@
       },
       "stats": {
         "sot_def_slot1": 280000,
-        "post_super_def_slot2": 1100000,
+        "post_super_def_slot2": 700000,
         "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
@@ -21018,36 +21019,36 @@
           "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 1 turns. Shift to Slot 2/3 before expiration."
         },
         "slot_2": {
-          "slot_score": 86.0,
+          "slot_score": 83.0,
           "viable": true,
-          "status": "IMMUNE",
+          "status": "SURVIVES",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
-              "effective_guard": false,
-              "effective_dr": 60
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
               "damage_taken": 300000,
               "status": "SURVIVES",
               "effective_guard": false,
               "effective_dr": 60
             },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 700000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 60
+            },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 580000,
-              "status": "VULNERABLE",
+              "damage_taken": 980000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 60
             }
           }
         },
         "slot_3": {
-          "slot_score": 79.0,
+          "slot_score": 76.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -21088,11 +21089,11 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 450000,
+        "post_super_def_slot2": 300000,
         "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
@@ -21133,21 +21134,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 2425000,
+              "damage_taken": 2575000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 3574999,
+              "damage_taken": 3724999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 4380000,
+              "damage_taken": 4530000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -21411,7 +21412,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 30,
-        "dodge_percent": 70
+        "dodge_percent": 60
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -21420,7 +21421,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 93.0,
+          "slot_score": 92.0,
           "viable": true,
           "status": "VULNERABLE",
           "simulations": {
@@ -21627,11 +21628,11 @@
         "has_intro_cliff": true,
         "cliff_turn": 7,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 350000,
-        "post_super_def_slot2": 1500000,
+        "post_super_def_slot2": 900000,
         "post_super_def_slot3": 1500000
       },
       "slot_evaluations": {
@@ -21662,31 +21663,31 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 7 turns. Shift to Slot 2/3 before expiration."
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 93.0,
-          "viable": true,
-          "status": "SAFE",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 225000,
-              "status": "SAFE",
+              "damage_taken": 825000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 914999,
+              "damage_taken": 1514999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1398000,
+              "damage_taken": 1998000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -21843,12 +21844,12 @@
         "has_intro_cliff": true,
         "cliff_turn": 6,
         "dr_percent": 21,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 280000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -21917,21 +21918,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 875000,
+              "damage_taken": 1275000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 21
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1665000,
+              "damage_taken": 2065000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 21
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2218000,
+              "damage_taken": 2618000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 21
@@ -22167,7 +22168,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -22275,12 +22276,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -22310,7 +22311,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -22349,21 +22350,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1400000,
+              "damage_taken": 1800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2400000,
+              "damage_taken": 2800000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3100000,
+              "damage_taken": 3500000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -22707,7 +22708,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 1,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 58
       },
       "stats": {
         "sot_def_slot1": 400000,
@@ -22716,7 +22717,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 87.0,
+          "slot_score": 86.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -23419,7 +23420,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 93.0,
+          "slot_score": 90.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -23465,7 +23466,7 @@
       "stats": {
         "sot_def_slot1": 350000,
         "post_super_def_slot2": 1500000,
-        "post_super_def_slot3": 1500000
+        "post_super_def_slot3": 900000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -23527,29 +23528,29 @@
           }
         },
         "slot_3": {
-          "slot_score": 86.0,
+          "slot_score": 83.0,
           "viable": true,
-          "status": "IMMUNE",
+          "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
+              "damage_taken": 250000,
+              "status": "SAFE",
               "effective_guard": true,
               "effective_dr": 30
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 229999,
-              "status": "SAFE",
+              "damage_taken": 529999,
+              "status": "VULNERABLE",
               "effective_guard": true,
               "effective_dr": 30
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 426000,
-              "status": "SURVIVES",
+              "damage_taken": 726000,
+              "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 30
             }
@@ -23676,12 +23677,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 300000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -23711,7 +23712,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -23750,21 +23751,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 2175000,
+              "damage_taken": 2425000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 3324999,
+              "damage_taken": 3574999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 4130000,
+              "damage_taken": 4380000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -25401,7 +25402,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 59,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -25436,10 +25437,10 @@
               "effective_dr": 59
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 71.0,
+          "slot_score": 63.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -25468,7 +25469,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 82.0,
+          "slot_score": 66.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -25509,7 +25510,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -25544,7 +25545,7 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -25576,7 +25577,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 86.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -25617,7 +25618,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 6,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 0
       },
       "stats": {
         "sot_def_slot1": 320000,
@@ -25626,7 +25627,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 85.0,
+          "slot_score": 78.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -25939,11 +25940,11 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 1100000,
+        "post_super_def_slot2": 700000,
         "post_super_def_slot3": 1100000
       },
       "slot_evaluations": {
@@ -25977,28 +25978,28 @@
           "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 85.0,
-          "viable": true,
-          "status": "SURVIVES",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 337500,
-              "status": "SURVIVES",
+              "damage_taken": 737500,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 912499,
+              "damage_taken": 1312499,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1315000,
+              "damage_taken": 1715000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -26006,7 +26007,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 99.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -26585,12 +26586,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 15,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -26630,6 +26631,35 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
+              "damage_taken": 1675000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 15
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 2525000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 15
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 3120000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 15
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
               "damage_taken": 1425000,
               "status": "LETHAL",
               "effective_guard": false,
@@ -26650,35 +26680,6 @@
               "effective_dr": 15
             }
           }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 1025000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 15
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 1875000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 15
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 2470000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 15
-            }
-          }
         }
       }
     },
@@ -26693,12 +26694,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 30,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -26760,28 +26761,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 97.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 1050000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1350000,
+              "damage_taken": 1750000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1840000,
+              "damage_taken": 2240000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
@@ -27231,7 +27232,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 1,
         "dr_percent": 77,
-        "dodge_percent": 50
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 400000,
@@ -27240,7 +27241,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 100.0,
+          "slot_score": 98.0,
           "viable": true,
           "status": "SAFE",
           "simulations": {
@@ -27876,12 +27877,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 30,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -27911,7 +27912,7 @@
               "effective_dr": 30
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -27950,21 +27951,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 912499,
+              "damage_taken": 1312499,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1717499,
+              "damage_taken": 2117499,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2281000,
+              "damage_taken": 2681000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
@@ -28198,11 +28199,11 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 700000,
+        "post_super_def_slot2": 450000,
         "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
@@ -28233,31 +28234,31 @@
               "effective_dr": 50
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 66.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 550000,
-              "status": "VULNERABLE",
+              "damage_taken": 800000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1050000,
+              "damage_taken": 1300000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1400000,
+              "damage_taken": 1650000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -28265,7 +28266,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 84.0,
+          "slot_score": 66.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -28846,12 +28847,12 @@
         "has_intro_cliff": true,
         "cliff_turn": 3,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 35
       },
       "stats": {
         "sot_def_slot1": 280000,
-        "post_super_def_slot2": 1100000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 700000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -28881,31 +28882,31 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 3 turns. Shift to Slot 2/3 before expiration."
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 93.0,
+          "slot_score": 82.0,
           "viable": true,
-          "status": "SURVIVES",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 450000,
-              "status": "SURVIVES",
+              "damage_taken": 650000,
+              "status": "VULNERABLE",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 850000,
+              "damage_taken": 1050000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1130000,
+              "damage_taken": 1330000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
@@ -28913,28 +28914,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 96.0,
+          "slot_score": 70.0,
           "viable": true,
-          "status": "SURVIVES",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 450000,
-              "status": "SURVIVES",
+              "damage_taken": 650000,
+              "status": "VULNERABLE",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 850000,
+              "damage_taken": 1050000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1130000,
+              "damage_taken": 1330000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
@@ -28954,12 +28955,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 50
+        "dodge_percent": 18
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -28989,10 +28990,10 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": null
         },
         "slot_2": {
-          "slot_score": 73.0,
+          "slot_score": 75.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -29021,28 +29022,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 71.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 775000,
+              "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1050000,
+              "damage_taken": 1175000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1330000,
+              "damage_taken": 1455000,
               "status": "LETHAL",
               "effective_guard": true,
               "effective_dr": 0
@@ -29058,7 +29059,7 @@
       "element_name": "Super STR",
       "class": "Super",
       "tags": {
-        "guard_type": "permanent",
+        "guard_type": "turn_limited",
         "has_intro_cliff": true,
         "cliff_turn": 3,
         "dr_percent": 58,
@@ -29071,7 +29072,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 92.0,
+          "slot_score": 82.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -29128,7 +29129,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 98.0,
+          "slot_score": 93.0,
           "viable": true,
           "status": "IMMUNE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -29601,12 +29602,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -29675,21 +29676,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1775000,
+              "damage_taken": 2175000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2924999,
+              "damage_taken": 3324999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3730000,
+              "damage_taken": 4130000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -29709,12 +29710,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -29783,21 +29784,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1775000,
+              "damage_taken": 2175000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2924999,
+              "damage_taken": 3324999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3730000,
+              "damage_taken": 4130000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -30573,12 +30574,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 20,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 600000,
-        "post_super_def_slot3": 900000
+        "post_super_def_slot3": 600000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -30608,7 +30609,7 @@
               "effective_dr": 20
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -30647,21 +30648,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1100000,
+              "damage_taken": 1400000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1900000,
+              "damage_taken": 2200000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2460000,
+              "damage_taken": 2760000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
@@ -31436,12 +31437,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 700000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -31471,7 +31472,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -31510,21 +31511,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1800000,
+              "damage_taken": 2050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2800000,
+              "damage_taken": 3050000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 3500000,
+              "damage_taken": 3750000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 0
@@ -31544,12 +31545,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 10,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 450000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -31579,13 +31580,42 @@
               "effective_dr": 10
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
           "viable": false,
           "status": "LETHAL",
           "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
+          "simulations": {
+            "boss_2_5m": {
+              "enemy_atk": 2500000,
+              "damage_taken": 2137500,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 3172499,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            },
+            "boss_4_2m": {
+              "enemy_atk": 4200000,
+              "damage_taken": 3897000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 10
+            }
+          }
+        },
+        "slot_3": {
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
@@ -31604,35 +31634,6 @@
             "boss_4_2m": {
               "enemy_atk": 4200000,
               "damage_taken": 3647000,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            }
-          }
-        },
-        "slot_3": {
-          "slot_score": 0.0,
-          "viable": false,
-          "status": "LETHAL",
-          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
-          "simulations": {
-            "boss_2_5m": {
-              "enemy_atk": 2500000,
-              "damage_taken": 1487500,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
-              "damage_taken": 2522499,
-              "status": "LETHAL",
-              "effective_guard": false,
-              "effective_dr": 10
-            },
-            "boss_4_2m": {
-              "enemy_atk": 4200000,
-              "damage_taken": 3247000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 10
@@ -32014,7 +32015,7 @@
           "vulnerability_reason": ""
         },
         "slot_2": {
-          "slot_score": 100.0,
+          "slot_score": 98.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -32043,7 +32044,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 98.0,
           "viable": true,
           "status": "SAFE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -32084,7 +32085,7 @@
         "has_intro_cliff": true,
         "cliff_turn": 7,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 280000,
@@ -32119,7 +32120,7 @@
               "effective_dr": 0
             }
           },
-          "vulnerability_reason": "TEMPORARY TANK: Defensive buff expires after 7 turns. Shift to Slot 2/3 before expiration."
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 100.0,
@@ -32299,12 +32300,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 25,
-        "dodge_percent": 70
+        "dodge_percent": 20
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 450000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -32373,21 +32374,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 775000,
+              "damage_taken": 1425000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1525000,
+              "damage_taken": 2175000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2050000,
+              "damage_taken": 2700000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 25
@@ -32731,12 +32732,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 30,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -32766,7 +32767,7 @@
               "effective_dr": 30
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -32798,28 +32799,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 99.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 1050000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1350000,
+              "damage_taken": 1750000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1840000,
+              "damage_taken": 2240000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 30
@@ -33055,7 +33056,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 25,
-        "dodge_percent": 50
+        "dodge_percent": 45
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -33090,7 +33091,7 @@
               "effective_dr": 25
             }
           },
-          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
+          "vulnerability_reason": "LETHAL: Unit has no viable damage reduction, guard, or dodge to survive Slot 1 boss Super Attacks."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -33163,11 +33164,11 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 1100000,
+        "post_super_def_slot2": 700000,
         "post_super_def_slot3": 1100000
       },
       "slot_evaluations": {
@@ -33198,31 +33199,31 @@
               "effective_dr": 50
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 85.0,
-          "viable": true,
-          "status": "SURVIVES",
-          "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in Slot 2.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 337500,
-              "status": "SURVIVES",
+              "damage_taken": 737500,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 912499,
+              "damage_taken": 1312499,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1315000,
+              "damage_taken": 1715000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -33230,7 +33231,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 92.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -33487,12 +33488,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 1100000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 700000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -33525,28 +33526,28 @@
           "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 86.0,
+          "slot_score": 79.0,
           "viable": true,
-          "status": "SAFE",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
-              "status": "SAFE",
+              "damage_taken": 550000,
+              "status": "VULNERABLE",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 1050000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1000000,
+              "damage_taken": 1400000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -33554,28 +33555,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 96.0,
+          "slot_score": 80.0,
           "viable": true,
-          "status": "SAFE",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 150000,
-              "status": "SAFE",
+              "damage_taken": 550000,
+              "status": "VULNERABLE",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 650000,
-              "status": "VULNERABLE",
+              "damage_taken": 1050000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1000000,
+              "damage_taken": 1400000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 50
@@ -33811,7 +33812,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 400000,
@@ -33820,7 +33821,7 @@
       },
       "slot_evaluations": {
         "slot_1": {
-          "slot_score": 97.0,
+          "slot_score": 95.0,
           "viable": true,
           "status": "SURVIVES",
           "simulations": {
@@ -34997,12 +34998,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 60,
-        "dodge_percent": 70
+        "dodge_percent": 30
       },
       "stats": {
         "sot_def_slot1": 250000,
-        "post_super_def_slot2": 1100000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot2": 700000,
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -35032,31 +35033,31 @@
               "effective_dr": 60
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 92.0,
+          "slot_score": 81.0,
           "viable": true,
-          "status": "SAFE",
+          "status": "SURVIVES",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 50000,
-              "status": "SAFE",
+              "damage_taken": 450000,
+              "status": "SURVIVES",
               "effective_guard": false,
               "effective_dr": 60
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 510000,
-              "status": "VULNERABLE",
+              "damage_taken": 910000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 60
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 832000,
+              "damage_taken": 1232000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 60
@@ -35064,28 +35065,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 84.0,
           "viable": true,
-          "status": "SAFE",
+          "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 50000,
-              "status": "SAFE",
+              "damage_taken": 450000,
+              "status": "SURVIVES",
               "effective_guard": false,
               "effective_dr": 60
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 510000,
-              "status": "VULNERABLE",
+              "damage_taken": 910000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 60
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 832000,
+              "damage_taken": 1232000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 60
@@ -35213,12 +35214,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 900000,
-        "post_super_def_slot3": 1500000
+        "post_super_def_slot3": 900000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -35248,7 +35249,7 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -35280,28 +35281,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 93.0,
-          "viable": true,
-          "status": "SAFE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 225000,
-              "status": "SAFE",
+              "damage_taken": 825000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 914999,
+              "damage_taken": 1514999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1398000,
+              "damage_taken": 1998000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -35321,7 +35322,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 50,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -35356,7 +35357,7 @@
               "effective_dr": 50
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -35388,7 +35389,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 92.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
@@ -36401,12 +36402,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 20,
-        "dodge_percent": 30
+        "dodge_percent": 20
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 450000,
-        "post_super_def_slot3": 450000
+        "post_super_def_slot3": 300000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -36475,21 +36476,21 @@
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 1550000,
+              "damage_taken": 1700000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 2350000,
+              "damage_taken": 2500000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 2910000,
+              "damage_taken": 3060000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 20
@@ -36617,12 +36618,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 40
       },
       "stats": {
         "sot_def_slot1": 300000,
         "post_super_def_slot2": 900000,
-        "post_super_def_slot3": 1500000
+        "post_super_def_slot3": 900000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -36652,10 +36653,10 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
-          "slot_score": 80.0,
+          "slot_score": 69.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -36684,28 +36685,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 79.0,
           "viable": true,
-          "status": "IMMUNE",
+          "status": "VULNERABLE",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 0,
-              "status": "IMMUNE",
-              "effective_guard": false,
-              "effective_dr": 40
-            },
-            "boss_3_5m": {
-              "enemy_atk": 3500000,
               "damage_taken": 600000,
               "status": "VULNERABLE",
               "effective_guard": false,
               "effective_dr": 40
             },
+            "boss_3_5m": {
+              "enemy_atk": 3500000,
+              "damage_taken": 1200000,
+              "status": "LETHAL",
+              "effective_guard": false,
+              "effective_dr": 40
+            },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1020000,
+              "damage_taken": 1620000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -36725,12 +36726,12 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 40,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
         "post_super_def_slot2": 700000,
-        "post_super_def_slot3": 1100000
+        "post_super_def_slot3": 700000
       },
       "slot_evaluations": {
         "slot_1": {
@@ -36760,7 +36761,7 @@
               "effective_dr": 40
             }
           },
-          "vulnerability_reason": null
+          "vulnerability_reason": "UNSTABLE: High vulnerability in Slot 1 before attacking."
         },
         "slot_2": {
           "slot_score": 0.0,
@@ -36792,28 +36793,28 @@
           }
         },
         "slot_3": {
-          "slot_score": 92.0,
-          "viable": true,
-          "status": "VULNERABLE",
-          "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
+          "slot_score": 0.0,
+          "viable": false,
+          "status": "LETHAL",
+          "tactical_role": "Unviable: Cannot withstand boss Super Attacks in third slot.",
           "simulations": {
             "boss_2_5m": {
               "enemy_atk": 2500000,
-              "damage_taken": 625000,
-              "status": "VULNERABLE",
+              "damage_taken": 1025000,
+              "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_3_5m": {
               "enemy_atk": 3500000,
-              "damage_taken": 1314999,
+              "damage_taken": 1714999,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
             },
             "boss_4_2m": {
               "enemy_atk": 4200000,
-              "damage_taken": 1798000,
+              "damage_taken": 2198000,
               "status": "LETHAL",
               "effective_guard": false,
               "effective_dr": 40
@@ -37911,7 +37912,7 @@
         "has_intro_cliff": false,
         "cliff_turn": null,
         "dr_percent": 0,
-        "dodge_percent": 70
+        "dodge_percent": 50
       },
       "stats": {
         "sot_def_slot1": 250000,
@@ -37949,7 +37950,7 @@
           "vulnerability_reason": null
         },
         "slot_2": {
-          "slot_score": 77.0,
+          "slot_score": 69.0,
           "viable": true,
           "status": "VULNERABLE",
           "tactical_role": "Viable Slot 2 Partner: Attacks before receiving hits, building post-super defense.",
@@ -37978,7 +37979,7 @@
           }
         },
         "slot_3": {
-          "slot_score": 100.0,
+          "slot_score": 88.0,
           "viable": true,
           "status": "SURVIVES",
           "tactical_role": "Viable Floater: Can safely absorb attacks in third slot while rotating out.",
