@@ -150,6 +150,7 @@ def save_box(
                             if "scanned_at" in orig:
                                 ec["scanned_at"] = orig["scanned_at"]
                             ec.setdefault("leader_skill", orig.get("leader_skill", ""))
+                            ec.setdefault("super_attack", orig.get("super_attack", ""))
                             ec.setdefault("categories", orig.get("categories", []))
                             for k in (
                                 "leader_spec",
@@ -160,6 +161,7 @@ def save_box(
                                 "links",
                                 "categories",
                                 "leader_skill",
+                                "super_attack",
                                 "best_in_box_partners",
                             ):
                                 if k not in ec and k in orig:
@@ -174,6 +176,7 @@ def save_box(
             c.setdefault("title", c.get("subname", ""))
             c.setdefault("rainbow", c.get("is_rainbow", False))
             c.setdefault("leader_skill", "")
+            c.setdefault("super_attack", "")
             c.setdefault("categories", [])
 
     total_instances = sum(int(c.get("copies", 1)) for c in scanned_cards.values())

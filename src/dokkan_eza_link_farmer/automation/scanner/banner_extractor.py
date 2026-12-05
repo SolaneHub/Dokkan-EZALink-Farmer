@@ -30,7 +30,6 @@ def preprocess_text_banner(banner_bgr: np.ndarray | None) -> np.ndarray | None:
     """
     if (
         banner_bgr is None
-        or not isinstance(banner_bgr, np.ndarray)
         or banner_bgr.size == 0
         or len(banner_bgr.shape) != 3
         or banner_bgr.shape[2] != 3
@@ -106,8 +105,10 @@ class BannerExtractor:
 
         try:
             results, _ = self.ocr(banner)
-            if not results and cleaned is not None:
-                results, _ = self.ocr(cleaned)
+            if not results:
+                cleaned_img: Any = cleaned
+                if cleaned_img is not None:
+                    results, _ = self.ocr(cleaned_img)
             if not results:
                 return [], []
 
@@ -139,12 +140,12 @@ class BannerExtractor:
                     else:
                         name_tokens.append((min_x, cleaned_tok))
 
-            sub_tokens.sort(key=lambda t: t[0])
-            name_tokens.sort(key=lambda t: t[0])
-            return sub_tokens, name_tokens
         except Exception as exc:
             logger.debug(f"Banner OCR error: {exc}")
             return [], []
+        sub_tokens.sort(key=lambda t: t[0])
+        name_tokens.sort(key=lambda t: t[0])
+        return sub_tokens, name_tokens
 
     def extract_banner_text(self, screen_img: np.ndarray | None) -> str:
         """Crops rotated text banner, strips growth button, runs OCR and returns full title string."""

@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
 from dokkan_eza_link_farmer.ai.card_models import snap_potential_percentage
+from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
 from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import detect_rainbow_star
-from dokkan_eza_link_farmer.automation.scanner.session_context import ScanSessionContext
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import numpy as np
+
+    from dokkan_eza_link_farmer.automation.scanner.session_context import ScanSessionContext
 
 logger = logging.getLogger(__name__)
 
@@ -68,25 +72,17 @@ def register_card(
     if is_rainbow and potential_percent == 0:
         potential_percent = 100
 
+    cat_has_eza, cat_has_seza = infer_eza_seza_flags(cat_card)
+    cand_has_eza, cand_has_seza = infer_eza_seza_flags(cand)
     if is_eza is None:
-        has_eza_data = bool(
-            cat_card.get("eza_leader_skill")
-            or cat_card.get("passive_skills_rows_eza")
-            or cat_card.get("eza_leader_skill_set_id")
-            or cand.get("has_eza")
-        )
-        has_seza_data = bool(
-            cat_card.get("eza_passive_skill_description_pre")
-            or cat_card.get("passive_skills_rows_eza_pre")
-            or cat_card.get("eza_leader_skill_set_id_pre")
-            or cand.get("has_seza")
-        )
-        is_seza = has_seza_data
-        is_eza = has_eza_data or is_seza
+        is_seza = cat_has_seza or cand_has_seza
+        is_eza = cat_has_eza or cand_has_eza or is_seza
     else:
-        is_seza = bool(cand.get("has_seza") or cat_card.get("eza_leader_skill_set_id_pre"))
+        is_seza = cat_has_seza or cand_has_seza
+        if is_seza or cat_has_eza:
+            is_eza = True
 
-    prev_pos = ctx.recently_scanned_positions.get(cid)
+    prev_pos: Any = ctx.recently_scanned_positions.get(cid)
     if prev_pos is not None:
         if isinstance(prev_pos, (tuple, list)):
             if len(prev_pos) >= 2:
@@ -169,8 +165,9 @@ def register_card(
             )
             return False
         ctx.scanned_cards[cid]["copies"] = ctx.scanned_cards[cid].get("copies", 1) + 1
-        if potential_percent is not None:
-            snapped_pct = snap_potential_percentage(potential_percent)
+        raw_potential: Any = potential_percent
+        if raw_potential is not None:
+            snapped_pct = snap_potential_percentage(int(raw_potential))
             if snapped_pct > ctx.scanned_cards[cid].get("potential_percent", 0):
                 ctx.scanned_cards[cid]["potential_percent"] = snapped_pct
                 ctx.scanned_cards[cid]["hidden_potential"] = snapped_pct

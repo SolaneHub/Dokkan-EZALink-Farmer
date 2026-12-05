@@ -99,7 +99,7 @@ def detect_current_card_detail_page(screen_img: np.ndarray | None) -> int:
     Detects which page (1 to 5) of the Character Details card info is active.
     Checks the 5 pagination dots at the bottom. An active dot is highlighted orange.
     """
-    if screen_img is None or not isinstance(screen_img, np.ndarray) or screen_img.size == 0:
+    if screen_img is None or screen_img.size == 0:
         return 1
     h, w = screen_img.shape[:2]
     aspect = h / float(w)
@@ -173,11 +173,7 @@ def detect_rainbow_star(screen_or_crop: np.ndarray | None) -> bool:
     Detects if the card has 100% Hidden Potential rainbow star in thumbnail crop
     or full screen Character Details view.
     """
-    if (
-        screen_or_crop is None
-        or not isinstance(screen_or_crop, np.ndarray)
-        or screen_or_crop.size == 0
-    ):
+    if screen_or_crop is None or screen_or_crop.size == 0:
         return False
     h, w = screen_or_crop.shape[:2]
     if h > 500:
@@ -211,12 +207,7 @@ class DetailEvaluator:
         Extracts Class ('SUPER' / 'EXTREME') and Element ('AGL' / 'TEQ' / 'INT' / 'STR' / 'PHY')
         from the badge ROI in upper left.
         """
-        if (
-            self.ocr is None
-            or screen_img is None
-            or not isinstance(screen_img, np.ndarray)
-            or screen_img.size == 0
-        ):
+        if self.ocr is None or screen_img is None or screen_img.size == 0:
             return None, None
 
         h, w = screen_img.shape[:2]
@@ -258,12 +249,7 @@ class DetailEvaluator:
         Extracts Level and SA Level from character details screen.
         Returns: (is_eza, is_seza, current_level, max_level)
         """
-        if (
-            self.ocr is None
-            or screen_img is None
-            or not isinstance(screen_img, np.ndarray)
-            or screen_img.size == 0
-        ):
+        if self.ocr is None or screen_img is None or screen_img.size == 0:
             return False, False, 0, 0
 
         h, w = screen_img.shape[:2]
@@ -322,7 +308,7 @@ class DetailEvaluator:
         First attempts OCR on Screen 3 ('Activation XX%'), and falls back to
         top thumbnail star detection if Screen 3 text is not present.
         """
-        if screen_img is None or not isinstance(screen_img, np.ndarray) or screen_img.size == 0:
+        if screen_img is None or screen_img.size == 0:
             return False, 0
 
         h, w = screen_img.shape[:2]
@@ -413,7 +399,7 @@ def save_diagnostic_crops(
     prefix: str = "card",
 ) -> None:
     """Saves full screen, banner, and level crops to disk for post-mortem debugging."""
-    if screen_img is None or not isinstance(screen_img, np.ndarray) or screen_img.size == 0:
+    if screen_img is None or screen_img.size == 0:
         return
     import os
     import time
@@ -464,11 +450,19 @@ def scan_detail_screen(
     if getattr(task, "adb", None) is not None:
         screen_img = ensure_detail_page_3(task.adb, screen_img, log_fn=task.log)
 
-    text_f1 = task._extract_banner_text(screen_img)
-    card_class, card_elem = task._extract_element_badge(screen_img)
-    cand, score = task._match_card_candidate(
-        text_f1, detected_class=card_class, detected_elem=card_elem
-    )
+    extract_banner = task.extract_banner_text
+    extract_badge = task.extract_element_badge
+    match_cand = task.match_card_candidate
+    stitch_txt = task.stitch_marquee_text
+    extract_lv = task.extract_level_and_sa
+    extract_pot = task.extract_potential_and_rainbow
+    ocr_engine = getattr(task, "ocr_engine", None)
+    if ocr_engine is None:
+        ocr_engine = getattr(task, "_ocr", None)
+
+    text_f1 = extract_banner(screen_img)
+    card_class, card_elem = extract_badge(screen_img)
+    cand, score = match_cand(text_f1, detected_class=card_class, detected_elem=card_elem)
     if score < 0.85:
         task.log(
             f"  [MARQUEE] Low confidence ({score:.2f} < 0.85) on '{text_f1}' (class: {card_class}, elem: {card_elem}). "
@@ -476,9 +470,9 @@ def scan_detail_screen(
         )
         time.sleep(1.0)
         frame2 = task.adb.screencap() if task.adb else None
-        text_f2 = task._extract_banner_text(frame2) if frame2 is not None else ""
-        stitched_text = task._stitch_marquee_text(text_f1, text_f2)
-        cand2, score2 = task._match_card_candidate(
+        text_f2 = extract_banner(frame2) if frame2 is not None else ""
+        stitched_text = stitch_txt(text_f1, text_f2)
+        cand2, score2 = match_cand(
             stitched_text, detected_class=card_class, detected_elem=card_elem
         )
         if score2 > score:
@@ -497,10 +491,10 @@ def scan_detail_screen(
             save_diagnostic_crops(screen_img, output_dir=diag_dir, prefix=f"low_conf_{score:.2f}")
 
     rarity = cand.get("rarity", 4) if cand else 4
-    is_eza, is_seza, curr_lv, max_lv = task._extract_level_and_sa(screen_img, rarity=rarity)
+    is_eza, _is_seza, _curr_lv, _max_lv = extract_lv(screen_img, rarity=rarity)
 
     curr_sa, max_sa = 1, 10
-    if screen_img is not None and getattr(screen_img, "size", 0) > 0 and task._ocr is not None:
+    if getattr(screen_img, "size", 0) > 0 and ocr_engine is not None:
         h_s, w_s = screen_img.shape[:2]
         aspect_s = h_s / float(w_s)
         sa_y = get_sa_crop_y(aspect_s)
@@ -510,7 +504,7 @@ def scan_detail_screen(
         ]
         if scrop.size > 0:
             try:
-                res_sa, _ = task._ocr(scrop)
+                res_sa, _ = ocr_engine(scrop)
                 if res_sa:
                     sa_text = " ".join([str(it[1]) for it in res_sa if it and len(it) > 1])
                     m = re.search(r"(\d+)\s*/\s*(\d+)", sa_text)
@@ -519,9 +513,7 @@ def scan_detail_screen(
             except Exception:
                 pass
 
-    is_rainbow, pot_pct = task._extract_potential_and_rainbow(
-        screen_img, curr_sa=curr_sa, max_sa=max_sa
-    )
+    is_rainbow, pot_pct = extract_pot(screen_img, curr_sa=curr_sa, max_sa=max_sa)
     return cand, score, is_rainbow, is_eza, pot_pct
 
 
@@ -531,39 +523,39 @@ _extract_level_and_sa = extract_level_and_sa
 _extract_potential_and_rainbow = extract_potential_and_rainbow
 
 __all__ = [
-    "CANONICAL_POTENTIAL_PERCENTAGES",
+    "ARROW_LEFT_RATIO",
+    "ARROW_RIGHT_RATIO",
     "BADGE_CROP_X",
     "BADGE_CROP_Y",
-    "DetailEvaluator",
+    "CANONICAL_POTENTIAL_PERCENTAGES",
+    "DOTS_Y_RATIO",
+    "DOT_X_RATIOS",
     "LEVEL_CROP_X",
     "LEVEL_CROP_Y",
     "POTENTIAL_CROP_X",
     "POTENTIAL_CROP_Y",
     "POTENTIAL_PAGE3_CROP_X",
     "POTENTIAL_PAGE3_CROP_Y",
-    "DOTS_Y_RATIO",
-    "DOT_X_RATIOS",
-    "ARROW_LEFT_RATIO",
-    "ARROW_RIGHT_RATIO",
-    "get_badge_crop_y",
-    "get_level_crop_y",
-    "get_sa_crop_y",
-    "get_potential_page3_crop_y",
-    "get_detail_dots_y_ratio",
-    "get_detail_arrow_r_coords",
-    "get_detail_arrow_l_coords",
-    "detect_current_card_detail_page",
-    "ensure_detail_page_3",
     "SA_CROP_X",
     "SA_CROP_Y",
+    "DetailEvaluator",
     "_detect_rainbow_star",
     "_extract_element_badge",
     "_extract_level_and_sa",
     "_extract_potential_and_rainbow",
+    "detect_current_card_detail_page",
     "detect_rainbow_star",
+    "ensure_detail_page_3",
     "extract_element_badge",
     "extract_level_and_sa",
     "extract_potential_and_rainbow",
+    "get_badge_crop_y",
+    "get_detail_arrow_l_coords",
+    "get_detail_arrow_r_coords",
+    "get_detail_dots_y_ratio",
+    "get_level_crop_y",
+    "get_potential_page3_crop_y",
+    "get_sa_crop_y",
     "save_diagnostic_crops",
     "scan_detail_screen",
     "snap_potential_percentage",

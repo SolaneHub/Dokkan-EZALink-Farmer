@@ -3,11 +3,8 @@ from __future__ import annotations
 import logging
 import os
 import time
-from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from dokkan_eza_link_farmer.ai.art_variants import (
     discover_art_variants_from_catalog,
@@ -46,31 +43,36 @@ from dokkan_eza_link_farmer.automation.scanner import (
 )
 from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import numpy as np
+
+    from dokkan_eza_link_farmer.automation.vision import Vision
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BOX_SCAN_LOG_PATH = AppPaths.get_box_scan_log_path()
 _DEFAULT_IMPORT_LOG_PATH = DEFAULT_BOX_SCAN_LOG_PATH
 _normalize_title = normalize_title
-_SHARED_OCR: Any = None
+_ocr_cache: dict[str, Any] = {}
 
 
 def get_shared_ocr() -> Any:
     """Returns a shared, cached RapidOCR engine instance to prevent thread pool leaks."""
-    global _SHARED_OCR
-    if _SHARED_OCR is None:
+    if _ocr_cache.get("instance") is None:
         try:
             from rapidocr_onnxruntime import RapidOCR
 
-            _SHARED_OCR = RapidOCR()
+            _ocr_cache["instance"] = RapidOCR()
             logger.info("RapidOCR engine initialized successfully.")
-        except Exception as e:
-            logger.error("Failed to initialize RapidOCR engine: %s", e)
-    return _SHARED_OCR
+        except Exception:
+            logger.exception("Failed to initialize RapidOCR engine")
+    return _ocr_cache.get("instance")
 
 
 class BoxScannerTask(BaseTask):
@@ -80,8 +82,8 @@ class BoxScannerTask(BaseTask):
     and builds config/box.json with swipe_page and grid_slot coordinates.
     """
 
-    COL_RATIOS = [0.102, 0.301, 0.500, 0.699, 0.898]
-    ROW_RATIOS = [0.252, 0.3575, 0.463, 0.568, 0.674]
+    COL_RATIOS: ClassVar[list[float]] = [0.102, 0.301, 0.500, 0.699, 0.898]
+    ROW_RATIOS: ClassVar[list[float]] = [0.252, 0.3575, 0.463, 0.568, 0.674]
     BACK_BUTTON_RATIO = (0.139, 0.858)
     TITLE_CROP_Y = (0.058, 0.375)
     TITLE_CROP_X = (0.777, 0.926)
@@ -115,7 +117,7 @@ class BoxScannerTask(BaseTask):
         max_cards_to_scan: int | None = None,
         log_file: str | None = None,
         fresh_scan: bool = False,
-    ):
+    ) -> None:
         super().__init__(adb, vision, config, on_status, on_run_complete)
         self.fresh_scan = fresh_scan or bool(config.get("fresh_scan", False))
         self.dokkandb = dokkandb or DokkanDBClient()
@@ -158,12 +160,24 @@ class BoxScannerTask(BaseTask):
             logger.info("⚡ Fresh scan enabled: existing box discarded, scanning from scratch.")
 
     @property
+    def id_index(self) -> dict[int, dict[str, Any]]:
+        return self.session_ctx.catalog_index
+
+    @id_index.setter
+    def id_index(self, val: dict[int, dict[str, Any]]) -> None:
+        self.session_ctx.catalog_index = val
+
+    @property
+    def catalog(self) -> list[dict[str, Any]]:
+        return self._catalog
+
+    @property
     def _id_index(self) -> dict[int, dict[str, Any]]:
         return self.session_ctx.catalog_index
 
     @_id_index.setter
     def _id_index(self, val: dict[int, dict[str, Any]]) -> None:
-        self.session_ctx.catalog_index = val if val is not None else {}
+        self.session_ctx.catalog_index = val
 
     @property
     def scanned_cards(self) -> dict[int, dict[str, Any]]:
@@ -171,7 +185,7 @@ class BoxScannerTask(BaseTask):
 
     @scanned_cards.setter
     def scanned_cards(self, val: dict[int, dict[str, Any]]) -> None:
-        self.session_ctx.scanned_cards = val if val is not None else {}
+        self.session_ctx.scanned_cards = val
 
     @property
     def _session_seen_ids(self) -> set[int]:
@@ -179,7 +193,7 @@ class BoxScannerTask(BaseTask):
 
     @_session_seen_ids.setter
     def _session_seen_ids(self, val: set[int]) -> None:
-        self.session_ctx.seen_ids = val if val is not None else set()
+        self.session_ctx.seen_ids = val
 
     @property
     def _recently_scanned_positions(self) -> dict[int, tuple[float, float]]:
@@ -187,7 +201,7 @@ class BoxScannerTask(BaseTask):
 
     @_recently_scanned_positions.setter
     def _recently_scanned_positions(self, val: dict[int, tuple[float, float]]) -> None:
-        self.session_ctx.recently_scanned_positions = val if val is not None else {}
+        self.session_ctx.recently_scanned_positions = val
 
     @property
     def _last_registered_card_id(self) -> int | None:
@@ -259,6 +273,12 @@ class BoxScannerTask(BaseTask):
     def ensure_box_filters(self) -> bool:
         return verify_and_enforce_filters(self)
 
+    def init_catalog(self) -> None:
+        self._init_catalog()
+
+    def is_card_details_screen(self, screen_img: np.ndarray | None) -> bool:
+        return self._is_card_details_screen(screen_img)
+
     def _init_catalog(self) -> None:
         self.log("Fetching card database catalog from DokkanDB...")
         if self.syncer:
@@ -271,19 +291,19 @@ class BoxScannerTask(BaseTask):
         self.log(f"Indexed {len(self._catalog)} cards from DokkanDB catalog.")
         discover_art_variants_from_catalog(self._catalog)
         matcher = CatalogMatcher(self._catalog)
-        self._id_index = matcher._id_index
+        self._id_index = matcher.id_index
         self.session_ctx.catalog_index = self._id_index
-        for norm, cands in matcher._subname_index.items():
+        for norm, cands in matcher.subname_index.items():
             if cands:
                 self._subname_index[norm] = list(cands)
 
     def _match_card_by_text(self, recognized_text: str) -> dict[str, Any] | None:
         matcher = CatalogMatcher()
-        matcher._subname_index = {
+        matcher.subname_index = {
             k: list(v) if isinstance(v, (list, set)) else [v]
             for k, v in self._subname_index.items()
         }
-        matcher._id_index = self._id_index
+        matcher.id_index = self._id_index
         return matcher.match_card_by_text(recognized_text)
 
     def _match_card_candidate(
@@ -294,11 +314,11 @@ class BoxScannerTask(BaseTask):
         detected_rarity: int | None = None,
     ) -> tuple[dict[str, Any] | None, float]:
         matcher = CatalogMatcher()
-        matcher._subname_index = {
+        matcher.subname_index = {
             k: list(v) if isinstance(v, (list, set)) else [v]
             for k, v in self._subname_index.items()
         }
-        matcher._id_index = self._id_index
+        matcher.id_index = self._id_index
         return match_card_candidate(
             matcher,
             recognized_text,
@@ -314,7 +334,7 @@ class BoxScannerTask(BaseTask):
             screen_img, ocr=self._ocr, crop_y=self.TITLE_CROP_Y, crop_x=self.TITLE_CROP_X
         )
 
-    def _is_card_details_screen(self, screen_img: np.ndarray) -> bool:
+    def _is_card_details_screen(self, screen_img: np.ndarray | None) -> bool:
         return is_card_details_screen(screen_img, ocr=self._ocr)
 
     def _detect_rainbow_star(self, screen_or_crop: np.ndarray) -> bool:
@@ -339,6 +359,44 @@ class BoxScannerTask(BaseTask):
         return extract_potential_and_rainbow(
             screen_img, ocr=self._ocr, curr_sa=curr_sa, max_sa=max_sa
         )
+
+    @property
+    def ocr_engine(self) -> Any:
+        return self._ocr
+
+    def match_card_candidate(
+        self,
+        recognized_text: str,
+        detected_class: str | None = None,
+        detected_elem: str | None = None,
+        detected_rarity: int | None = None,
+    ) -> tuple[dict[str, Any] | None, float]:
+        return self._match_card_candidate(
+            recognized_text,
+            detected_class=detected_class,
+            detected_elem=detected_elem,
+            detected_rarity=detected_rarity,
+        )
+
+    def extract_banner_text(self, screen_img: np.ndarray | None) -> str:
+        return self._extract_banner_text(screen_img)
+
+    def extract_element_badge(self, screen_img: np.ndarray | None) -> tuple[str | None, str | None]:
+        return self._extract_element_badge(screen_img)
+
+    def extract_level_and_sa(
+        self, screen_img: np.ndarray | None, rarity: int = 4
+    ) -> tuple[bool, bool, int, int]:
+        return self._extract_level_and_sa(screen_img, rarity=rarity)
+
+    def extract_potential_and_rainbow(
+        self, screen_img: np.ndarray | None, curr_sa: int = 10, max_sa: int = 10
+    ) -> tuple[bool, int]:
+        return self._extract_potential_and_rainbow(screen_img, curr_sa=curr_sa, max_sa=max_sa)
+
+    @staticmethod
+    def stitch_marquee_text(text_f1: str | None, text_f2: str | None) -> str:
+        return stitch_marquee_text(text_f1, text_f2)
 
     @staticmethod
     def _stitch_marquee_text(text_f1: str | None, text_f2: str | None) -> str:
@@ -390,9 +448,7 @@ class BoxScannerTask(BaseTask):
         )
         logger.info(f"Log destination: {self.log_file}")
         logger.info(f"Box output target: {self.output_file}")
-        logger.info(
-            f"Max cards to scan: {self.max_cards_to_scan if self.max_cards_to_scan else 'unlimited'}"
-        )
+        logger.info(f"Max cards to scan: {self.max_cards_to_scan or 'unlimited'}")
         logger.info(f"Fresh scan (from scratch): {self.fresh_scan}")
         logger.info(f"Include SSR: {self.include_ssr}")
         logger.info("=" * 70)
@@ -440,8 +496,6 @@ class BoxScannerTask(BaseTask):
             # Ensure Character Details Screen 3 (Hidden Potential Activation % view) is active starting from the first card
             current_screen = ensure_detail_page_3(self.adb, current_screen, log_fn=self.log)
 
-            if self.session_ctx.scanned_cards is None:
-                self.session_ctx.scanned_cards = {}
             self.session_ctx.seen_ids.clear()
             self.session_ctx.recently_scanned_positions.clear()
             self.session_ctx.last_registered_card_id = None
@@ -487,15 +541,14 @@ class BoxScannerTask(BaseTask):
                         first_scanned_card_id = card_id
                     scanned_count += 1
                     consecutive_seen_skips = 0
-                else:
-                    if card_id and self.session_ctx.is_card_seen(card_id):
-                        consecutive_seen_skips += 1
-                        if consecutive_seen_skips >= 4 and scanned_count >= 15:
-                            self.log(
-                                f"Detected {consecutive_seen_skips} consecutive already-seen cards. "
-                                f"Character box completed a full cycle ({scanned_count} cards scanned). End of box reached."
-                            )
-                            break
+                elif card_id and self.session_ctx.is_card_seen(card_id):
+                    consecutive_seen_skips += 1
+                    if consecutive_seen_skips >= 4 and scanned_count >= 15:
+                        self.log(
+                            f"Detected {consecutive_seen_skips} consecutive already-seen cards. "
+                            f"Character box completed a full cycle ({scanned_count} cards scanned). End of box reached."
+                        )
+                        break
 
                 if self.max_cards_to_scan and scanned_count >= self.max_cards_to_scan:
                     self.log(f"Reached target scan limit of {self.max_cards_to_scan} cards.")
@@ -522,7 +575,7 @@ class BoxScannerTask(BaseTask):
                 f"✅ Box Scan Completed! Stored {total_instances} total cards ({len(self.scanned_cards)} unique) in '{self.output_file}'."
             )
         except Exception as exc:
-            logger.exception(f"Unhandled exception during box scanning: {exc}")
+            logger.exception("Unhandled exception during box scanning")
             self.log(f"❌ Box scan interrupted by error: {exc}")
             raise
         finally:

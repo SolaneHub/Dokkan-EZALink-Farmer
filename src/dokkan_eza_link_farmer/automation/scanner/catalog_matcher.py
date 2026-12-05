@@ -13,6 +13,7 @@ from dokkan_eza_link_farmer.ai.art_variants import (
     discover_art_variants_from_catalog,
     is_art_variant,
 )
+from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,22 @@ class CatalogMatcher:
         if catalog:
             self.load_catalog(catalog)
 
+    @property
+    def id_index(self) -> dict[int, dict[str, Any]]:
+        return self._id_index
+
+    @id_index.setter
+    def id_index(self, val: dict[int, dict[str, Any]]) -> None:
+        self._id_index = val
+
+    @property
+    def subname_index(self) -> dict[str, list[dict[str, Any]]]:
+        return self._subname_index
+
+    @subname_index.setter
+    def subname_index(self, val: dict[str, list[dict[str, Any]]]) -> None:
+        self._subname_index = val
+
     def load_catalog(self, catalog: list[dict[str, Any]]) -> None:
         """Loads and indexes DokkanDB cards catalog by subname and ID."""
         self._catalog.clear()
@@ -74,19 +91,9 @@ class CatalogMatcher:
             return
         cid_int = int(cid)
 
-        has_eza = bool(
-            card.get("has_eza")
-            or card.get("eza_leader_skill_set_id")
-            or card.get("eza_leader_skill")
-            or card.get("passive_skills_rows_eza")
-            or (parent_card and parent_card.get("has_eza"))
-        )
-        has_seza = bool(
-            card.get("has_seza")
-            or card.get("eza_leader_skill_set_id_pre")
-            or card.get("eza_passive_skill_description_pre")
-            or (parent_card and parent_card.get("has_seza"))
-        )
+        card_has_eza, card_has_seza = infer_eza_seza_flags(card)
+        has_eza = bool(card_has_eza or (parent_card and parent_card.get("has_eza")))
+        has_seza = bool(card_has_seza or (parent_card and parent_card.get("has_seza")))
 
         card_entry = dict(card)
         card_entry["has_eza"] = has_eza
@@ -319,8 +326,8 @@ _normalize_title = normalize_title
 __all__ = [
     "CatalogMatcher",
     "_index_single_card",
-    "_match_card_candidate",
     "_match_card_by_text",
+    "_match_card_candidate",
     "_normalize_title",
     "get_card_release_timestamp",
     "index_single_card",

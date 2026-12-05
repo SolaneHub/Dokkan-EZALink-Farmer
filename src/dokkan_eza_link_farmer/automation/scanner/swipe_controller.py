@@ -29,15 +29,7 @@ def compute_screen_diff(
     roi: tuple[int, int, int, int] | None = None,
 ) -> float:
     """Computes mean absolute pixel difference between two screens to detect lack of motion."""
-    if (
-        img1 is None
-        or img2 is None
-        or not isinstance(img1, np.ndarray)
-        or not isinstance(img2, np.ndarray)
-        or img1.shape != img2.shape
-        or img1.size == 0
-        or img2.size == 0
-    ):
+    if img1 is None or img2 is None or img1.shape != img2.shape or img1.size == 0 or img2.size == 0:
         return 999.0
     if roi:
         y1, y2, x1, x2 = roi
@@ -50,12 +42,7 @@ def compute_screen_diff(
 
 def read_counter_total_cards(screen_img: np.ndarray | None, ocr: Any = None) -> int | None:
     """OCR extracts target total card count from Character List counter ROI (e.g. '895/2000' -> 895)."""
-    if (
-        ocr is None
-        or screen_img is None
-        or not isinstance(screen_img, np.ndarray)
-        or screen_img.size == 0
-    ):
+    if ocr is None or screen_img is None or screen_img.size == 0:
         return None
     h, w = screen_img.shape[:2]
     aspect = h / float(w)
@@ -80,7 +67,7 @@ def read_counter_total_cards(screen_img: np.ndarray | None, ocr: Any = None) -> 
 
 def is_card_details_screen(screen_img: np.ndarray | None, ocr: Any = None) -> bool:
     """Determines if the device is showing a Character Details view."""
-    if screen_img is None or not isinstance(screen_img, np.ndarray) or screen_img.size == 0:
+    if screen_img is None or screen_img.size == 0:
         return False
     h, w = screen_img.shape[:2]
     aspect = h / float(w)
@@ -114,7 +101,7 @@ def is_card_details_screen(screen_img: np.ndarray | None, ocr: Any = None) -> bo
 
 def is_right_arrow_visible(screen_img: np.ndarray | None) -> bool:
     """Checks if the right navigation chevron (>) is currently visible on the right edge."""
-    if screen_img is None or not isinstance(screen_img, np.ndarray) or screen_img.size == 0:
+    if screen_img is None or screen_img.size == 0:
         return False
     h, w = screen_img.shape[:2]
     roi = screen_img[
@@ -169,11 +156,13 @@ def advance_to_next_card(
             diff_art = compute_screen_diff(sc, next_screen, roi=art_roi)
             diff_stat = compute_screen_diff(sc, next_screen, roi=stat_roi)
 
-        t_next = task._extract_banner_text(next_screen)
-        c_next, e_next = task._extract_element_badge(next_screen)
-        cand_next, _ = task._match_card_candidate(
-            t_next, detected_class=c_next, detected_elem=e_next
-        )
+        extract_banner = task.extract_banner_text
+        extract_badge = task.extract_element_badge
+        match_cand = task.match_card_candidate
+
+        t_next = extract_banner(next_screen)
+        c_next, e_next = extract_badge(next_screen)
+        cand_next, _ = match_cand(t_next, detected_class=c_next, detected_elem=e_next)
         next_cid = int(cand_next.get("id") or 0) if cand_next else None
         logger.info(
             f"[ADVANCE] Attempt {attempt + 1} result: diff_art={diff_art:.1f}, "
@@ -228,7 +217,10 @@ def scroll_to_top(task: Any) -> None:
             delay_after=0.4,
         )
         after = task.adb.screencap()
-        if is_card_details_screen(after, ocr=task._ocr):
+        ocr_engine = getattr(task, "ocr_engine", None)
+        if ocr_engine is None:
+            ocr_engine = getattr(task, "_ocr", None)
+        if is_card_details_screen(after, ocr=ocr_engine):
             if hasattr(task, "get_back_button_coords"):
                 bx, by = task.get_back_button_coords()
             else:
