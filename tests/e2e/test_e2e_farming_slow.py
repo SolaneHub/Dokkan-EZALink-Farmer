@@ -41,11 +41,11 @@ def test_eza_farm_blackbox_progression_loop() -> None:
     f_eza_select_1 = create_synthetic_eza_select_frame(vision=vision)
     f_friend_select = create_synthetic_friend_select_frame(vision=vision)
     f_team_confirm = create_synthetic_team_confirm_frame(vision=vision)
-    f_battle = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results = create_synthetic_results_frame(has_attempt_again=False, vision=vision)
     f_eza_select_2 = create_synthetic_eza_select_frame(vision=vision)
     f_team_confirm_2 = create_synthetic_team_confirm_frame(vision=vision)
-    f_battle_2 = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle_2 = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results_2 = create_synthetic_results_frame(has_attempt_again=False, vision=vision)
     f_eza_select_3 = create_synthetic_eza_select_frame(vision=vision)
 
@@ -66,7 +66,7 @@ def test_eza_farm_blackbox_progression_loop() -> None:
         else:
             adb.set_current_frame(f_team_confirm_2)
 
-    adb.add_box_transition(750, 300, 1000, 550, callback=on_friend_tap)
+    adb.add_box_transition(400, 650, 700, 900, callback=on_friend_tap)
 
     def on_start_tap(x: int, y: int) -> None:
         _ = (x, y)
@@ -86,7 +86,7 @@ def test_eza_farm_blackbox_progression_loop() -> None:
         elif curr is f_battle_2:
             adb.set_current_frame(f_results_2)
 
-    adb.add_box_transition(400, 700, 700, 1000, callback=on_battle_tap)
+    adb.add_box_transition(800, 140, 1040, 340, callback=on_battle_tap)
 
     def on_results_tap(x: int, y: int) -> None:
         _ = (x, y)
@@ -144,11 +144,11 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
     f_friend = create_synthetic_friend_select_frame(vision=vision)
     f_team_confirm_1 = create_synthetic_team_confirm_frame(vision=vision)
     f_team_edit = create_synthetic_team_edit_frame(filled_slots=6, vision=vision)
-    f_battle_1 = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle_1 = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results_1 = create_synthetic_results_frame(has_attempt_again=True, vision=vision)
 
     f_team_confirm_2 = create_synthetic_team_confirm_frame(vision=vision)
-    f_battle_2 = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle_2 = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results_2 = create_synthetic_results_frame(has_attempt_again=True, vision=vision)
 
     def on_stage_or_diff_tap(x: int, y: int) -> None:
@@ -160,7 +160,7 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
             adb.set_current_frame(f_friend)
 
     adb.add_box_transition(400, 750, 700, 1050, callback=on_stage_or_diff_tap)
-    adb.add_box_transition(750, 300, 1000, 550, next_frame=f_team_confirm_1)
+    adb.add_box_transition(400, 650, 700, 900, next_frame=f_team_confirm_1)
 
     def on_team_formation_tap(x: int, y: int) -> None:
         _ = (x, y)
@@ -192,7 +192,7 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
         elif adb.screencap() is f_battle_2:
             adb.set_current_frame(f_results_2)
 
-    adb.add_box_transition(400, 700, 700, 1000, callback=on_battle_tap)
+    adb.add_box_transition(800, 140, 1040, 340, callback=on_battle_tap)
     adb.add_box_transition(200, 1900, 450, 2200, next_frame=f_team_confirm_2)
 
     adb.set_current_frame(f_quest_stage)
@@ -247,11 +247,11 @@ def test_stage_farm_blackbox_two_runs_target_reached() -> None:
     f_stage_select_1 = create_synthetic_difficulty_frame(vision=vision)
     f_friend_select_1 = create_synthetic_friend_select_frame(vision=vision)
     f_team_confirm_1 = create_synthetic_team_confirm_frame(vision=vision)
-    f_battle_1 = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle_1 = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results_1 = create_synthetic_results_frame(has_attempt_again=True, vision=vision)
 
     f_team_confirm_2 = create_synthetic_team_confirm_frame(vision=vision)
-    f_battle_2 = create_synthetic_battle_frame(auto_active=True, vision=vision)
+    f_battle_2 = create_synthetic_battle_frame(auto_active=False, vision=vision)
     f_results_2 = create_synthetic_results_frame(
         has_attempt_again=False, has_close_button=True, vision=vision
     )
@@ -269,7 +269,7 @@ def test_stage_farm_blackbox_two_runs_target_reached() -> None:
         if adb.screencap() is f_friend_select_1:
             adb.set_current_frame(f_team_confirm_1)
 
-    adb.add_box_transition(750, 300, 1000, 550, callback=on_friend_tap)
+    adb.add_box_transition(400, 650, 700, 900, callback=on_friend_tap)
 
     def on_start_tap(x: int, y: int) -> None:
         _ = (x, y)
@@ -289,7 +289,7 @@ def test_stage_farm_blackbox_two_runs_target_reached() -> None:
         elif curr is f_battle_2:
             adb.set_current_frame(f_results_2)
 
-    adb.add_box_transition(400, 700, 700, 1000, callback=on_battle_tap)
+    adb.add_box_transition(800, 140, 1040, 340, callback=on_battle_tap)
 
     def on_attempt_again_tap(x: int, y: int) -> None:
         _ = (x, y)
