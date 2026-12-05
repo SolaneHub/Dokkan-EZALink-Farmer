@@ -1,11 +1,16 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import os
 import sys
 import unittest.mock
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 from tests.harness.fake_dokkandb import (
     FakeDokkanDBClient,
     fake_dokkandb_requests_get,
@@ -22,29 +27,29 @@ from dokkan_eza_link_farmer.core.system_tools import (
 
 class TestI18n:
     @pytest.fixture(autouse=True)
-    def reset_language(self):
+    def reset_language(self) -> Iterator[None]:
         set_language("en")
         yield
         set_language("en")
 
-    def test_available_languages(self):
+    def test_available_languages(self) -> None:
         langs = get_available_languages()
         assert "en" in langs
         assert "it" in langs
 
-    def test_set_and_get_language(self):
+    def test_set_and_get_language(self) -> None:
         assert set_language("it")
         assert get_language() == "it"
 
         assert set_language("en")
         assert get_language() == "en"
 
-    def test_invalid_language_fallback(self):
+    def test_invalid_language_fallback(self) -> None:
         res = set_language("nonexistent_lang_code")
         assert not res
         assert get_language() == "en"
 
-    def test_translation_lookup(self):
+    def test_translation_lookup(self) -> None:
         set_language("en")
         en_val = t("cli.banner_subtitle")
         assert "CLI & Discord" in en_val
@@ -56,13 +61,13 @@ class TestI18n:
         assert "Stanza dello Spirito e del Tempo" in it_val
         assert en_val != it_val
 
-    def test_parameter_interpolation(self):
+    def test_parameter_interpolation(self) -> None:
         set_language("en")
         interpolated = t("tasks.device_connected", serial="TEST_DEVICE", res="1080x1920")
         assert "TEST_DEVICE" in interpolated
         assert "1080x1920" in interpolated
 
-    def test_missing_key_fallback_to_raw_key(self):
+    def test_missing_key_fallback_to_raw_key(self) -> None:
         unknown_key = "some.completely.unknown.nested.key"
         result = t(unknown_key)
         assert result == unknown_key
@@ -71,13 +76,13 @@ class TestI18n:
 class TestFakeDokkanDBHarness:
     """Verifies that FakeDokkanDBClient satisfies all interface and catalog requirements in-memory."""
 
-    def test_zbattles_in_memory(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_zbattles_in_memory(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         zbattles = fake_dokkandb.get_zbattles()
         assert len(zbattles) > 0
         assert all("name" in z for z in zbattles)
         assert all(z.get("is_currently_open") for z in zbattles)
 
-    def test_events_and_growth_chamber(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_events_and_growth_chamber(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         events = fake_dokkandb.get_events()
         assert len(events) > 0
         chamber = fake_dokkandb.get_chamber_of_spirit_and_time()
@@ -85,7 +90,7 @@ class TestFakeDokkanDBHarness:
         assert "chamber of spirit and time" in chamber.get("name", "").lower()
         assert chamber.get("banner_local_path") is not None
 
-    def test_categories_and_links(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_categories_and_links(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         cats = fake_dokkandb.get_categories()
         links = fake_dokkandb.get_links()
         assert len(cats) > 0
@@ -93,7 +98,7 @@ class TestFakeDokkanDBHarness:
         pure_saiyans = next((c for c in cats if c.get("id") == 1), None)
         assert pure_saiyans is not None
 
-    def test_cards_catalog_and_card_details(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_cards_catalog_and_card_details(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         catalog = fake_dokkandb.get_cards_catalog()
         assert len(catalog) > 0
         card_1001 = fake_dokkandb.get_card(1001)
@@ -101,13 +106,13 @@ class TestFakeDokkanDBHarness:
         assert card_1001["id"] == 1001
         assert "Guards" in card_1001.get("passive_skill_description", "")
 
-    def test_search_and_linking_partners(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_search_and_linking_partners(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         goku_cards = fake_dokkandb.search_cards("Goku")
         assert len(goku_cards) > 0
         partners = fake_dokkandb.get_best_linking_partners(1001)
         assert isinstance(partners, list)
 
-    def test_http_request_interceptor(self):
+    def test_http_request_interceptor(self) -> None:
         resp_chunk1 = fake_dokkandb_requests_get(
             "https://api.dokkandb.com/api/cards-catalog-with-transformations?chunk=1"
         )
@@ -130,7 +135,7 @@ class TestFakeDokkanDBHarness:
         assert resp_cat_lead.status_code == 200
         assert len(resp_cat_lead.json()) > 0
 
-    def test_category_leaders_in_memory(self, fake_dokkandb: FakeDokkanDBClient):
+    def test_category_leaders_in_memory(self, fake_dokkandb: FakeDokkanDBClient) -> None:
         leaders = fake_dokkandb.get_category_leaders(1)
         assert len(leaders) > 0
         leader_map = fake_dokkandb.get_category_leaders_map(1)
@@ -140,7 +145,7 @@ class TestFakeDokkanDBHarness:
         assert parsed["ki"] == 3
         assert parsed["is_main_leader"] is True
 
-    def test_offline_dokkandb_resilience_fuzz_50_iterations(self):
+    def test_offline_dokkandb_resilience_fuzz_50_iterations(self) -> None:
         """Fast Test Loop: verifies 50 offline fuzz stress iterations for DokkanDB resilience."""
         from tools.fuzz_dokkandb_offline import run_dokkandb_fuzzer
 
@@ -151,7 +156,7 @@ class TestFakeDokkanDBHarness:
 
 
 class TestSystemTools:
-    def test_get_resource_path(self):
+    def test_get_resource_path(self) -> None:
         res_path = get_resource_path("templates")
         assert os.path.isdir(res_path), (
             f"Resource path '{res_path}' should be an existing directory"
@@ -162,13 +167,25 @@ class TestSystemTools:
             f"Locales path '{locales_path}' should be an existing directory"
         )
 
-    def test_get_config_path(self):
+    def test_get_config_path(self) -> None:
+        import yaml
+
+        from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig, AIModelFamily
+
         cfg_path = get_config_path("config/settings.yaml")
         assert os.path.isfile(cfg_path), (
             f"Config path '{cfg_path}' should resolve to an existing file"
         )
+        with open(cfg_path, encoding="utf-8") as f:
+            raw_cfg = yaml.safe_load(f)
+        ai_cfg = AIConfig.from_dict(raw_cfg.get("ai"))
+        assert ai_cfg.model_name == "granite4:micro-h"
+        assert ai_cfg.model_family == AIModelFamily.GRANITE
+        assert ai_cfg.num_ctx == 8192
+        assert ai_cfg.think is False
+        assert ai_cfg.keep_alive == "30s"
 
-    def test_diagnose_system_structure(self):
+    def test_diagnose_system_structure(self) -> None:
         diag = ToolLocator.diagnose_system()
         assert "os" in diag
         assert "platform" in diag
@@ -184,7 +201,7 @@ class TestAppPaths:
     """Verifies AppPaths single source of truth, fallbacks, and env overrides."""
 
     @pytest.fixture(autouse=True)
-    def clean_canonical_box(self):
+    def clean_canonical_box(self) -> Iterator[None]:
         canonical = Path("config/box.json")
         if canonical.exists():
             canonical.unlink()
@@ -192,7 +209,7 @@ class TestAppPaths:
         if canonical.exists():
             canonical.unlink()
 
-    def test_default_paths(self, monkeypatch: pytest.MonkeyPatch):
+    def test_default_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("DOKKAN_FARMER_HOME", raising=False)
         expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
 
@@ -203,7 +220,9 @@ class TestAppPaths:
         assert AppPaths.get_cache_dir() == os.path.join(expected_base, "cache")
         assert AppPaths.get_thumbnails_cache_dir() == os.path.join(expected_base, "cache", "thumbs")
 
-    def test_custom_dokkan_farmer_home_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_custom_dokkan_farmer_home_override(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         custom_home = tmp_path / "custom_farmer"
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(custom_home))
 
@@ -221,12 +240,14 @@ class TestAppPaths:
         assert AppPaths.get_thumbnails_cache_dir() == expected_thumbs
         assert os.path.isdir(expected_thumbs)
 
-    def test_whitespace_dokkan_farmer_home_fallback(self, monkeypatch: pytest.MonkeyPatch):
+    def test_whitespace_dokkan_farmer_home_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", "   ")
         expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
         assert AppPaths.get_base_dir() == expected_base
 
-    def test_automatic_directory_creation(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_automatic_directory_creation(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         nested_home = tmp_path / "deep" / "nested" / "farmer_home"
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(nested_home))
 
@@ -236,12 +257,14 @@ class TestAppPaths:
         thumbs_dir = AppPaths.get_thumbnails_cache_dir()
         assert os.path.isdir(thumbs_dir)
 
-    def test_trailing_slash_handling(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_trailing_slash_handling(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         home_with_slash = str(tmp_path / "trailing_slash") + os.sep
         monkeypatch.setenv("DOKKAN_FARMER_HOME", home_with_slash)
         assert AppPaths.get_base_dir() == os.path.abspath(home_with_slash)
 
-    def test_legacy_cache_box_compatibility(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_legacy_cache_box_compatibility(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
@@ -252,7 +275,9 @@ class TestAppPaths:
         resolved = resolve_box_path()
         assert resolved == str(legacy_cache_box)
 
-    def test_legacy_ai_memory_compatibility(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_legacy_ai_memory_compatibility(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import json
 
         from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
@@ -266,7 +291,9 @@ class TestAppPaths:
         assert memory.cache_path == legacy_mem
         assert memory._data.get("updated_at") == "legacy"
 
-    def test_env_var_quotes_stripping(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_env_var_quotes_stripping(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         target_dir = str(tmp_path / "quoted_dir")
         monkeypatch.setenv("DOKKAN_FARMER_HOME", f'"{target_dir}"')
         assert AppPaths.get_base_dir() == os.path.abspath(target_dir)
@@ -277,12 +304,14 @@ class TestAppPaths:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", f'  "{target_dir}"  ')
         assert AppPaths.get_base_dir() == os.path.abspath(target_dir)
 
-    def test_env_var_tilde_expansion(self, monkeypatch: pytest.MonkeyPatch):
+    def test_env_var_tilde_expansion(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", "~/custom_dokkan_farm")
         expected = os.path.abspath(os.path.join(os.path.expanduser("~"), "custom_dokkan_farm"))
         assert AppPaths.get_base_dir() == expected
 
-    def test_oserror_directory_creation_resilience(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_oserror_directory_creation_resilience(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         with unittest.mock.patch(
             "os.makedirs", side_effect=PermissionError("Read-only filesystem")
@@ -293,8 +322,8 @@ class TestAppPaths:
             assert thumbs_dir == os.path.join(str(tmp_path), "cache", "thumbs")
 
     def test_canonical_user_box_resolution_with_runtime_home_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
@@ -304,7 +333,9 @@ class TestAppPaths:
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
 
-    def test_sync_box_cache_runtime_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_sync_box_cache_runtime_override(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.automation.scanner.box_storage import (
             CANONICAL_BOX_PATH,
             sync_box_cache,
@@ -322,14 +353,18 @@ class TestAppPaths:
             if canonical_file.exists():
                 canonical_file.unlink()
 
-    def test_episodic_memory_runtime_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_episodic_memory_runtime_override(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         mem = EpisodicMemory()
         assert str(mem.cache_path) == str(tmp_path / "ai_memory.json")
 
-    def test_box_scanner_task_runtime_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_box_scanner_task_runtime_override(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
@@ -337,7 +372,9 @@ class TestAppPaths:
         assert task.output_file == str(tmp_path / "user_box.json")
         assert task.log_file == str(tmp_path / "box_scan.log")
 
-    def test_endgame_runner_runtime_override(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_endgame_runner_runtime_override(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
@@ -350,8 +387,8 @@ class TestAppPaths:
         assert str(runner.memory_path) == str(tmp_path / "ai_memory.json")
 
     def test_dokkandb_client_candidate_paths_honors_apppaths(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
@@ -362,7 +399,9 @@ class TestAppPaths:
         ids = client.get_user_box_card_ids()
         assert 9999999 in ids
 
-    def test_non_ascii_dokkan_farmer_home(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_non_ascii_dokkan_farmer_home(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         non_ascii_dir = tmp_path / "farmer_test_é_日本語"
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(non_ascii_dir))
 
@@ -372,7 +411,9 @@ class TestAppPaths:
         assert os.path.isdir(thumbs_dir)
         assert AppPaths.get_user_box_path() == str(non_ascii_dir / "user_box.json")
 
-    def test_env_var_nested_expansion(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_env_var_nested_expansion(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         monkeypatch.setenv("MOCK_BASE_DIR", str(tmp_path))
         var_syntax = (
             "%MOCK_BASE_DIR%/sub_farmer" if sys.platform == "win32" else "$MOCK_BASE_DIR/sub_farmer"
@@ -382,7 +423,9 @@ class TestAppPaths:
         expected = os.path.abspath(str(tmp_path / "sub_farmer"))
         assert AppPaths.get_base_dir() == expected
 
-    def test_endgame_runner_legacy_memory_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_endgame_runner_legacy_memory_fallback(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import json
 
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
@@ -405,8 +448,8 @@ class TestAppPaths:
         assert runner.memory._data.get("updated_at") == "legacy_runner_test"
 
     def test_endgame_runner_enrichment_uses_cache_dir(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import json
 
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
@@ -433,7 +476,9 @@ class TestAppPaths:
 
             mock_syncer_cls.assert_called_once_with(cache_dir=AppPaths.get_cache_dir())
 
-    def test_dokkan_syncer_legacy_box_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_dokkan_syncer_legacy_box_fallback(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import json
 
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
@@ -453,8 +498,8 @@ class TestAppPaths:
         assert cards[0].id == 1025551
 
     def test_box_scanner_task_respects_monkeypatched_defaults(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import dokkan_eza_link_farmer.automation.tasks.box_scanner as bs_module
         from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 
@@ -470,8 +515,8 @@ class TestAppPaths:
         assert task.log_file == custom_log
 
     def test_telemetry_respects_monkeypatched_default_memory_path(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import dokkan_eza_link_farmer.ai.endgame.telemetry as tel_module
         from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
 
@@ -483,8 +528,8 @@ class TestAppPaths:
         assert str(mem.cache_path) == custom_mem
 
     def test_support_catalog_respects_monkeypatch_and_env_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path
-    ):
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         import json
 
         import dokkan_eza_link_farmer.ai.support_catalog as sc_module
@@ -511,7 +556,9 @@ class TestAppPaths:
         assert len(data_monkey) == 1
         assert data_monkey[0]["name"] == "MonkeyMemory"
 
-    def test_sync_box_cache_migrates_legacy_box(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    def test_sync_box_cache_migrates_legacy_box(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         from dokkan_eza_link_farmer.automation.scanner.box_storage import sync_box_cache
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))

@@ -6,6 +6,7 @@ and telemetry rendering.
 """
 
 import io
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -31,7 +32,7 @@ def _create_test_console() -> tuple[Console, io.StringIO]:
 class TestDifficultyParsingAndDomain:
     """Tests domain model parsing and difficulty inference."""
 
-    def test_parse_difficulty_code(self):
+    def test_parse_difficulty_code(self) -> None:
         assert parse_difficulty_code(0) == 0
         assert parse_difficulty_code(1) == 1
         assert parse_difficulty_code(5) == 5
@@ -46,7 +47,7 @@ class TestDifficultyParsingAndDomain:
         assert parse_difficulty_code("invalid") is None
         assert parse_difficulty_code(None) is None
 
-    def test_infer_difficulty_from_stage_id(self):
+    def test_infer_difficulty_from_stage_id(self) -> None:
         # 1779 002 1 -> Hard (1)
         assert infer_difficulty_from_stage_id(17790021) == 1
         # 1779 002 5 -> Super3 (5)
@@ -58,7 +59,7 @@ class TestDifficultyParsingAndDomain:
         assert infer_difficulty_from_stage_id("") is None
         assert infer_difficulty_from_stage_id("abc") is None
 
-    def test_boss_stage_difficulty_model(self):
+    def test_boss_stage_difficulty_model(self) -> None:
         stage = BossStage(
             stage_id=17790025,
             event_id=1779,
@@ -103,7 +104,7 @@ class TestEvent1779MultiDifficultyFlows:
     """Verifies event 1779 (Hard & Super3) handling in CLI and interactive wizards."""
 
     @pytest.fixture
-    def mock_event_1779_setup(self):
+    def mock_event_1779_setup(self) -> tuple[MagicMock, dict[str, Any]]:
         engine = MagicMock(spec=BotEngine)
         engine.dokkandb = MagicMock()
         engine.adb = MagicMock()
@@ -154,7 +155,9 @@ class TestEvent1779MultiDifficultyFlows:
         engine.dokkandb.get_challenge_missions.return_value = []
         return engine, mock_event
 
-    def test_declarative_cli_super3_flag(self, mock_event_1779_setup):
+    def test_declarative_cli_super3_flag(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """Specifying --super3 selects stage_id 17790025 with Super3 difficulty."""
         engine, mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
@@ -170,7 +173,9 @@ class TestEvent1779MultiDifficultyFlows:
             difficulty=5,
         )
 
-    def test_declarative_cli_hard_flag(self, mock_event_1779_setup):
+    def test_declarative_cli_hard_flag(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """Specifying --hard selects stage_id 17790021 with Hard difficulty."""
         engine, mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
@@ -186,9 +191,11 @@ class TestEvent1779MultiDifficultyFlows:
             difficulty=1,
         )
 
-    def test_declarative_cli_diff_argument_formats(self, mock_event_1779_setup):
+    def test_declarative_cli_diff_argument_formats(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """Tests --diff super3, -d 1, and --difficulty=super3."""
-        engine, mock_event = mock_event_1779_setup
+        engine, _mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
 
         # --diff super3
@@ -209,7 +216,9 @@ class TestEvent1779MultiDifficultyFlows:
         assert engine.start_challenge_farm.call_args[1]["difficulty"] == 5
         assert engine.start_challenge_farm.call_args[1]["stage_id"] == 17790025
 
-    def test_default_picks_highest_difficulty_when_not_specified(self, mock_event_1779_setup):
+    def test_default_picks_highest_difficulty_when_not_specified(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """When difficulty is omitted in headless mode, defaults to highest difficulty (Super3)."""
         engine, mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
@@ -225,7 +234,9 @@ class TestEvent1779MultiDifficultyFlows:
             difficulty=5,
         )
 
-    def test_interactive_difficulty_prompt_when_multiple_stages(self, mock_event_1779_setup):
+    def test_interactive_difficulty_prompt_when_multiple_stages(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """When interactive (no args), prompts for event, stage, difficulty, and confirmation."""
         engine, mock_event = mock_event_1779_setup
         console, _ = _create_test_console()
@@ -271,7 +282,7 @@ class TestEvent1779MultiDifficultyFlows:
                 difficulty=1,
             )
 
-    def test_single_difficulty_event_skips_difficulty_prompt(self):
+    def test_single_difficulty_event_skips_difficulty_prompt(self) -> None:
         """Single difficulty event (e.g. Red Zone / Union Master 1728) does not prompt for difficulty."""
         engine = MagicMock(spec=BotEngine)
         engine.dokkandb = MagicMock()
@@ -334,7 +345,9 @@ class TestEvent1779MultiDifficultyFlows:
                 difficulty=5,
             )
 
-    def test_select_challenge_boss_stage_wizard_with_multi_difficulty(self, mock_event_1779_setup):
+    def test_select_challenge_boss_stage_wizard_with_multi_difficulty(
+        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    ) -> None:
         """Verifies select_challenge_boss_stage prompts for difficulty and constructs BossStage."""
         engine, mock_event = mock_event_1779_setup
         console, _ = _create_test_console()
@@ -373,7 +386,7 @@ class TestEvent1779MultiDifficultyFlows:
 class TestChallengeTaskDifficultyAutomation:
     """Verifies that ChallengeTask stores preferred difficulty and difficulty level."""
 
-    def test_challenge_task_difficulty_mapping(self):
+    def test_challenge_task_difficulty_mapping(self) -> None:
         task = ChallengeTask(
             adb=MagicMock(),
             vision=MagicMock(),

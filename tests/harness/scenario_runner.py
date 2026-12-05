@@ -6,29 +6,32 @@ FakeADBClient, VirtualClock, and synthetic frame sequences without emulators or 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
-from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.vision import Vision
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 
 
 class FastSyntheticFrame(np.ndarray):
     """Synthetic in-memory frame holding structured element metadata for zero-latency StateDetector matching."""
 
-    _state: GameState | str = GameState.UNKNOWN
-    _meta_lookup: dict[str, Any] = {}
+    state: GameState | str
+    meta_lookup: dict[str, Any]
 
     def __array_finalize__(self, obj: Any) -> None:
         if obj is None:
             return
-        self._state = getattr(obj, "_state", GameState.UNKNOWN)
-        self._meta_lookup = dict(getattr(obj, "_meta_lookup", {}))
+        self.state = getattr(obj, "state", GameState.UNKNOWN)
+        self.meta_lookup = dict(getattr(obj, "meta_lookup", {}))
 
 
 class AutomatedScenarioRunner:
@@ -65,24 +68,24 @@ class AutomatedScenarioRunner:
             threshold: float | None = None,
             scales: list[float] | None = None,
         ) -> tuple[int, int, float] | None:
-            meta = getattr(screen, "_meta_lookup", None)
+            meta = getattr(screen, "meta_lookup", None)
             if meta is not None:
                 return meta.get(template_name)
             return orig_find(screen, template_name, threshold, scales)
 
-        self.vision.find_template = fast_find  # type: ignore[assignment]
+        self.vision.find_template = fast_find
 
         orig_ok = self.vision.find_ok_button
         self.vision.find_ok_button = lambda s, threshold=0.80: (  # type: ignore[assignment]
-            getattr(s, "_meta_lookup", {}).get("button_ok")
-            if getattr(s, "_meta_lookup", None) is not None
+            getattr(s, "meta_lookup", {}).get("button_ok")
+            if getattr(s, "meta_lookup", None) is not None
             else orig_ok(s, threshold)
         )
 
         orig_again = self.vision.find_attempt_again_button
         self.vision.find_attempt_again_button = lambda s: (  # type: ignore[assignment]
-            getattr(s, "_meta_lookup", {}).get("button_attempt_again")
-            if getattr(s, "_meta_lookup", None) is not None
+            getattr(s, "meta_lookup", {}).get("button_attempt_again")
+            if getattr(s, "meta_lookup", None) is not None
             else orig_again(s)
         )
 
@@ -97,8 +100,8 @@ class AutomatedScenarioRunner:
         """Creates a FastSyntheticFrame tagged with state metadata."""
         w, h = self.screen_size
         f = np.zeros((h, w, 3), dtype=np.uint8).view(FastSyntheticFrame)
-        f._state = state
-        f._meta_lookup = meta
+        f.state = state
+        f.meta_lookup = meta
         return f
 
     def _prepare_synthetic_state_frames(self) -> None:
@@ -259,8 +262,21 @@ class AutomatedScenarioRunner:
     ) -> None:
         """Executes the task loop under the VirtualClock harness until stopped or target reached."""
         self._current_task = task
-        with self.clock:
-            task.run()
+        orig_wait = task.wait_check
+
+        def auto_advance_wait(seconds: float) -> None:
+            orig_wait(seconds)
+            cur = self.adb.current_frame
+            cur_state = getattr(cur, "state", None)
+            if cur_state in (GameState.BATTLE_SCREEN, GameState.MAP_SCREEN):
+                self.adb.advance_queued_frame()
+
+        task.wait_check = auto_advance_wait
+        try:
+            with self.clock:
+                task.run()
+        finally:
+            task.wait_check = orig_wait
 
     def stop_current_task(self) -> None:
         """Signals stop event to the active task."""

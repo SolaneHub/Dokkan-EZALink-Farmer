@@ -1,5 +1,7 @@
 """Tests for Art Variant cards handling in scanner, teambuilder, and Screen 3 Hidden Potential evaluation."""
 
+from typing import Any
+
 import numpy as np
 
 from dokkan_eza_link_farmer.ai.art_variants import (
@@ -20,7 +22,7 @@ from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
 class FakeADB:
     """Mock ADBClient for testing Screen 3 page navigation."""
 
-    def __init__(self, initial_page: int = 1, screen_size: tuple[int, int] = (1080, 2400)):
+    def __init__(self, initial_page: int = 1, screen_size: tuple[int, int] = (1080, 2400)) -> None:
         self.current_page = initial_page
         self.w, self.h = screen_size
         self.taps: list[tuple[int, int]] = []
@@ -67,7 +69,7 @@ def create_mock_screen(page: int = 3, potential_pct: int = 100) -> np.ndarray:
 # =============================================================================
 
 
-def test_art_variant_mappings_and_canonical_id():
+def test_art_variant_mappings_and_canonical_id() -> None:
     # Test known pairs
     # Gogeta LR Variant (1034761) -> Base (1012901)
     assert is_art_variant(1034761) is True
@@ -96,7 +98,7 @@ def test_art_variant_mappings_and_canonical_id():
     assert are_same_card_identity(1034761, 9999999) is False
 
 
-def test_dokkan_card_canonical_identity_and_serialization():
+def test_dokkan_card_canonical_identity_and_serialization() -> None:
     # Base card
     card_base = DokkanCard(
         id=1012901,
@@ -129,7 +131,7 @@ def test_dokkan_card_canonical_identity_and_serialization():
     assert deserialized.is_art_variant is True
 
 
-def test_discover_art_variants_from_catalog():
+def test_discover_art_variants_from_catalog() -> None:
     fake_catalog = [
         {
             "id": 9000001,
@@ -162,7 +164,7 @@ def test_discover_art_variants_from_catalog():
 # =============================================================================
 
 
-def test_solver_excludes_variant_and_base_on_same_team():
+def test_solver_excludes_variant_and_base_on_same_team() -> None:
     """Verifies that solver will NEVER put both variant and base card on the same team."""
     solver = DokkanConstraintSolver()
 
@@ -235,7 +237,7 @@ def test_solver_excludes_variant_and_base_on_same_team():
     ]
 
     # Candidate pool contains BOTH base and variant
-    pool = [leader, base_gogeta, var_gogeta] + fillers
+    pool = [leader, base_gogeta, var_gogeta, *fillers]
 
     result = solver.solve(pool, boss_stage=boss, forced_leader=leader)
 
@@ -263,7 +265,7 @@ def test_solver_excludes_variant_and_base_on_same_team():
 # =============================================================================
 
 
-def test_detect_current_card_detail_page():
+def test_detect_current_card_detail_page() -> None:
     # Page 1 screen
     s1 = create_mock_screen(page=1)
     assert detect_current_card_detail_page(s1) == 1
@@ -277,7 +279,7 @@ def test_detect_current_card_detail_page():
     assert detect_current_card_detail_page(s3) == 3
 
 
-def test_ensure_detail_page_3_navigation():
+def test_ensure_detail_page_3_navigation() -> None:
     # Test starting from Page 1 -> taps arrow right twice to reach Page 3
     fake_adb = FakeADB(initial_page=1)
     screen1 = fake_adb.screencap()
@@ -296,12 +298,12 @@ def test_ensure_detail_page_3_navigation():
     assert len(fake_adb_p3.taps) == 0
 
 
-def test_extract_potential_and_rainbow_screen_3():
+def test_extract_potential_and_rainbow_screen_3() -> None:
     class MockOCR:
-        def __init__(self, detected_text: str):
+        def __init__(self, detected_text: str) -> None:
             self.text = detected_text
 
-        def __call__(self, crop=None):
+        def __call__(self, crop: Any = None) -> tuple[list[Any], None]:
             _ = crop
             return [([[0, 0], [10, 0], [10, 10], [0, 10]], self.text, 0.99)], None
 
@@ -375,7 +377,7 @@ def test_extract_potential_and_rainbow_screen_3():
 # =============================================================================
 
 
-def test_canonical_potential_percentages_and_snapping():
+def test_canonical_potential_percentages_and_snapping() -> None:
     from dokkan_eza_link_farmer.ai.card_models import (
         CANONICAL_POTENTIAL_PERCENTAGES,
         snap_potential_percentage,
@@ -412,7 +414,7 @@ def test_canonical_potential_percentages_and_snapping():
     assert snap_potential_percentage("invalid") == 0
 
 
-def test_card_model_potential_quantization_and_heuristics():
+def test_card_model_potential_quantization_and_heuristics() -> None:
     # DokkanCard post-init quantizes potential_percent to canonical values
     c1 = DokkanCard(id=1001, name="Test Card", potential_percent=68)
     assert c1.potential_percent == 69
@@ -450,7 +452,7 @@ def test_card_model_potential_quantization_and_heuristics():
 # =============================================================================
 
 
-def test_is_right_arrow_visible_detection():
+def test_is_right_arrow_visible_detection() -> None:
     from dokkan_eza_link_farmer.automation.scanner.swipe_controller import (
         is_right_arrow_visible,
     )
@@ -468,13 +470,13 @@ def test_is_right_arrow_visible_detection():
     assert is_right_arrow_visible(screen_no_arrow) is False
 
 
-def test_advance_to_next_card_polling_and_single_tap():
+def test_advance_to_next_card_polling_and_single_tap() -> None:
     from dokkan_eza_link_farmer.automation.scanner.swipe_controller import (
         advance_to_next_card,
     )
 
     class MockTask:
-        def __init__(self):
+        def __init__(self) -> None:
             self.tap_count = 0
             self.taps = []
             self.w, self.h = 1080, 2400
@@ -482,18 +484,18 @@ def test_advance_to_next_card_polling_and_single_tap():
             outer_self = self
 
             class ADB:
-                def __init__(self_adb):
-                    self_adb.parent = outer_self
+                def __init__(self) -> None:
+                    self.parent = outer_self
 
-                def get_screen_size(self_adb):
+                def get_screen_size(self) -> tuple[int, int]:
                     return (outer_self.w, outer_self.h)
 
-                def tap(self_adb, x, y, delay_after=0.0):
+                def tap(self, x: int, y: int, delay_after: float = 0.0) -> None:
                     _ = delay_after
                     outer_self.tap_count += 1
                     outer_self.taps.append((x, y))
 
-                def screencap(self_adb):
+                def screencap(self) -> np.ndarray:
                     img = np.zeros((2400, 1080, 3), dtype=np.uint8)
                     # Chevron visible
                     img[1010:1120, 980:1060] = 230
@@ -504,15 +506,20 @@ def test_advance_to_next_card_polling_and_single_tap():
 
             self.adb = ADB()
 
-        def _extract_banner_text(self, screen_img):
+        def extract_banner_text(self, screen_img: np.ndarray) -> str:
             _ = screen_img
             return "Next Card Subname" if self.tap_count >= 1 else "Current Card Subname"
 
-        def _extract_element_badge(self, screen_img):
+        def extract_element_badge(self, screen_img: np.ndarray) -> tuple[str, str]:
             _ = screen_img
             return "SUPER", "AGL"
 
-        def _match_card_candidate(self, text, detected_class=None, detected_elem=None):
+        def match_card_candidate(
+            self,
+            text: str,
+            detected_class: str | None = None,
+            detected_elem: str | None = None,
+        ) -> tuple[dict[str, Any], float]:
             _ = (text, detected_class, detected_elem)
             if self.tap_count >= 1:
                 return {"id": 1034201, "name": "Super Saiyan 3 Goku"}, 0.95
@@ -522,7 +529,7 @@ def test_advance_to_next_card_polling_and_single_tap():
     initial_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
     initial_screen[1010:1120, 980:1060] = 230  # chevron visible
 
-    next_screen, advanced = advance_to_next_card(task, initial_screen, current_card_id=1020281)
+    _next_screen, advanced = advance_to_next_card(task, initial_screen, current_card_id=1020281)
     assert advanced is True
     # Crucial: Must perform only 1 single tap without double-tapping or skipping
     assert task.tap_count == 1
@@ -532,7 +539,7 @@ def test_advance_to_next_card_polling_and_single_tap():
     assert abs(tap_y - 1065) <= 2
 
 
-def test_base_and_art_variant_sequential_matching_not_marked_as_dupe():
+def test_base_and_art_variant_sequential_matching_not_marked_as_dupe() -> None:
     """Validates that a base card (e.g. 1012931) and art variant (1034741) appearing sequentially
 
     are both correctly identified as their distinct card IDs and never falsely collapsed as a dupe.
@@ -598,7 +605,7 @@ def test_base_and_art_variant_sequential_matching_not_marked_as_dupe():
     assert score2 >= 0.90
 
 
-def test_exact_card_not_preempted_by_unrelated_partial_match():
+def test_exact_card_not_preempted_by_unrelated_partial_match() -> None:
     from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
 
     catalog = [
@@ -636,7 +643,7 @@ def test_exact_card_not_preempted_by_unrelated_partial_match():
     assert score >= 0.98
 
 
-def test_candidate_tie_resolution_orders_by_release_date_descending():
+def test_candidate_tie_resolution_orders_by_release_date_descending() -> None:
     from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
 
     # Two distinct cards with same title and name released at different dates

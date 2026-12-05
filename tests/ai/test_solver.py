@@ -236,7 +236,7 @@ class TestLeaderSkillFilter:
             category_ids=[30],  # Extra (30) ONLY, no Main (10 or 20)
             categories=["Future Saga"],
         )
-        is_cov, boost_pct, msg = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _msg = candidate.is_covered_by_leader(leader_card)
         assert is_cov is False
         assert boost_pct == 0.0
 
@@ -350,7 +350,7 @@ class TestLeaderSkillFilter:
             categories=["Future Saga"],
         )
         # In models.py: receives sub-element boost (150%) since it lacks main
-        is_cov, boost_pct, msg = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _msg = candidate.is_covered_by_leader(leader_card)
         assert is_cov is True
         assert boost_pct == 150.0
 
@@ -540,11 +540,9 @@ class TestBossGimmickOverrides:
         )
 
         assert text_dodge_card.has_dodge is True
-        assert (
-            text_dodge_card.base_form is not None
-            and text_dodge_card.base_form.passive_tags is not None
-            and text_dodge_card.base_form.passive_tags.dodge_chance_percent == 0
-        )
+        assert text_dodge_card.base_form is not None
+        assert text_dodge_card.base_form.passive_tags is not None
+        assert text_dodge_card.base_form.passive_tags.dodge_chance_percent == 0
 
         delta, _, penalties = solver.evaluate_boss_gimmicks(text_dodge_card, boss)
 
@@ -1107,24 +1105,24 @@ class TestFullSolverIntegration:
         )
 
         # Cards 4-10: Sub-units (Floaters / Damage dealers)
-        for i in range(4, 11):
-            cards.append(
-                DokkanCard(
-                    id=5000 + i,
-                    name=f"Sub Unit {i}",
+        cards.extend(
+            DokkanCard(
+                id=5000 + i,
+                name=f"Sub Unit {i}",
+                element=i % 5,
+                rarity=4,
+                category_ids=[10, 20] if i % 2 == 0 else [10],
+                base_form=CardForm(
+                    form_id=5000 + i,
+                    form_index=0,
+                    form_name=f"Sub Unit {i} (Base)",
                     element=i % 5,
-                    rarity=4,
-                    category_ids=[10, 20] if i % 2 == 0 else [10],
-                    base_form=CardForm(
-                        form_id=5000 + i,
-                        form_index=0,
-                        form_name=f"Sub Unit {i} (Base)",
-                        element=i % 5,
-                        passive_tags=PassiveTags(slot1_viable=False, dr_base_percent=20),
-                        sa_tags=SATags(raise_def_turns=1),
-                    ),
-                )
+                    passive_tags=PassiveTags(slot1_viable=False, dr_base_percent=20),
+                    sa_tags=SATags(raise_def_turns=1),
+                ),
             )
+            for i in range(4, 11)
+        )
 
         return cards
 
@@ -1184,7 +1182,7 @@ class TestFullSolverIntegration:
     def test_duplicate_cards_in_pool_deduplicated(self, full_pool: list[DokkanCard]) -> None:
         solver = DokkanConstraintSolver()
         # Add duplicate card with identical ID
-        dup_pool = list(full_pool) + [full_pool[0]]
+        dup_pool = [*full_pool, full_pool[0]]
         result = solver.solve(dup_pool)
         assert len(result.team_cards) == 6
         assert len({c.id for c in result.team_cards}) == 6
@@ -1254,7 +1252,7 @@ class TestFullSolverIntegration:
             )
             for i in range(1, 7)
         ]
-        pool = [lead_a, lead_b] + subs
+        pool = [lead_a, lead_b, *subs]
         result = solver.solve(pool)
         assert result.leader.id == 1030431
 
@@ -1387,7 +1385,7 @@ class TestFullSolverIntegration:
         lead_t2.element = 0  # AGL (type advantage vs STR)
         lead_t1.element = 1  # TEQ (neutral/disadvantage)
 
-        res = solver.solve([lead_t1, lead_t2] + subs, boss_stage=boss)
+        res = solver.solve([lead_t1, lead_t2, *subs], boss_stage=boss)
         assert res.leader.id == 8001
 
     def test_tiered_leader_search_fallback_when_tier_has_insufficient_subs(self) -> None:
@@ -1426,7 +1424,7 @@ class TestFullSolverIntegration:
             )
             for i in range(1, 6)
         ]
-        res = solver.solve([lead_t1, lead_t2] + subs_t1 + subs_t2)
+        res = solver.solve([lead_t1, lead_t2, *subs_t1, *subs_t2])
         assert res.leader.id == 8004
 
     def test_tiered_leader_mission_category_priority_within_tier(self) -> None:
@@ -1472,7 +1470,7 @@ class TestFullSolverIntegration:
             missions=[],
             required_categories=[(3, "Hybrid Saiyans")],
         )
-        res = solver.solve([lead_ps, lead_hs] + subs, mission_batch=mission_batch)
+        res = solver.solve([lead_ps, lead_hs, *subs], mission_batch=mission_batch)
         assert res.leader.id == 8006
 
     def test_tiered_leader_mission_main_vs_extra_vs_personal_fallback(self) -> None:
@@ -1527,19 +1525,19 @@ class TestFullSolverIntegration:
         ]
         # 1. When main vs extra are present, main takes precedence
         mb = MissionBatch(missions=[], required_categories=[(3, "Realm of Gods")])
-        res1 = solver.solve([lead_main, lead_extra, lead_personal] + subs, mission_batch=mb)
+        res1 = solver.solve([lead_main, lead_extra, lead_personal, *subs], mission_batch=mb)
         assert res1.leader.id == 9001
 
         # 2. When only extra and personal are present, extra takes precedence over personal
-        res2 = solver.solve([lead_extra, lead_personal] + subs, mission_batch=mb)
+        res2 = solver.solve([lead_extra, lead_personal, *subs], mission_batch=mb)
         assert res2.leader.id == 9002
 
         # 3. Fallback: when NO leader in tier has the category in leader skill, fallback on personal category
         # Mission requires niche category "Golden Warriors" which none of the leader specs cover
-        for c in [lead_personal] + subs:
+        for c in [lead_personal, *subs]:
             c.categories.append("Golden Warriors")
         mb_niche = MissionBatch(missions=[], required_categories=[(3, "Golden Warriors")])
-        res3 = solver.solve([lead_personal, lead_extra] + subs, mission_batch=mb_niche)
+        res3 = solver.solve([lead_personal, lead_extra, *subs], mission_batch=mb_niche)
         # lead_personal has Golden Warriors in personal categories, while lead_extra does not
         assert res3.leader.id == 9003
 
@@ -1582,7 +1580,7 @@ class TestFullSolverIntegration:
         card_1030431.element = 1  # TEQ (disadvantage)
         rival_lead.element = 0  # AGL (advantage)
 
-        res = solver.solve([card_1030431, rival_lead] + subs, boss_stage=boss)
+        res = solver.solve([card_1030431, rival_lead, *subs], boss_stage=boss)
         # Rival lead has type advantage (+10.0 score) and 1030431 no longer gets +25.0 free bonus
         assert res.leader.id == 99999
 
@@ -1651,7 +1649,7 @@ class TestFullSolverIntegration:
 
         fake_dokkan = FakeDokkanDBClient()
         fake_dokkan.categories.append({"id": 9, "name": "Majin Buu Saga"})
-        fake_dokkan.get_category_leaders = lambda _cat_id, **_kwargs: [  # type: ignore
+        fake_dokkan.get_category_leaders = lambda _cat_id, **_kwargs: [  # type: ignore[method-assign]
             {
                 "id": 1034201,
                 "name": "Super Saiyan 3 Goku",
@@ -1712,11 +1710,12 @@ class TestFullSolverIntegration:
         ]
 
         mb = MissionBatch(missions=[], required_categories=[(6, "Majin Buu Saga")])
-        res = solver.solve([lead_170, lead_220] + subs, mission_batch=mb)
+        res = solver.solve([lead_170, lead_220, *subs], mission_batch=mb)
 
         # SS3 Goku ID 1034201 should be enriched to 220%, chosen as Tier 1 leader over 170% leader
         assert res.leader.id == 1034201
-        assert res.leader.leader_spec is not None and res.leader.leader_spec.base_boost_pct == 220.0
+        assert res.leader.leader_spec is not None
+        assert res.leader.leader_spec.base_boost_pct == 220.0
 
     def test_solver_multi_category_official_leader_isolation(self) -> None:
         from tests.harness.fake_dokkandb import FakeDokkanDBClient
@@ -1766,7 +1765,7 @@ class TestFullSolverIntegration:
                 ]
             return []
 
-        fake_dokkan.get_category_leaders = fake_get_category_leaders  # type: ignore
+        fake_dokkan.get_category_leaders = fake_get_category_leaders  # type: ignore[method-assign]
 
         solver = DokkanConstraintSolver(dokkandb=fake_dokkan)
 
@@ -1797,7 +1796,7 @@ class TestFullSolverIntegration:
             required_categories=[(3, "Cat A"), (3, "Cat B")],
         )
 
-        _res = solver.solve([card1, card2] + subs, mission_batch=mb)
+        _res = solver.solve([card1, card2, *subs], mission_batch=mb)
 
         assert card1.leader_spec is not None
         assert card1.leader_spec.main_category_ids == [8]

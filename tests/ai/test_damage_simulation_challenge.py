@@ -71,7 +71,7 @@ class TestThresholdBoundaryStress:
     """Stress tests exact boundary conditions for damage status classification."""
 
     @pytest.mark.parametrize(
-        "damage,expected_status",
+        ("damage", "expected_status"),
         [
             (-100, "IMMUNE"),
             (0, "IMMUNE"),

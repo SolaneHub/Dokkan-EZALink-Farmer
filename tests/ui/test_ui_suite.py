@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import io
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 from rich.console import Console
@@ -25,7 +26,7 @@ def _create_test_console() -> tuple[Console, io.StringIO]:
 class TestUIPanels:
     """Verifies presentation panels in dokkan_eza_link_farmer.ui.panels."""
 
-    def test_render_banner_and_help(self):
+    def test_render_banner_and_help(self) -> None:
         console, buf = _create_test_console()
         panels.render_banner(console)
         out = buf.getvalue()
@@ -39,7 +40,7 @@ class TestUIPanels:
         assert "link" in out
         assert "eza" in out
 
-    def test_render_doctor_ok_and_missing(self):
+    def test_render_doctor_ok_and_missing(self) -> None:
         report_ok = {
             "os": "Windows",
             "is_frozen": False,
@@ -68,7 +69,7 @@ class TestUIPanels:
         out = buf.getvalue()
         assert "winget install" in out
 
-    def test_render_status_and_ai_status(self):
+    def test_render_status_and_ai_status(self) -> None:
         info = {
             "device_serial": "emulator-5554",
             "task_running": True,
@@ -84,20 +85,21 @@ class TestUIPanels:
         assert "5 / 30" in out
 
         conf = MagicMock()
-        conf.model_family.value = "qwen"
-        conf.model_name = "qwen3.5:4b"
+        conf.model_family.value = "granite"
+        conf.model_name = "granite4:micro-h"
         conf.provider = "ollama"
         conf.base_url = "http://127.0.0.1:11434"
 
         console, buf = _create_test_console()
         panels.render_ai_status(conf, is_up=True, console=console)
         assert "ONLINE" in buf.getvalue()
+        assert "granite4:micro-h" in buf.getvalue()
 
         console, buf = _create_test_console()
         panels.render_ai_status(conf, is_up=False, console=console)
         assert "OFFLINE" in buf.getvalue()
 
-    def test_render_devices_table(self):
+    def test_render_devices_table(self) -> None:
         console, buf = _create_test_console()
         panels.render_devices_table([], console)
         assert "device" in buf.getvalue().lower() or "dispositiv" in buf.getvalue().lower()
@@ -109,7 +111,7 @@ class TestUIPanels:
         )
         assert "emulator-5554" in buf.getvalue()
 
-    def test_render_doctor_and_status_empty_partial_dict(self):
+    def test_render_doctor_and_status_empty_partial_dict(self) -> None:
         console, buf = _create_test_console()
         panels.render_doctor({}, console)
         assert "Diagnostics" in buf.getvalue() or "Diagnostica" in buf.getvalue()
@@ -118,7 +120,7 @@ class TestUIPanels:
         panels.render_status({}, console)
         assert "Status" in buf.getvalue() or "Stato" in buf.getvalue()
 
-    def test_render_panels_with_none_values_and_malformed_devices(self):
+    def test_render_panels_with_none_values_and_malformed_devices(self) -> None:
         console, buf = _create_test_console()
         panels.render_doctor(
             {"adb": None, "scrcpy": None, "install_help": None, "devices": None},
@@ -146,7 +148,7 @@ class TestUIPanels:
 class TestUIBriefing:
     """Verifies tactical briefings and visual team presentations in dokkan_eza_link_farmer.ui.briefing."""
 
-    def test_render_stage_boss_info(self):
+    def test_render_stage_boss_info(self) -> None:
         boss_info = {
             "phases": [
                 {
@@ -168,7 +170,7 @@ class TestUIBriefing:
         assert "Extreme AGL" in out
         assert "Cancels Dodge, AoE" in out
 
-    def test_render_mission_batches(self):
+    def test_render_mission_batches(self) -> None:
         batch = MagicMock()
         batch.summary = "6 Realm of Gods units"
         mission = MagicMock()
@@ -183,7 +185,7 @@ class TestUIBriefing:
         assert "6 Realm of Gods units" in out
         assert "#101" in out
 
-    def test_render_endgame_header_and_result(self):
+    def test_render_endgame_header_and_result(self) -> None:
         stage = BossStage(
             stage_id=101,
             event_id=1,
@@ -216,7 +218,7 @@ class TestUIBriefing:
         briefing.render_endgame_result(res_fail, console)
         assert "without clear" in buf.getvalue()
 
-    def test_render_team_presentation(self):
+    def test_render_team_presentation(self) -> None:
         lead = DokkanCard(id=101, name="Goku", subname="Supreme", element=44)
         friend = copy.copy(lead)
         friend.is_friend_leader = True
@@ -256,7 +258,7 @@ class TestUIBriefing:
         assert "Leader • Floater" in out
         assert "Friend • Floater" in out
 
-    def test_render_endgame_result_empty_winning_team(self):
+    def test_render_endgame_result_empty_winning_team(self) -> None:
         console, buf = _create_test_console()
         res = MagicMock()
         res.success = True
@@ -265,7 +267,7 @@ class TestUIBriefing:
         briefing.render_endgame_result(res, console=console)
         assert "Team N/A" in buf.getvalue()
 
-    def test_render_linking_partners_plain_objects(self):
+    def test_render_linking_partners_plain_objects(self) -> None:
         console, buf = _create_test_console()
         partner_mock = MagicMock()
         del partner_mock.rich_formatted_name
@@ -279,7 +281,7 @@ class TestUIBriefing:
         assert "Goku (Target)" in out
         assert "Vegeta (Plain)" in out
 
-    def test_render_stage_boss_info_none_bosses_and_mixed_mechanics(self):
+    def test_render_stage_boss_info_none_bosses_and_mixed_mechanics(self) -> None:
         console, buf = _create_test_console()
         boss_info = {
             "phases": [
@@ -300,39 +302,41 @@ class TestUIBriefing:
         assert "Broly" in out
         assert "Dodge Cancel, AoE" in out
 
-    def test_render_ai_stage_synthesis_header_dict_phases(self):
+    def test_render_ai_stage_synthesis_header_dict_phases(self) -> None:
         console, buf = _create_test_console()
 
         class MockStage:
             event_name = "Red Zone"
             stage_name = "Stage 1"
             stage_id = 101
-            phases = [{"element_name": "Extreme AGL", "cancels_dodge": True}]
+            phases: ClassVar[list[dict[str, Any]]] = [
+                {"element_name": "Extreme AGL", "cancels_dodge": True}
+            ]
 
         briefing.render_ai_stage_synthesis_header(MockStage(), console=console)
         out = buf.getvalue()
         assert "Red Zone" in out
         assert "Cancels Dodge" in out
 
-    def test_render_team_presentation_plain_objects_and_shortlist(self):
+    def test_render_team_presentation_plain_objects_and_shortlist(self) -> None:
         console, buf = _create_test_console()
 
         class MockRec:
             boss_stage = None
             mission_summary = None
-            all_cards = []
+            all_cards: ClassVar[list[Any]] = []
             leader = None
             friend_leader = None
 
             class Rot:
                 slot1 = None
                 slot2 = object()
-                shared_links = []
+                shared_links: ClassVar[list[Any]] = []
                 synergy_score = 5.0
 
             rotation_a = Rot()
             rotation_b = Rot()
-            floaters = [object()]
+            floaters: ClassVar[list[Any]] = [object()]
             ai_reasoning = None
             tactical_analysis = None
 
@@ -347,7 +351,7 @@ class TestUIBriefing:
         assert "Good sub" in out
         assert "8.5" in out
 
-    def test_render_mission_batches_and_endgame_header_none_safety(self):
+    def test_render_mission_batches_and_endgame_header_none_safety(self) -> None:
         console, buf = _create_test_console()
         mock_batch = MagicMock()
         mock_batch.missions = None
@@ -369,7 +373,7 @@ class TestUIBriefing:
 class TestUIWizards:
     """Verifies interactive wizard flows and prompt handling in dokkan_eza_link_farmer.ui.wizards."""
 
-    def test_handle_stage_farm_interactive_direct(self):
+    def test_handle_stage_farm_interactive_direct(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
         wizards.handle_stage_farm_interactive(engine, console, ["10", "--boost", "--super2"])
@@ -377,7 +381,13 @@ class TestUIWizards:
             runs=10, use_boost=True, preferred_difficulty="super2"
         )
 
-    def test_handle_stage_farm_interactive_none_args(self):
+        engine.start_stage_farm.reset_mock()
+        wizards.handle_stage_farm_interactive(engine, console, ["5", "meat"])
+        engine.start_stage_farm.assert_called_once_with(
+            runs=5, use_boost=None, use_meat=True, preferred_difficulty=None
+        )
+
+    def test_handle_stage_farm_interactive_none_args(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
         wizards.handle_stage_farm_interactive(engine, console, None)
@@ -385,7 +395,7 @@ class TestUIWizards:
             runs=None, use_boost=None, preferred_difficulty=None
         )
 
-    def test_handle_link_interactive_none_and_args(self):
+    def test_handle_link_interactive_none_and_args(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
         wizards.handle_link_interactive(engine, console, ["15", "--ur", "--lr", "39-3", "--boost"])
@@ -405,7 +415,7 @@ class TestUIWizards:
             wizards.handle_link_interactive(engine, console, None)
             engine.start_link_level_farm.assert_not_called()
 
-    def test_handle_eza_interactive_direct_and_cancel(self):
+    def test_handle_eza_interactive_direct_and_cancel(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
         wizards.handle_eza_interactive(engine, console, ["45"])
@@ -417,7 +427,7 @@ class TestUIWizards:
             wizards.handle_eza_interactive(engine, console, None)
             engine.start_eza_farm.assert_not_called()
 
-    def test_select_challenge_boss_stage_selection_and_cancellation(self):
+    def test_select_challenge_boss_stage_selection_and_cancellation(self) -> None:
         engine = MagicMock()
         engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Test Event"}]
         engine.dokkandb.get_event_details.return_value = {
@@ -457,7 +467,7 @@ class TestUIWizards:
             res = wizards.select_challenge_boss_stage(engine, console)
             assert res is None
 
-    def test_select_challenge_boss_stage_dokkandb_cancellation(self):
+    def test_select_challenge_boss_stage_dokkandb_cancellation(self) -> None:
         engine = MagicMock()
         engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Test Event"}]
         engine.dokkandb.get_event_details.return_value = {
@@ -473,7 +483,7 @@ class TestUIWizards:
             res = wizards.select_challenge_boss_stage(engine, console)
             assert res is None
 
-    def test_prompt_stage_missions_cancellation(self):
+    def test_prompt_stage_missions_cancellation(self) -> None:
         stage = MagicMock()
         stage.event_id = 100
         stage.stage_id = 10001
@@ -489,7 +499,7 @@ class TestUIWizards:
             res = wizards.prompt_stage_missions(stage, dokkandb, console)
             assert res is None
 
-    def test_ai_find_partners_and_build_team_cancellation(self):
+    def test_ai_find_partners_and_build_team_cancellation(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
 
@@ -517,7 +527,7 @@ class TestUIWizards:
             mock_select.return_value.ask.return_value = "cancel"
             wizards.handle_ai_interactive(engine, console, args=[])
 
-    def test_handle_box_scan_interactive_cancellation_and_custom_prompt(self):
+    def test_handle_box_scan_interactive_cancellation_and_custom_prompt(self) -> None:
         engine = MagicMock()
         engine.adb.is_connected.return_value = True
         console, _ = _create_test_console()
@@ -535,7 +545,7 @@ class TestUIWizards:
             wizards.handle_box_scan_interactive(engine, console)
             engine.start_box_scanner.assert_not_called()
 
-    def test_handle_challenge_interactive_cancellation_during_stage_and_confirm(self):
+    def test_handle_challenge_interactive_cancellation_during_stage_and_confirm(self) -> None:
         engine = MagicMock()
         engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Event 100"}]
         engine.dokkandb.get_event_details.return_value = {
@@ -562,7 +572,7 @@ class TestUIWizards:
             wizards.handle_challenge_interactive(engine, console)
             engine.start_challenge_farm.assert_not_called()
 
-    def test_handle_eza_interactive_target_level_cancellation(self):
+    def test_handle_eza_interactive_target_level_cancellation(self) -> None:
         engine = MagicMock()
         console, _ = _create_test_console()
 
@@ -586,15 +596,15 @@ class TestUIWizards:
 class TestUITerminalCLI:
     """Verifies TerminalCLI command routing and zero-interaction flag handling."""
 
-    def test_ui_package_exports(self):
-        import dokkan_eza_link_farmer.ui as ui
+    def test_ui_package_exports(self) -> None:
+        from dokkan_eza_link_farmer import ui
 
         assert hasattr(ui, "TerminalCLI")
         assert hasattr(ui, "briefing")
         assert hasattr(ui, "panels")
         assert hasattr(ui, "wizards")
 
-    def test_handle_enrich_box_delegation_and_resilience(self):
+    def test_handle_enrich_box_delegation_and_resilience(self) -> None:
         engine = MagicMock()
         cli = TerminalCLI(engine)
 
@@ -618,7 +628,7 @@ class TestUITerminalCLI:
             mock_sync.side_effect = RuntimeError("Sync failure")
             cli.handle_enrich_box(["--force"])
 
-    def test_declarative_cli_flags_zero_interaction(self):
+    def test_declarative_cli_flags_zero_interaction(self) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
         engine = MagicMock()
         engine.is_task_running.return_value = False
@@ -757,7 +767,7 @@ class TestUITerminalCLI:
             cli_ai_pos.run()
             mock_ai_endgame.assert_called_once_with("10101")
 
-    def test_handle_challenge_interactive_declarative_stage_and_event_id(self):
+    def test_handle_challenge_interactive_declarative_stage_and_event_id(self) -> None:
         """Verifies handle_challenge_interactive executes zero-interaction runs for event IDs and stage flags."""
         engine = MagicMock()
         engine.dokkandb.get_challenge_events.return_value = [
@@ -798,7 +808,7 @@ class TestUITerminalCLI:
         engine.start_challenge_farm.assert_called_once()
         assert engine.start_challenge_farm.call_args[1]["stage_num"] == 2
 
-    def test_handle_eza_interactive_declarative_flags(self):
+    def test_handle_eza_interactive_declarative_flags(self) -> None:
         """Verifies that handle_eza_interactive parses varied declarative level flags without interaction."""
         engine = MagicMock()
         console, _ = _create_test_console()
@@ -817,7 +827,7 @@ class TestUITerminalCLI:
             wizards.handle_eza_interactive(engine, console, flag_args)
             engine.start_eza_farm.assert_called_once_with(target_level=expected_lvl)
 
-    def test_handle_link_interactive_declarative_flags(self):
+    def test_handle_link_interactive_declarative_flags(self) -> None:
         """Verifies that handle_link_interactive parses stage and options with zero secondary prompts."""
         engine = MagicMock()
         console, _ = _create_test_console()
@@ -845,19 +855,46 @@ class TestUITerminalCLI:
         engine.start_link_level_farm.assert_called_once()
         assert engine.start_link_level_farm.call_args[1]["target_stage"] == "area_39_3"
 
-        # Regex resolution for arbitrary story quest stage
-        stage_id, stage_desc = wizards._resolve_link_stage("34-4")
-        assert stage_id == "area_34_4"
-        assert "34" in stage_desc and "4" in stage_desc
+        engine.start_link_level_farm.reset_mock()
+        engine.is_task_running.return_value = False
+        cli_meat = TerminalCLI(engine, args=["--link", "39-3", "--meat"])
+        cli_meat.run()
+        engine.start_link_level_farm.assert_called_once()
+        assert engine.start_link_level_farm.call_args[1]["use_meat"] is True
 
-    def test_terminal_cli_monitor_task(self):
+        # Interactive `link --boost --meat` (without stage) still shows stage menu while keeping flags
+        engine.reset_mock()
+        with (
+            patch("questionary.select") as mock_select,
+            patch("questionary.text") as mock_text,
+            patch("questionary.checkbox") as mock_checkbox,
+        ):
+            mock_select.return_value.ask.return_value = "area_35_1"
+            mock_text.return_value.ask.return_value = ""
+            mock_checkbox.return_value.ask.return_value = ["lr"]
+            wizards.handle_link_interactive(engine, console, ["--boost", "--meat"])
+            mock_select.assert_called_once()
+            engine.start_link_level_farm.assert_called_once()
+            kw_menu = engine.start_link_level_farm.call_args[1]
+            assert kw_menu["target_stage"] == "area_35_1"
+            assert kw_menu["use_boost"] is True
+            assert kw_menu["use_meat"] is True
+            assert kw_menu["filter_lr"] is True
+
+        # Regex resolution for arbitrary story quest stage
+        stage_id, stage_desc = wizards.resolve_link_stage("34-4")
+        assert stage_id == "area_34_4"
+        assert "34" in stage_desc
+        assert "4" in stage_desc
+
+    def test_terminal_cli_monitor_task(self) -> None:
         """Verifies that monitor_task polls while task is running and handles exit safely."""
         engine = MagicMock()
         cli = TerminalCLI(engine)
 
         call_count = [0]
 
-        def fake_is_running():
+        def fake_is_running() -> bool:
             call_count[0] += 1
             return call_count[0] < 3
 

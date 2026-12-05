@@ -16,6 +16,7 @@ Covers:
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -37,6 +38,9 @@ from dokkan_eza_link_farmer.ai.team_builder import (
     CandidateEvaluation,
     TeamBuilder,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.fixture
@@ -766,7 +770,7 @@ class TestFullTeamRecommendationIntegration:
 class TestTeamBuilderUserBoxAndTableFormatting:
     """Verifies user box loading, multiline name sanitization, and category resolution."""
 
-    def test_load_user_box_parses_serialized_cards(self, tmp_path) -> None:
+    def test_load_user_box_parses_serialized_cards(self, tmp_path: Path) -> None:
         box_file = tmp_path / "test_user_box.json"
         card_data = {
             "cards": [
@@ -1021,7 +1025,9 @@ class TestTeamBuilderUserBoxAndTableFormatting:
             )
             pool.append(new_c)
 
-        def fake_chat_completion(messages, **_kwargs):
+        def fake_chat_completion(
+            messages: list[dict[str, Any]], **_kwargs: Any
+        ) -> tuple[str, None]:
             user_msg = next(m["content"] for m in messages if m["role"] == "user")
             system_msg = next(m["content"] for m in messages if m["role"] == "system")
             assert "CRITICAL MANDATORY REQUIREMENT" in system_msg
@@ -1066,7 +1072,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
 class TestFriendLeaderAndRotationConsistency:
     """Tests for friend leader selection hierarchy, fallback and rotation consistency."""
 
-    def test_identical_card_highest_priority(self, sample_leader_200: DokkanCard):
+    def test_identical_card_highest_priority(self, sample_leader_200: DokkanCard) -> None:
         tb = TeamBuilder()
         identical_friend = DokkanCard(
             id=sample_leader_200.id,
@@ -1102,7 +1108,7 @@ class TestFriendLeaderAndRotationConsistency:
 
     def test_fallback_to_exact_copy_of_leader_when_pool_incompatible_or_empty(
         self, sample_leader_200: DokkanCard
-    ):
+    ) -> None:
         tb = TeamBuilder()
         incompatible_cand = DokkanCard(
             id=8888,
@@ -1135,7 +1141,7 @@ class TestFriendLeaderAndRotationConsistency:
 
     def test_compatible_candidate_selection_when_covering_five_members(
         self, sample_leader_200: DokkanCard
-    ):
+    ) -> None:
         tb = TeamBuilder()
         compatible_cand = DokkanCard(
             id=7777,
@@ -1160,7 +1166,9 @@ class TestFriendLeaderAndRotationConsistency:
         assert selected.id == 7777
         assert getattr(selected, "is_friend_leader", False) is True
 
-    def test_rotation_labeling_and_friend_leader_consistency(self, sample_leader_200: DokkanCard):
+    def test_rotation_labeling_and_friend_leader_consistency(
+        self, sample_leader_200: DokkanCard
+    ) -> None:
         tb = TeamBuilder()
         team = [sample_leader_200] + [
             DokkanCard(
@@ -1204,7 +1212,7 @@ class TestFriendLeaderAndRotationConsistency:
 
     def test_friend_leader_does_not_displace_core_starter_even_with_high_synergy_links(
         self, sample_leader_200: DokkanCard
-    ):
+    ) -> None:
         """Friend leader with top-tier link synergy but inferior boost (<200%) should be floated."""
         tb = TeamBuilder()
         # Subs have 200% boost and standard links
@@ -1406,7 +1414,7 @@ class TestMultiEnemyAdvisorAndBriefing:
             "Thought",
         )
 
-        chosen, reason = tb.consult_ollama_advisor(
+        _chosen, _reason = tb.consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=multi_enemy_boss_stage,

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Slow pre-release synthetic visual OCR box scanner integration test.
 
 Verifies end-to-end scanning of simulated cards with swipe transitions using FastSyntheticOCR,
@@ -92,7 +93,7 @@ class FastSyntheticOCR:
 
 def test_box_scanner_synthetic_integration_end_to_end() -> None:
     """Verifies end-to-end scanning of 3 consecutive simulated cards with swipe transition."""
-    card_defs = [
+    card_defs: list[dict[str, Any]] = [
         {
             "id": 1001,
             "name": "Super Saiyan Goku",
@@ -188,42 +189,42 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
         )
 
         fast_ocr = FastSyntheticOCR(card_defs)
-        scanner._ocr = fast_ocr  # type: ignore[assignment]
+        scanner._ocr = fast_ocr
         if hasattr(scanner, "_banner_extractor"):
             scanner._banner_extractor.ocr = fast_ocr  # type: ignore[attr-defined]
         if hasattr(scanner, "_detail_evaluator"):
             scanner._detail_evaluator.ocr = fast_ocr  # type: ignore[attr-defined]
 
-        scanner._init_catalog()
+        scanner.init_catalog()
 
-        if not hasattr(scanner, "_extract_banner_text"):
-            scanner._extract_banner_text = lambda img: scanner_module.extract_banner_text(
+        if not hasattr(scanner, "extract_banner_text"):
+            scanner.extract_banner_text = lambda img: scanner_module.extract_banner_text(  # type: ignore[method-assign]
                 img, ocr=scanner._ocr
-            )  # type: ignore[attr-defined]
-        if not hasattr(scanner, "_extract_element_badge"):
-            scanner._extract_element_badge = lambda img: scanner_module.extract_element_badge(
+            )
+        if not hasattr(scanner, "extract_element_badge"):
+            scanner.extract_element_badge = lambda img: scanner_module.extract_element_badge(  # type: ignore[method-assign]
                 img, ocr=scanner._ocr
-            )  # type: ignore[attr-defined]
-        if not hasattr(scanner, "_match_card_candidate"):
-            scanner._match_card_candidate = lambda txt, detected_class=None, detected_elem=None: (  # type: ignore[attr-defined]
-                scanner_module.CatalogMatcher(scanner._catalog).match_card_candidate(
+            )
+        if not hasattr(scanner, "match_card_candidate"):
+            scanner.match_card_candidate = (  # type: ignore[method-assign]
+                lambda txt, detected_class=None, detected_elem=None: scanner_module.CatalogMatcher(
+                    scanner._catalog
+                ).match_card_candidate(
                     txt, detected_class=detected_class, detected_elem=detected_elem
                 )
             )
-        if not hasattr(scanner, "_extract_level_and_sa"):
-            scanner._extract_level_and_sa = lambda img, rarity=4: (
-                scanner_module.extract_level_and_sa(  # type: ignore[attr-defined]
-                    img, ocr=scanner._ocr, rarity=rarity
-                )
+        if not hasattr(scanner, "extract_level_and_sa"):
+            scanner.extract_level_and_sa = lambda img, rarity=4: (  # type: ignore[method-assign]
+                scanner_module.extract_level_and_sa(img, ocr=scanner._ocr, rarity=rarity)
             )
-        if not hasattr(scanner, "_extract_potential_and_rainbow"):
-            scanner._extract_potential_and_rainbow = (  # type: ignore[attr-defined]
+        if not hasattr(scanner, "extract_potential_and_rainbow"):
+            scanner.extract_potential_and_rainbow = (  # type: ignore[method-assign]
                 lambda img, curr_sa=10, max_sa=10: scanner_module.extract_potential_and_rainbow(
                     img, ocr=scanner._ocr, curr_sa=curr_sa, max_sa=max_sa
                 )
             )
-        if not hasattr(scanner, "_stitch_marquee_text"):
-            scanner._stitch_marquee_text = staticmethod(scanner_module.stitch_marquee_text)  # type: ignore[attr-defined]
+        if not hasattr(scanner, "stitch_marquee_text"):
+            scanner.stitch_marquee_text = staticmethod(scanner_module.stitch_marquee_text)
 
         start_time = time.time()
         with patch("time.sleep", return_value=None):

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Unified test suite for Combat Telemetry, Endgame Runner, and Subsystem Isolation.
 
 Consolidates:
@@ -17,12 +18,12 @@ from __future__ import annotations
 import ast
 import inspect
 import json
-from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-import dokkan_eza_link_farmer.ai as ai
+from dokkan_eza_link_farmer import ai
 from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage, list_boss_stages
 from dokkan_eza_link_farmer.ai.endgame import (
     CombatRingBuffer,
@@ -61,6 +62,9 @@ from dokkan_eza_link_farmer.automation.tasks import (
 )
 from dokkan_eza_link_farmer.core import bot_engine
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def make_card(
@@ -489,7 +493,7 @@ class TestEpisodicMemoryDecisionTree:
             ],
         )
 
-        box = list(current_team) + [second_lead, sub_agl, sub_high_link]
+        box = [*current_team, second_lead, sub_agl, sub_high_link]
         return current_team, box
 
     def test_decision_tree_instant_retry_low_hp(
@@ -700,7 +704,7 @@ class TestEpisodicMemoryDecisionTree:
             dr_pct=40,
         )
 
-        custom_box = list(current_team) + [cand_low_link, cand_high_link]
+        custom_box = [*current_team, cand_low_link, cand_high_link]
 
         snapshot = TurnSnapshot(
             turn_number=4,
@@ -769,7 +773,7 @@ class TestEpisodicMemoryDecisionTree:
             links=["Super Saiyan", "GT", "Prepared for Battle", "Fierce Battle"],
         )
 
-        custom_box = list(current_team) + [cand_isolated_1, cand_isolated_2, pair_u1, pair_u2]
+        custom_box = [*current_team, cand_isolated_1, cand_isolated_2, pair_u1, pair_u2]
 
         snapshot = TurnSnapshot(
             turn_number=4,
@@ -888,7 +892,9 @@ class TestEpisodicMemoryDecisionTree:
 
 
 @pytest.fixture
-def test_box_and_stage(tmp_path: Path):
+def test_box_and_stage(
+    tmp_path: Path,
+) -> tuple[list[DokkanCard], BossStage, Path, Path]:
     """Fixture providing user box cards, a 3-phase challenge stage, and file paths."""
     box_path = tmp_path / "user_box.json"
     memory_path = tmp_path / "ai_memory.json"
@@ -961,13 +967,17 @@ def test_box_and_stage(tmp_path: Path):
 class TestEndgameRunnerFullLifecycle:
     """Simulates the 3-Run End-to-End Orchestrator Loop."""
 
-    def test_endgame_runner_3_run_lifecycle(self, test_box_and_stage) -> None:
+    def test_endgame_runner_3_run_lifecycle(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
         formation_calls: list[list[int]] = []
         formation_slots: list[int | None] = []
 
-        def mock_formation(team_cards, target_slot=None, **_kwargs):
+        def mock_formation(
+            team_cards: list[DokkanCard], target_slot: int | None = None, **_kwargs: Any
+        ) -> bool:
             formation_calls.append([c.id for c in team_cards])
             formation_slots.append(target_slot)
             return True
@@ -976,7 +986,7 @@ class TestEndgameRunnerFullLifecycle:
 
         def battle_simulator(
             attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
-        ):
+        ) -> tuple[Literal["victory", "defeat"], TurnSnapshot, list[CombatFrame]]:
             if attempt_num == 1:
                 culprit_card = current_team[4]
                 recorded_culprit_id.append(culprit_card.id)
@@ -1015,7 +1025,7 @@ class TestEndgameRunnerFullLifecycle:
                 ]
                 return ("defeat", snap, frames)
 
-            elif attempt_num == 2:
+            if attempt_num == 2:
                 snap = TurnSnapshot(
                     turn_number=6,
                     boss_phase_index=3,
@@ -1037,7 +1047,7 @@ class TestEndgameRunnerFullLifecycle:
                 ]
                 return ("defeat", snap, frames)
 
-            elif attempt_num == 3:
+            if attempt_num == 3:
                 snap = TurnSnapshot(
                     turn_number=7,
                     boss_phase_index=3,
@@ -1102,10 +1112,14 @@ class TestEndgameRunnerFullLifecycle:
 class TestEndgameRunnerEdgeCases:
     """Verifies boundary conditions, max attempts limit, and error handling."""
 
-    def test_max_attempts_limit_reached(self, test_box_and_stage) -> None:
-        cards, stage, box_path, memory_path = test_box_and_stage
+    def test_max_attempts_limit_reached(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
+        _cards, stage, box_path, memory_path = test_box_and_stage
 
-        def always_die(_attempt_num, current_team, _target_stage):
+        def always_die(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["defeat"], TurnSnapshot, list[CombatFrame]]:
             snap = TurnSnapshot(
                 turn_number=1,
                 boss_phase_index=1,
@@ -1136,7 +1150,9 @@ class TestEndgameRunnerEdgeCases:
         assert runner.current_state == EndgameRunnerState.MAX_ATTEMPTS_REACHED
         assert "Failed to clear stage" in res.message
 
-    def test_runner_stop_signal(self, test_box_and_stage) -> None:
+    def test_runner_stop_signal(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
         runner = EndgameRunner(
             user_box_path=box_path,
@@ -1151,11 +1167,15 @@ class TestEndgameRunnerEdgeCases:
         assert res.success is False
         assert res.attempts == 0
 
-    def test_endgame_runner_with_catalog_stage_broly(self, test_box_and_stage) -> None:
+    def test_endgame_runner_with_catalog_stage_broly(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         _cards, _, box_path, memory_path = test_box_and_stage
         broly_stage = get_boss_stage("rz_broly")
 
-        def instant_win_sim(_attempt_num, current_team, _target_stage):
+        def instant_win_sim(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
             snap = TurnSnapshot(
                 turn_number=4,
                 boss_phase_index=4,
@@ -1184,12 +1204,17 @@ class TestEndgameRunnerEdgeCases:
         assert res.success is True
         assert res.attempts == 1
         assert len(res.winning_team) == 6
-        assert res.stage is not None and res.stage.stage_id == 10101
+        assert res.stage is not None
+        assert res.stage.stage_id == 10101
 
-    def test_endgame_runner_friend_leader_immunity(self, test_box_and_stage) -> None:
+    def test_endgame_runner_friend_leader_immunity(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
-        def friend_death_then_win(attempt_num, current_team, _target_stage):
+        def friend_death_then_win(
+            attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory", "defeat"], TurnSnapshot, list[CombatFrame]]:
             if attempt_num == 1:
                 snap = TurnSnapshot(
                     turn_number=3,
@@ -1211,17 +1236,16 @@ class TestEndgameRunnerEdgeCases:
                     )
                 ]
                 return ("defeat", snap, frames)
-            else:
-                snap = TurnSnapshot(
-                    turn_number=5,
-                    boss_phase_index=3,
-                    boss_element=21,
-                    boss_element_name="Extreme TEQ",
-                    boss_hp_percent=0.0,
-                    player_hp_percent=100.0,
-                    active_rotation=[current_team[0], current_team[1], current_team[2]],
-                )
-                return ("victory", snap, [])
+            snap = TurnSnapshot(
+                turn_number=5,
+                boss_phase_index=3,
+                boss_element=21,
+                boss_element_name="Extreme TEQ",
+                boss_hp_percent=0.0,
+                player_hp_percent=100.0,
+                active_rotation=[current_team[0], current_team[1], current_team[2]],
+            )
+            return ("victory", snap, [])
 
         runner = EndgameRunner(
             user_box_path=box_path,
@@ -1243,7 +1267,9 @@ class TestEndgameRunnerEdgeCases:
         assert res.decisions[0].action == "InstantRetry"
         assert "Friend Leader (Slot 7)" in res.decisions[0].reason
 
-    def test_bot_engine_run_ai_endgame_sync(self, test_box_and_stage) -> None:
+    def test_bot_engine_run_ai_endgame_sync(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         cards, stage, _box_path, _memory_path = test_box_and_stage
         engine = BotEngine()
 
@@ -1259,7 +1285,9 @@ class TestEndgameRunnerEdgeCases:
             assert res.attempts == 1
             assert mock_runner_run.called
 
-    def test_bot_engine_start_ai_endgame_background(self, test_box_and_stage) -> None:
+    def test_bot_engine_start_ai_endgame_background(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
         cards, stage, _box_path, _memory_path = test_box_and_stage
         engine = BotEngine()
 
@@ -1423,7 +1451,7 @@ class TestSubsystemIsolation:
         """Verifies thread-safe concurrent access to lazy exports on dokkan_eza_link_farmer.ai."""
         import concurrent.futures
 
-        def load_symbol(sym_name: str):
+        def load_symbol(sym_name: str) -> Any:
             return getattr(ai, sym_name)
 
         symbols = [
@@ -1440,7 +1468,7 @@ class TestSubsystemIsolation:
 
     def test_canonical_endgame_modules(self) -> None:
         """Verifies that endgame package and its canonical modules remain operational."""
-        import dokkan_eza_link_farmer.ai.endgame as endgame
+        from dokkan_eza_link_farmer.ai import endgame
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner as CanonicalRunner
         from dokkan_eza_link_farmer.ai.endgame.telemetry import (
             CombatRingBuffer as CanonicalRingBuffer,

@@ -15,6 +15,7 @@ Validates:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -126,11 +127,11 @@ class TestTacticalMatrixSchemaAndTypes:
         cards = matrix_data["cards"]
         for c in cards:
             cid = c["card_id"]
-            assert isinstance(c["name"], str) and c["name"].strip(), f"Card {cid} empty name"
+            assert isinstance(c["name"], str)
+            assert c["name"].strip(), f"Card {cid} empty name"
             assert isinstance(c["subname"], str), f"Card {cid} subname not str"
-            assert isinstance(c["element"], str) and c["element"].strip(), (
-                f"Card {cid} invalid element"
-            )
+            assert isinstance(c["element"], str)
+            assert c["element"].strip(), f"Card {cid} invalid element"
             assert c["rarity"] in VALID_RARITIES, f"Card {cid} invalid rarity: {c['rarity']}"
             assert c["slot1_status"] in VALID_STATUSES, (
                 f"Card {cid} invalid status: {c['slot1_status']}"
@@ -148,7 +149,7 @@ class TestTacticalMatrixSchemaAndTypes:
                 assert isinstance(score, (int, float)), (
                     f"Card {cid} {score_field} not numeric: {score}"
                 )
-                assert score == score, f"Card {cid} {score_field} is NaN"
+                assert not math.isnan(score), f"Card {cid} {score_field} is NaN"
                 assert 0.0 <= score <= 10.0, (
                     f"Card {cid} {score_field} out of range [0.0, 10.0]: {score}"
                 )
@@ -212,7 +213,8 @@ class TestTacticalMatrixEdgeCasesAndTagConflicts:
         for c in cards:
             cid = c["card_id"]
             if c["has_intro_cliff"]:
-                assert isinstance(c["cliff_turn"], int) and c["cliff_turn"] >= 1, (
+                assert isinstance(c["cliff_turn"], int)
+                assert c["cliff_turn"] >= 1, (
                     f"Card {cid} has_intro_cliff is True but cliff_turn is invalid: {c['cliff_turn']}"
                 )
             else:
@@ -234,7 +236,8 @@ class TestTacticalMatrixEdgeCasesAndTagConflicts:
                 assert c["slot1_status"] == "LETHAL", (
                     f"Card {cid} has slot 2/3 guard but slot1_status = {c['slot1_status']} (expected LETHAL)"
                 )
-                assert c["slot_1_warning"] is not None and "FATAL TRAP" in c["slot_1_warning"], (
+                assert c["slot_1_warning"] is not None
+                assert "FATAL TRAP" in c["slot_1_warning"], (
                     f"Card {cid} has slot 2/3 guard but missing FATAL TRAP warning"
                 )
 
@@ -261,7 +264,8 @@ class TestTacticalMatrixEdgeCasesAndTagConflicts:
         for c in cards:
             cid = c["card_id"]
             if c["slot1_status"] == "LETHAL":
-                assert isinstance(c["slot_1_warning"], str) and c["slot_1_warning"].strip(), (
+                assert isinstance(c["slot_1_warning"], str)
+                assert c["slot_1_warning"].strip(), (
                     f"Card {cid} is LETHAL but missing slot_1_warning"
                 )
 
@@ -269,7 +273,8 @@ class TestTacticalMatrixEdgeCasesAndTagConflicts:
         self, matrix_data: dict[str, Any]
     ) -> None:
         """Iconic tanks like Orange Piccolo (1025591) and Golden Frieza (1024511)
-        must not be falsely classified as slot_2_3_locked with score 0.0 and fatal trap."""
+        must not be falsely classified as slot_2_3_locked with score 0.0 and fatal trap.
+        """
         by_id = matrix_data["cards_by_id"]
         # 1025591: Piccolo (Power Awakening)
         if "1025591" in by_id:

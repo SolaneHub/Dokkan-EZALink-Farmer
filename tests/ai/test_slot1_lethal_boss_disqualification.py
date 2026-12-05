@@ -29,7 +29,9 @@ class TestSlot1LethalBossDisqualification:
             ],
         )
 
-    def test_goten_int_rejected_from_slot1_against_lethal_boss(self, lethal_boss_stage: BossStage):
+    def test_goten_int_rejected_from_slot1_against_lethal_boss(
+        self, lethal_boss_stage: BossStage
+    ) -> None:
         """Goten INT has 50% DR but NO Guard and NO Dodge. Against 8.2M TEQ Super he takes 5M damage -> DISQUALIFIED."""
         goten_passive = "*Basic effect(s)*\n- ATK & DEF 180%\n- Reduces damage received by 50%\n"
         goten = DokkanCard(
@@ -49,7 +51,7 @@ class TestSlot1LethalBossDisqualification:
 
     def test_goku_and_vegeta_int_rejected_from_slot1_against_lethal_boss(
         self, lethal_boss_stage: BossStage
-    ):
+    ) -> None:
         """LR INT Vegito has 70% Dodge but 0% DR and NO Guard. Missing 1 dodge = 10M damage -> DISQUALIFIED."""
         vegito_passive = (
             "*Basic effect(s)*\n- ATK & DEF 300%\n- Great chance of evading enemy's attack\n"
@@ -71,7 +73,7 @@ class TestSlot1LethalBossDisqualification:
 
     def test_solver_strictly_prevents_duplicate_same_name_characters(
         self, lethal_boss_stage: BossStage
-    ):
+    ) -> None:
         """Verifies solver never includes two cards with the exact same base form name in the 6-man team."""
         leader = DokkanCard(
             id=1033061,
@@ -173,7 +175,7 @@ class TestSlot1LethalBossDisqualification:
             ),
         ]
 
-        pool = [leader, card_copy1, card_copy2] + other_cards
+        pool = [leader, card_copy1, card_copy2, *other_cards]
         solver = DokkanConstraintSolver()
         res = solver.solve(pool, boss_stage=lethal_boss_stage, forced_leader=leader)
 

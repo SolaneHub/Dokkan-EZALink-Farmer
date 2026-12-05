@@ -14,9 +14,8 @@ import sys
 import pytest
 
 import dokkan_eza_link_farmer.ai as ai_pkg
-import dokkan_eza_link_farmer.ai.boss_models as boss_models
-import dokkan_eza_link_farmer.ai.card_models as card_models
 import dokkan_eza_link_farmer.ai.models as models_facade
+from dokkan_eza_link_farmer.ai import boss_models, card_models
 
 
 class TestModularExtraction:
@@ -70,6 +69,7 @@ class TestModularExtraction:
             [sys.executable, "-c", code],
             capture_output=True,
             text=True,
+            check=False,
         )
         assert result.returncode == 0, f"Import failed with stderr: {result.stderr}"
 
@@ -348,7 +348,7 @@ class TestSchemaSerializationImmutability:
         assert card_models.DokkanCard.from_dict(minimal_card) is minimal_card
 
         with pytest.raises(TypeError):
-            card_models.DokkanCard.from_dict(None)  # type: ignore
+            card_models.DokkanCard.from_dict(None)
 
         assert card_models.PassiveTags.from_dict(None) == card_models.PassiveTags()
         assert card_models.SATags.from_dict(None) == card_models.SATags()

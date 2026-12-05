@@ -4,7 +4,7 @@ import copy
 import os
 import re
 import tempfile
-from typing import Any
+from typing import Any, ClassVar
 
 import cv2
 import numpy as np
@@ -21,7 +21,7 @@ class FakeDokkanDBClient(DokkanDBClient):
     or as a context manager / fixture that intercepts requests.get calls.
     """
 
-    SAMPLE_ZBATTLES: list[dict[str, Any]] = [
+    SAMPLE_ZBATTLES: ClassVar[list[dict[str, Any]]] = [
         {
             "id": 101,
             "name": "Extreme Z-Battle: Super Saiyan 3 Goku",
@@ -44,7 +44,7 @@ class FakeDokkanDBClient(DokkanDBClient):
         },
     ]
 
-    SAMPLE_EVENTS: list[dict[str, Any]] = [
+    SAMPLE_EVENTS: ClassVar[list[dict[str, Any]]] = [
         {
             "id": 501,
             "name": "Ultimate Leveling Up! Chamber of Spirit and Time",
@@ -80,7 +80,7 @@ class FakeDokkanDBClient(DokkanDBClient):
         },
     ]
 
-    SAMPLE_CATEGORIES: list[dict[str, Any]] = [
+    SAMPLE_CATEGORIES: ClassVar[list[dict[str, Any]]] = [
         {"id": 1, "name": "Pure Saiyans"},
         {"id": 14, "name": "Hybrid Saiyans"},
         {"id": 18, "name": "Movie Heroes"},
@@ -89,7 +89,7 @@ class FakeDokkanDBClient(DokkanDBClient):
         {"id": 3, "name": "Potara"},
     ]
 
-    SAMPLE_LINKS: list[dict[str, Any]] = [
+    SAMPLE_LINKS: ClassVar[list[dict[str, Any]]] = [
         {"id": 1, "name": "Super Saiyan"},
         {"id": 2, "name": "Kamehameha"},
         {"id": 3, "name": "Prepared for Battle"},
@@ -98,7 +98,7 @@ class FakeDokkanDBClient(DokkanDBClient):
         {"id": 6, "name": "Legendary Power"},
     ]
 
-    SAMPLE_CARDS_CATALOG: list[dict[str, Any]] = [
+    SAMPLE_CARDS_CATALOG: ClassVar[list[dict[str, Any]]] = [
         {
             "id": 1001,
             "name": "LR Goku",
@@ -385,27 +385,26 @@ class FakeDokkanDBClient(DokkanDBClient):
     ) -> list[dict[str, Any]]:
         _ = (region, force_refresh)
         self.calls_log.append(f"get_category_leaders_{category_id}")
-        leaders: list[dict[str, Any]] = []
-        for c in self.catalog:
-            if category_id in c.get("category_ids", []):
-                leaders.append(
+        leaders: list[dict[str, Any]] = [
+            {
+                "id": c.get("id"),
+                "name": c.get("name"),
+                "leader_skills": [
                     {
-                        "id": c.get("id"),
-                        "name": c.get("name"),
-                        "leader_skills": [
-                            {
-                                "efficacy_type": 5,
-                                "efficacy_values": "[3,0,0]",
-                                "sub_target_types": [{"target_value": category_id}],
-                            },
-                            {
-                                "efficacy_type": 82,
-                                "efficacy_values": "[31,170,0]",
-                                "sub_target_types": [{"target_value": category_id}],
-                            },
-                        ],
-                    }
-                )
+                        "efficacy_type": 5,
+                        "efficacy_values": "[3,0,0]",
+                        "sub_target_types": [{"target_value": category_id}],
+                    },
+                    {
+                        "efficacy_type": 82,
+                        "efficacy_values": "[31,170,0]",
+                        "sub_target_types": [{"target_value": category_id}],
+                    },
+                ],
+            }
+            for c in self.catalog
+            if category_id in c.get("category_ids", [])
+        ]
         return leaders
 
     def get_links(self, region: str = "glb", force_refresh: bool = False) -> list[dict[str, Any]]:
@@ -477,7 +476,7 @@ class FakeDokkanDBClient(DokkanDBClient):
         if not card:
             return []
         card_links = set(card.get("link_ids") or [])
-        partners = []
+        partners: list[dict[str, Any]] = []
         for other in self.catalog:
             if other.get("id") == card_id:
                 continue
@@ -563,15 +562,14 @@ def fake_dokkandb_requests_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTT
                     {"id": 1003, "name": "SSR Raditz", "rarity": 3},
                 ]
             )
-        elif "chunk=2" in clean_url:
+        if "chunk=2" in clean_url:
             return FakeHTTPResponse(
                 [
                     {"id": 1004, "name": "R Saibaman", "rarity": 2},
                     {"id": 1005, "name": "LR Gohan", "rarity": 5},
                 ]
             )
-        else:
-            return FakeHTTPResponse([])
+        return FakeHTTPResponse([])
 
     # 1.5. Category leaders
     if "category-leaders" in clean_url:

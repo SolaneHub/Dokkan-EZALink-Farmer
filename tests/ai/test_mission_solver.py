@@ -56,7 +56,7 @@ def make_card(
 
 
 class TestMissionParser:
-    def test_parse_category_mission(self):
+    def test_parse_category_mission(self) -> None:
         raw = {
             "id": 101,
             "name": "Clear Stage 77 with 6 characters of the specified Category.",
@@ -70,7 +70,7 @@ class TestMissionParser:
         assert not mission.rainbow_types
         assert mission.is_restricted
 
-    def test_parse_at_least_category_mission(self):
+    def test_parse_at_least_category_mission(self) -> None:
         raw = {
             "id": 102,
             "name": "Clear Stage 78 with at least 5 characters of the specified Category.",
@@ -81,7 +81,7 @@ class TestMissionParser:
         assert mission.categories == [(5, "Terrifying Conquerors")]
         assert mission.is_restricted
 
-    def test_parse_super_and_extreme_rainbow_missions(self):
+    def test_parse_super_and_extreme_rainbow_missions(self) -> None:
         raw_super = {
             "id": 201,
             "name": "Clear Stage 79 once with a team that includes all five Super Types.",
@@ -102,7 +102,7 @@ class TestMissionParser:
         assert not m_ext.requires_all_super
         assert m_ext.rainbow_types
 
-    def test_parse_turns_and_no_items(self):
+    def test_parse_turns_and_no_items(self) -> None:
         raw = {
             "id": 301,
             "name": "Speedrun Challenge",
@@ -115,14 +115,14 @@ class TestMissionParser:
 
 
 class TestMissionBundler:
-    def test_compatibility_super_vs_extreme(self):
+    def test_compatibility_super_vs_extreme(self) -> None:
         m_sup = ChallengeMission(id=1, name="All Super", description="", requires_all_super=True)
         m_ext = ChallengeMission(
             id=2, name="All Extreme", description="", requires_all_extreme=True
         )
         assert not MissionBundler.are_compatible(m_sup, m_ext)
 
-    def test_create_batch_from_selection(self):
+    def test_create_batch_from_selection(self) -> None:
         m1 = ChallengeMission(
             id=1, name="6x Time Travelers", description="", categories=[(6, "Time Travelers")]
         )
@@ -133,7 +133,7 @@ class TestMissionBundler:
         assert "Time Travelers" in batch.summary
         assert "No Support Items" in batch.summary
 
-    def test_matches_team_verification(self):
+    def test_matches_team_verification(self) -> None:
         cards = [
             make_card(1, "Lead", 10, card_class="Super", categories=["Time Travelers"]),
             make_card(2, "Sub1", 11, card_class="Super", categories=["Time Travelers"]),
@@ -149,7 +149,7 @@ class TestMissionBundler:
 
 
 class TestSolverMissionIntegration:
-    def test_solve_with_6x_category_mission(self):
+    def test_solve_with_6x_category_mission(self) -> None:
         solver = DokkanConstraintSolver()
         # Pool with mix of Time Travelers and others
         pool = [
@@ -170,7 +170,7 @@ class TestSolverMissionIntegration:
         for c in res.team_cards:
             assert "Time Travelers" in c.categories
 
-    def test_solve_with_rainbow_mission(self):
+    def test_solve_with_rainbow_mission(self) -> None:
         solver = DokkanConstraintSolver()
         # Elements: 10 (AGL), 11 (TEQ), 12 (INT), 13 (STR), 14 (PHY)
         pool = [
@@ -190,7 +190,7 @@ class TestSolverMissionIntegration:
 
 
 class TestTeamBuilderMissionIntegration:
-    def test_team_builder_attaches_mission_summary(self):
+    def test_team_builder_attaches_mission_summary(self) -> None:
         builder = TeamBuilder()
         pool = [
             make_card(

@@ -7,6 +7,7 @@ Tests:
 4. ROI template matching benchmark limited to 10 iterations (no disk load overhead).
 """
 
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import time
@@ -66,7 +67,7 @@ class TestStateDetectorTransitions:
 
     def test_state_detector_stage_select(self) -> None:
         vision = Vision()
-        vision.load_template = lambda name: vision._template_cache.get(name)  # type: ignore[assignment]
+        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
@@ -82,7 +83,7 @@ class TestStateDetectorTransitions:
 
     def test_state_detector_team_confirm(self) -> None:
         vision = Vision()
-        vision.load_template = lambda name: vision._template_cache.get(name)  # type: ignore[assignment]
+        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
@@ -98,7 +99,7 @@ class TestStateDetectorTransitions:
 
     def test_state_detector_stamina_empty(self) -> None:
         vision = Vision()
-        vision.load_template = lambda name: vision._template_cache.get(name)  # type: ignore[assignment]
+        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
@@ -113,7 +114,7 @@ class TestStateDetectorTransitions:
 
     def test_state_detector_filter_modal(self) -> None:
         vision = Vision()
-        vision.load_template = lambda name: vision._template_cache.get(name)  # type: ignore[assignment]
+        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
@@ -182,8 +183,8 @@ class TestTeamFormationDryRun:
     def test_bot_engine_start_stage_farm_lifecycle(self) -> None:
         engine = BotEngine()
         engine.adb = ADBClient()
-        engine.adb.is_connected = lambda: True  # type: ignore[assignment]
-        engine.adb.screencap = lambda: np.zeros((2400, 1080, 3), dtype=np.uint8)  # type: ignore[assignment]
+        engine.adb.is_connected = lambda: True
+        engine.adb.screencap = lambda: np.zeros((2400, 1080, 3), dtype=np.uint8)
 
         assert not engine.is_task_running()
         ok = engine.start_stage_farm(runs=3, use_boost=False, preferred_difficulty="super")

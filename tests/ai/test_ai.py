@@ -1,6 +1,7 @@
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
@@ -34,11 +35,14 @@ from dokkan_eza_link_farmer.ai.support_catalog import (
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 class TestDokkanAI:
     """Test suite for AI models, DeepSeek-R1 CoT parsing, Qwen reasoning, and TeamBuilder."""
 
-    def test_ai_config_parsing(self):
+    def test_ai_config_parsing(self) -> None:
         conf_qwen = AIConfig.from_dict(
             {
                 "model_name": "qwen3.5:4b",
@@ -53,8 +57,72 @@ class TestDokkanAI:
         conf_fallback = AIConfig.from_dict({"model_name": "gpt-4o-unknown"})
         assert conf_fallback.model_name == SupportedAIModel.QWEN_3_5_4B.value
         assert conf_fallback.model_family == AIModelFamily.QWEN
+        assert conf_fallback.num_ctx == 8192
+        assert conf_fallback.think is False
+        assert conf_fallback.keep_alive == "30s"
+        assert conf_fallback.timeout_seconds == 120.0
 
-    def test_dokkan_card_slot1_tank_detection(self):
+        # Ensure Granite (macOS 8GB) and Qwen3.5 9B (Windows Tier Mid) do not get downgraded to 4B
+        conf_granite = AIConfig.from_dict({"model_name": "granite4:micro-h", "keep_alive": "0s"})
+        assert conf_granite.model_name == SupportedAIModel.GRANITE_4_MICRO_H.value
+        assert conf_granite.model_family == AIModelFamily.GRANITE
+        assert conf_granite.keep_alive == "0s"
+
+        conf_9b = AIConfig.from_dict({"model_name": "qwen3.5:9b"})
+        assert conf_9b.model_name == SupportedAIModel.QWEN_3_5_9B.value
+        assert conf_9b.model_family == AIModelFamily.QWEN
+        assert SupportedAIModel.normalize("qwen3.5 9b") == SupportedAIModel.QWEN_3_5_9B.value
+
+    def test_ollama_chat_payload_respects_ctx_think_and_json_schema(self) -> None:
+        client = DokkanAIClient(AIConfig(model_family=AIModelFamily.QWEN, model_name="qwen3.5:4b"))
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "message": {"content": '{"selected_card_id": 1, "reasoning": "ok"}'}
+        }
+
+        schema_obj: dict[str, Any] = {
+            "type": "object",
+            "properties": {"selected_card_id": {"type": "integer"}},
+        }
+        schema_fmt: dict[str, Any] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "choice",
+                "schema": schema_obj,
+            },
+        }
+        with patch("requests.post", return_value=mock_resp) as mock_post:
+            client.chat_completion([{"role": "user", "content": "hi"}], response_format=schema_fmt)
+            url = mock_post.call_args[0][0]
+            sent_payload = mock_post.call_args[1]["json"]
+            assert url.endswith("/api/chat")
+            assert sent_payload["options"]["num_ctx"] == 8192
+            assert sent_payload["think"] is False
+            assert sent_payload["keep_alive"] == "30s"
+            assert sent_payload["format"] == schema_obj
+
+    def test_ollama_retries_without_think_on_http_400_unsupported(self) -> None:
+        client = DokkanAIClient(
+            AIConfig(model_family=AIModelFamily.GRANITE, model_name="granite4:micro-h")
+        )
+        err_resp = MagicMock()
+        err_resp.status_code = 400
+        err_resp.text = '{"error":"model does not support thinking"}'
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {"message": {"content": "ok"}}
+
+        with patch("requests.post", side_effect=[err_resp, ok_resp]) as mock_post:
+            content, _ = client.chat_completion([{"role": "user", "content": "hi"}])
+            assert content == "ok"
+            assert mock_post.call_count == 2
+            first_payload = mock_post.call_args_list[0][1]["json"]
+            retry_payload = mock_post.call_args_list[1][1]["json"]
+            assert "think" in first_payload
+            assert "think" not in retry_payload
+
+    def test_dokkan_card_slot1_tank_detection(self) -> None:
         tank_card = DokkanCard(
             id=1,
             name="Beast Gohan",
@@ -71,7 +139,7 @@ class TestDokkanAI:
         )
         assert glass_cannon.is_slot1_tank is False
 
-    def test_qwen_think_tag_stripping(self):
+    def test_qwen_think_tag_stripping(self) -> None:
         client = DokkanAIClient(AIConfig(model_family=AIModelFamily.QWEN, model_name="qwen3.5:4b"))
 
         mock_resp = MagicMock()
@@ -93,11 +161,11 @@ class TestDokkanAI:
         }
 
         with patch("requests.post", return_value=mock_resp):
-            content, reasoning = client.chat_completion([{"role": "user", "content": "analyze"}])
+            content, _reasoning = client.chat_completion([{"role": "user", "content": "analyze"}])
             assert "Consiglio strategico" in content
             assert "<think>" not in content
 
-    def test_qwen_strategy_analysis(self):
+    def test_qwen_strategy_analysis(self) -> None:
         client = DokkanAIClient(AIConfig(model_family=AIModelFamily.QWEN, model_name="qwen3.5:4b"))
 
         mock_resp = MagicMock()
@@ -138,7 +206,7 @@ class TestDokkanAI:
             assert "Mid Phases" in sys_msg_en
             assert "Final Phase" in sys_msg_en
 
-    def test_link_synergy_and_ki_links(self):
+    def test_link_synergy_and_ki_links(self) -> None:
         card1 = DokkanCard(
             id=101,
             name="Super Saiyan Goku",
@@ -164,7 +232,7 @@ class TestDokkanAI:
         assert len(shared_mismatch) == 0
         assert score_mismatch == 0.0
 
-    def test_rotation_optimizer(self):
+    def test_rotation_optimizer(self) -> None:
         tb = TeamBuilder()
 
         # 6 cards: 2 defensive tanks and 4 attackers
@@ -206,7 +274,7 @@ class TestDokkanAI:
         assert rot_a.slot1.is_slot1_tank or rot_a.slot2.is_slot1_tank
         assert rot_b.slot1.is_slot1_tank or rot_b.slot2.is_slot1_tank
 
-    def test_team_builder_algorithmic_fallback(self):
+    def test_team_builder_algorithmic_fallback(self) -> None:
         tb = TeamBuilder()
         cards = [
             DokkanCard(
@@ -227,7 +295,7 @@ class TestDokkanAI:
         assert "Rotazione A" in rec.tactical_analysis
         assert "Whis" in rec.recommended_items
 
-    def test_support_catalog_items_and_memory(self):
+    def test_support_catalog_items_and_memory(self) -> None:
         items = get_recommended_support_items(max_items=4)
         assert len(items) == 4
         assert items[0]["name"] == "Whis"
@@ -265,7 +333,7 @@ class TestDokkanAI:
         assert mem_buu["name"] == "Buu's Slumber"
         assert "Permanente" in mem_buu["duration"]
 
-    def test_tactical_form_timeline_standby_exchange_switch(self):
+    def test_tactical_form_timeline_standby_exchange_switch(self) -> None:
         # 1. Standby card
         standby_card = DokkanCard(
             id=1025731,
@@ -321,7 +389,7 @@ class TestDokkanAI:
         assert timeline_tr[0]["type"] == "Trasformazione"
         assert "Fase Finale" in timeline_tr[0]["timing"]
 
-    def test_friend_leader_flexible_rotation_slot1(self):
+    def test_friend_leader_flexible_rotation_slot1(self) -> None:
         tb = TeamBuilder()
         main_leader = DokkanCard(
             id=1001,
@@ -394,11 +462,9 @@ class TestDokkanAI:
             rec.rotation_b.slot2,
         ]
         assert any(c.id == beast_friend.id for c in rot_cards)
-        assert (
-            rec.rotation_a.slot1.id == beast_friend.id or rec.rotation_b.slot1.id == beast_friend.id
-        )
+        assert beast_friend.id in (rec.rotation_a.slot1.id, rec.rotation_b.slot1.id)
 
-    def test_dokkandb_client_card_and_catalog(self, tmp_path):
+    def test_dokkandb_client_card_and_catalog(self, tmp_path: Path) -> None:
         db = DokkanDBClient(cache_dir=str(tmp_path))
 
         mock_resp = MagicMock()
@@ -419,7 +485,7 @@ class TestDokkanAI:
             assert card["name"] == "Catopesra"
             assert "Defenders of Justice" in card["category_names"]
 
-    def test_mission_parser_and_bundler(self):
+    def test_mission_parser_and_bundler(self) -> None:
         from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler, MissionParser
 
         m1_data = {
@@ -459,7 +525,7 @@ class TestDokkanAI:
         assert batches[0].requires_rainbow is True
         assert batches[0].required_categories[0][1] == "Dragon Ball Seekers"
 
-    def test_challenge_task_initialization_and_bundling(self):
+    def test_challenge_task_initialization_and_bundling(self) -> None:
         from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
 
         mock_adb = MagicMock()
@@ -496,7 +562,7 @@ class TestDokkanAI:
         assert batches[0].requires_rainbow is True
         assert batches[0].required_categories[0][1] == "Pure Saiyans"
 
-    def test_build_best_team_for_batch_and_retry_permutation(self):
+    def test_build_best_team_for_batch_and_retry_permutation(self) -> None:
         from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
         tb = TeamBuilder()
@@ -584,7 +650,7 @@ class TestDokkanAI:
         all_slot1_ids = [rec_att1.rotation_a.slot1.id, rec_att1.rotation_b.slot1.id]
         assert sub_tank.id in all_slot1_ids
 
-    def test_dokkandb_challenge_events_and_details(self):
+    def test_dokkandb_challenge_events_and_details(self) -> None:
         client = DokkanDBClient()
         mock_events = [
             {
@@ -657,7 +723,7 @@ class TestDokkanAI:
             assert len(missions) == 1
             assert missions[0]["id"] == 35108
 
-    def test_dokkandb_stage_boss_info_parsing(self):
+    def test_dokkandb_stage_boss_info_parsing(self) -> None:
         client = DokkanDBClient()
 
         mock_stage_stats = [
@@ -711,7 +777,7 @@ class TestDokkanAI:
             assert boss["mechanics"][0]["name"] == "Damage Reduction"
             assert boss["mechanics"][1]["name"] == "Stun Immunity"
 
-    def test_dokkan_card_kit_evaluation_and_properties(self):
+    def test_dokkan_card_kit_evaluation_and_properties(self) -> None:
         # 1. Top Tier Modern LR with Guard, 50% DR, DEF Stacking, Revive and Standby
         god_unit = DokkanCard(
             id=1001,
@@ -753,11 +819,11 @@ class TestDokkanAI:
         assert support_unit.has_orb_changing is True
         assert support_unit.has_stacking_def is False  # Only 1 turn, not infinite
 
-        kit_score_supp, supp_breakdown = support_unit.evaluate_kit_power()
+        _kit_score_supp, supp_breakdown = support_unit.evaluate_kit_power()
         assert "support" in supp_breakdown
         assert "orb_changing" in supp_breakdown
 
-    def test_dokkan_card_leader_coverage_parsing(self):
+    def test_dokkan_card_leader_coverage_parsing(self) -> None:
         leader_200 = DokkanCard(
             id=2001,
             name="Beast Gohan Lead",
@@ -796,7 +862,7 @@ class TestDokkanAI:
         assert is_cov is False
         assert pct == 0.0
 
-    def test_three_level_priority_team_builder(self):
+    def test_three_level_priority_team_builder(self) -> None:
         """Verifies that TeamBuilder follows: 1) Leader Coverage, 2) Card Kit/Effects, 3) Link Skills."""
         tb = TeamBuilder()
 
@@ -848,7 +914,7 @@ class TestDokkanAI:
         # Priority 2 Check: God Kit Unit A MUST beat Glass Cannon Unit B, even though Unit B links better!
         assert score_a > score_b
 
-    def test_challenge_stage_mission_parsing_and_matching(self):
+    def test_challenge_stage_mission_parsing_and_matching(self) -> None:
         """Verifies that MissionParser extracts stage numbers and applies_to_stage filters properly."""
         # 1. Stage-specific mission
         m_stage3 = {
@@ -891,7 +957,7 @@ class TestDokkanAI:
         assert parsed_multi.applies_to_stage(2) is True
         assert parsed_multi.applies_to_stage(3) is False
 
-    def test_challenge_stage_specific_bundling(self):
+    def test_challenge_stage_specific_bundling(self) -> None:
         """Verifies that MissionBundler isolates missions for a chosen stage and bundles them."""
         missions_raw = [
             # General mission for any stage
@@ -954,7 +1020,7 @@ class TestDokkanAI:
         assert 2 not in all_s6_ids
         assert 3 not in all_s6_ids
 
-    def test_cli_challenge_interactive_stage_selection(self):
+    def test_cli_challenge_interactive_stage_selection(self) -> None:
         """Verifies that CLI handle_challenge_interactive queries stages and starts ChallengeTask with correct stage."""
         from dokkan_eza_link_farmer.core.bot_engine import BotEngine
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
@@ -1026,7 +1092,7 @@ class TestDokkanAI:
             difficulty=5,
         )
 
-    def test_cli_ai_interactive_challenge_event_selection(self):
+    def test_cli_ai_interactive_challenge_event_selection(self) -> None:
         from dokkan_eza_link_farmer.ai.models import BossStage
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
@@ -1096,7 +1162,7 @@ class TestDokkanAI:
             cli.handle_ai_interactive(["run"])
             mock_run.assert_called_once_with(boss_stage)
 
-    def test_render_team_presentation_rotations_table_and_markdown_panel(self):
+    def test_render_team_presentation_rotations_table_and_markdown_panel(self) -> None:
         """Verifies CLI rendering of rotations table with proper badge labeling and markdown tactical panel."""
         import copy
 
@@ -1420,7 +1486,8 @@ class TestDokkanAI:
 
         # 1. Base card identity & skills
         assert card.id == 1030431
-        assert "Goku" in card.name and "Vegeta" in card.name
+        assert "Goku" in card.name
+        assert "Vegeta" in card.name
         assert card.active_skill_name == "Special Fusion"
         assert "Potara Fusion" in card.active_skill_effect
 

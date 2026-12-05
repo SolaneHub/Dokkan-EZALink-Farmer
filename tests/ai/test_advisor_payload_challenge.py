@@ -235,7 +235,7 @@ class TestMandatoryBenchmarkDisqualifications:
         assert "do NOT place in Slot 1" in cand["slot_1_penalty"]
 
     @pytest.mark.parametrize(
-        "deceptive_attr,deceptive_val",
+        ("deceptive_attr", "deceptive_val"),
         [
             ("base_slot1_viable", True),
             ("guard_type", "unconditional"),
@@ -278,7 +278,7 @@ class TestMandatoryBenchmarkDisqualifications:
         assert cand["slot_1_penalty"] is not None
 
     @pytest.mark.parametrize(
-        "deceptive_attr,deceptive_val",
+        ("deceptive_attr", "deceptive_val"),
         [
             ("base_slot1_viable", True),
             ("guard_type", "unconditional"),
@@ -620,7 +620,8 @@ class TestExhaustiveCatalogPayloadGeneration:
     ) -> None:
         """Iterates through all 354 cards from cards_tactical_matrix.json and ensures robust payload construction."""
         matrix = load_cards_tactical_matrix()
-        assert matrix and "cards" in matrix, "Tactical matrix not loaded"
+        assert matrix, "Tactical matrix not loaded"
+        assert "cards" in matrix, "Tactical matrix not loaded"
 
         cards_list = matrix["cards"]
         assert len(cards_list) >= 350, f"Expected ~354 cards, got {len(cards_list)}"
@@ -725,7 +726,7 @@ class TestRotationDisqualificationAndPayloadSerializability:
         floater2 = DokkanCard(id=102, name="Floater 2", element=10)
 
         team = [beast_gohan, super_vegito, gogeta, kai, floater1, floater2]
-        rot_a, rot_b, floaters = optimize_rotations_for_team(team, boss_stage=sample_stage)
+        rot_a, rot_b, _floaters = optimize_rotations_for_team(team, boss_stage=sample_stage)
 
         slot1_ids = {rot_a.slot1.id, rot_b.slot1.id}
         assert 1030481 not in slot1_ids, (
@@ -734,3 +735,73 @@ class TestRotationDisqualificationAndPayloadSerializability:
         assert 1015201 not in slot1_ids, (
             "Supreme Kai (1015201) was mistakenly placed in Slot 1 of a main rotation!"
         )
+
+    def test_categories_populated_only_for_category_missions(self, sample_stage: BossStage) -> None:
+        """Candidate categories are omitted on standard runs and included compactly for category missions."""
+        from dokkan_eza_link_farmer.ai.mission_solver import ChallengeMission, MissionBatch
+
+        lead = DokkanCard(
+            id=1001,
+            name="PS Lead",
+            element=10,
+            categories=["Pure Saiyans", "GT Heroes", "Super Saiyans"],
+            category_ids=[1, 66, 36],
+            leader_spec=LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0),
+        )
+        cand_many = DokkanCard(
+            id=1002,
+            name="PS Sub",
+            element=12,
+            categories=[
+                "Movie Heroes",
+                "Transformation Boost",
+                "Bond of Parent and Child",
+                "Earth-Bred Fighters",
+                "Kamehameha",
+                "Full Power",
+                "Final Trump Card",
+                "Pure Saiyans",
+            ],
+            category_ids=[18, 23, 87, 89, 39, 29, 46, 1],
+        )
+        cand_other = DokkanCard(
+            id=1003,
+            name="Super Heroes Sub",
+            element=13,
+            categories=["Super Heroes", "Hybrid Saiyans"],
+            category_ids=[65, 14],
+        )
+        ev = CandidateEvaluation(
+            card=cand_many, score=90.0, lead_boost_pct=200.0, base_slot1_viable=True
+        )
+        ev_other = CandidateEvaluation(
+            card=cand_other, score=95.0, lead_boost_pct=170.0, base_slot1_viable=True
+        )
+
+        no_mission_payload = build_advisor_payload(sample_stage, [lead], [ev, ev_other])
+        assert "categories" not in no_mission_payload["top_5_candidates"][0]
+        assert "matches_mission_categories" not in no_mission_payload["top_5_candidates"][0]
+        assert "categories" not in no_mission_payload["current_team"][0]
+
+        batch = MissionBatch(
+            missions=[
+                ChallengeMission(
+                    id=1,
+                    name="Pure Saiyans",
+                    description='Clear with 6 "Pure Saiyans" Category units',
+                    categories=[(6, "Pure Saiyans")],
+                )
+            ],
+            required_categories=[(6, "Pure Saiyans")],
+        )
+        cat_mission_payload = build_advisor_payload(
+            sample_stage, [lead], [ev, ev_other], mission_batch=batch
+        )
+        cand_match = cat_mission_payload["top_5_candidates"][0]
+        cand_miss = cat_mission_payload["top_5_candidates"][1]
+        team_cats = cat_mission_payload["current_team"][0]["categories"]
+        assert cand_match["categories"][0] == "Pure Saiyans"
+        assert cand_match["matches_mission_categories"] is True
+        assert cand_miss["matches_mission_categories"] is False
+        assert len(cand_match["categories"]) <= 6
+        assert "Pure Saiyans" in team_cats

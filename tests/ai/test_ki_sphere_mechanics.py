@@ -183,7 +183,7 @@ class TestKiSphereSlotAllocationAndSynergy:
             filler_4,
         ]
 
-        rot_a, rot_b, floaters = optimize_rotations_for_team(team)
+        rot_a, _rot_b, _floaters = optimize_rotations_for_team(team)
 
         # Orb hungry unit must be in Slot 2 or Slot 3, NEVER Slot 1 of rotation A if unconditional tank is present
         assert rot_a.slot1.id != orb_hungry_tank.id

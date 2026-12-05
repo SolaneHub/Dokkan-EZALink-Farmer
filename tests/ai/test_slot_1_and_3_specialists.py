@@ -95,7 +95,7 @@ def fat_buu_eza_card() -> DokkanCard:
     )
 
 
-def test_pui_pui_slot_tags_and_mechanics(pui_pui_card: DokkanCard):
+def test_pui_pui_slot_tags_and_mechanics(pui_pui_card: DokkanCard) -> None:
     """Verify that Pui Pui's slot-specific passives are accurately parsed."""
     tags = parse_passive_tags(pui_pui_card.passive_skill)
     assert tags.has_slot_1_buff is True
@@ -122,20 +122,20 @@ def test_pui_pui_slot_tags_and_mechanics(pui_pui_card: DokkanCard):
     assert pui_pui_card.slot_3_dodge_percent == 30
 
 
-def test_pui_pui_disqualified_from_slot_2(pui_pui_card: DokkanCard):
+def test_pui_pui_disqualified_from_slot_2(pui_pui_card: DokkanCard) -> None:
     """Verify that Pui Pui is heavily penalized / disqualified from Slot 2 partner role."""
     s2_weight = calculate_slot2_partner_weight(pui_pui_card)
     assert s2_weight == -100.0, f"Expected -100.0 for Slot 2, got {s2_weight}"
 
 
-def test_pui_pui_slot_1_viability(pui_pui_card: DokkanCard):
+def test_pui_pui_slot_1_viability(pui_pui_card: DokkanCard) -> None:
     """Verify that Pui Pui's Guard + 40% DR + 80% Dodge in Slot 1 qualifies him as Slot 1 viable."""
     assert DokkanConstraintSolver.is_slot1_viable(pui_pui_card) is True
     s1_weight = calculate_slot1_anchor_weight(pui_pui_card)
     assert s1_weight > 0.0, f"Expected positive Slot 1 weight, got {s1_weight}"
 
 
-def test_gotenks_slot_2_and_3_retention(gotenks_eza_card: DokkanCard):
+def test_gotenks_slot_2_and_3_retention(gotenks_eza_card: DokkanCard) -> None:
     """Verify Gotenks with 'as the 2nd or 3rd attacker' retains Slot 2 buff and is NOT slot_1_or_3_only."""
     tags = parse_passive_tags(gotenks_eza_card.passive_skill)
     assert tags.has_slot_2_buff is True
@@ -150,7 +150,7 @@ def test_gotenks_slot_2_and_3_retention(gotenks_eza_card: DokkanCard):
     assert s2_weight > 0.0, f"Gotenks should have positive Slot 2 weight, got {s2_weight}"
 
 
-def test_fat_buu_guard_and_revival_slot1_viability(fat_buu_eza_card: DokkanCard):
+def test_fat_buu_guard_and_revival_slot1_viability(fat_buu_eza_card: DokkanCard) -> None:
     """Verify Fat Buu EZA with permanent Guard and Revival is recognized as Slot 1 viable."""
     assert DokkanConstraintSolver.is_slot1_viable(fat_buu_eza_card) is True
 
@@ -159,7 +159,7 @@ def test_optimize_rotations_never_places_pui_pui_in_slot_2(
     pui_pui_card: DokkanCard,
     gotenks_eza_card: DokkanCard,
     fat_buu_eza_card: DokkanCard,
-):
+) -> None:
     """Verify optimize_rotations_for_team places Pui Pui strictly into Slot 1 or Floater (Slot 3)."""
     # Create 3 generic partner/leader cards to form a 6-man team
     card_lead = DokkanCard(

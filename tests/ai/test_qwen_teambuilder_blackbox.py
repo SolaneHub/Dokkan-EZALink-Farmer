@@ -189,6 +189,15 @@ class TestQwenTeamBuilderBlackBox:
 
         advisor_call = captured_http_requests[0]
         advisor_payload = advisor_call["payload"]
+        assert advisor_payload.get("options", {}).get("num_ctx") == 8192
+        assert advisor_payload.get("think") is False
+        assert advisor_payload.get("keep_alive") == "30s"
+        fmt = advisor_payload.get("format")
+        assert isinstance(fmt, dict)
+        sel_schema = fmt.get("properties", {}).get("selected_card_id", {})
+        any_of_types = {entry.get("type") for entry in sel_schema.get("anyOf", [])}
+        assert {"integer", "string", "null"}.issubset(any_of_types)
+
         messages = advisor_payload.get("messages", [])
         assert len(messages) >= 2, "Payload must contain system and user messages"
 
@@ -330,7 +339,6 @@ class TestQwenTeamBuilderBlackBox:
         fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         """Verifies parsing resilience when Qwen returns JSON wrapped inside Markdown code blocks."""
-
         chosen_id: int | None = None
 
         def mock_markdown_post(_url: str, *_args: Any, **kwargs: Any) -> MagicMock:
@@ -988,7 +996,7 @@ class TestQwenTeamBuilderBlackBox:
         # 3. Forced leader with insufficient matching sub-units raises ValueError
         ps_lead = next(c for c in sample_user_box_cards if c.id == 10002)
         non_ps_cards = [c for c in sample_user_box_cards if 17 not in c.category_ids][:6]
-        insufficient_pool = [ps_lead] + non_ps_cards
+        insufficient_pool = [ps_lead, *non_ps_cards]
         with pytest.raises(ValueError, match="cannot form a valid team"):
             tb.select_best_team_for_boss(
                 candidate_pool=insufficient_pool,
@@ -1018,14 +1026,17 @@ class TestQwenTeamBuilderBlackBox:
             )
 
         models = ai_client.list_available_models()
-        target_model = next((m for m in models if "qwen" in m.lower()), None)
+        target_model = next(
+            (m for m in models if "qwen3.5:4b" in m.lower()),
+            next((m for m in models if "qwen" in m.lower()), None),
+        )
         if not target_model:
             pytest.skip("No Qwen model installed on local Ollama server")
 
         ai_client.config.model_name = target_model
 
         team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-        team_rec, shortlist = team_builder.select_best_team_for_boss(
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
             candidate_pool=sample_user_box_cards,
             boss_stage=red_zone_two_phase_boss,
             use_ai_advisor=True,

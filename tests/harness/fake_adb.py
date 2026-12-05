@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 @dataclass
@@ -47,6 +49,18 @@ class FakeADBClient:
         self.tap_history: list[dict[str, Any]] = []
         self.swipe_history: list[dict[str, Any]] = []
         self.key_history: list[str] = []
+
+    @property
+    def current_frame(self) -> np.ndarray | None:
+        """Returns the active screen frame without mutating queue state."""
+        return self._current_frame
+
+    def advance_queued_frame(self) -> bool:
+        """Advances _current_frame from queued frames for passive auto-play screens."""
+        if self._frames:
+            self._current_frame = self._frames.popleft()
+            return True
+        return False
 
     def is_connected(self) -> bool:
         """Always returns True to simulate an active connected device."""
@@ -156,12 +170,21 @@ class FakeADBClient:
                 if trans.next_frame is not None:
                     self._current_frame = trans.next_frame
                     break
-                elif self._frames:
+                if self._frames:
                     self._current_frame = self._frames.popleft()
                     break
 
         if not matched and self._frames:
             self._current_frame = self._frames.popleft()
+
+    def tap_fast(self, x: int, y: int, delay_after: float = 0.0) -> None:
+        """Simulates fast tap without latency."""
+        self.tap(x, y, delay_after=delay_after)
+
+    def tap_burst(self, coords: list[tuple[int, int]], interval_ms: int = 60) -> None:
+        """Simulates tap burst without physical latency."""
+        for x, y in coords:
+            self.tap(x, y, delay_after=interval_ms / 1000.0)
 
     def tap_ratio(self, rx: float, ry: float, delay_after: float = 0.5) -> None:
         w, h = self._screen_size

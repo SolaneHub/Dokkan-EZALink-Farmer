@@ -202,7 +202,7 @@ class TestTacticalDictionaryIntegration:
         )
 
         team = [beast_gohan_card, lr_gogeta_card, slot1_tank_2, partner_2, floater_1, floater_2]
-        rot_a, rot_b, floaters = optimize_rotations_for_team(team, boss_stage=hard_boss_stage)
+        rot_a, rot_b, _floaters = optimize_rotations_for_team(team, boss_stage=hard_boss_stage)
 
         # LR Gogeta must not be in Slot 1 of either rotation pair
         assert rot_a.slot1.id != 1030481

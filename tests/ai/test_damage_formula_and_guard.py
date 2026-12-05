@@ -314,7 +314,7 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
                 BossPhase(phase_index=2, battle_index=2, element=1, estimated_sa_damage=2_000_000),
             ],
         )
-        delta, counters, penalties = solver.evaluate_boss_gimmicks(kai, multi_stage)
+        _delta, counters, _penalties = solver.evaluate_boss_gimmicks(kai, multi_stage)
         # Should NOT receive the Multi-Battle Reliability Turn-1 bonus (+15.0)
         assert not any("Multi-Battle Reliability" in c for c in counters)
 

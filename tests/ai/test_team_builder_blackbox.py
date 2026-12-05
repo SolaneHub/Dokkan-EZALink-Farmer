@@ -8,6 +8,7 @@ without coupling to internal scoring heuristics, sub-scores, or terminal tables.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -23,9 +24,12 @@ from dokkan_eza_link_farmer.ai.models import (
 )
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 
 @pytest.fixture
-def synthetic_box_15_cards() -> list[dict]:
+def synthetic_box_15_cards() -> list[dict[str, Any]]:
     """15 realistic scanned box cards with leader skills, links, categories, and kit attributes.
 
     Categories:
@@ -392,8 +396,8 @@ def two_phase_boss_stage() -> BossStage:
 
 
 def test_team_builder_blackbox_pipeline(
-    tmp_path,
-    synthetic_box_15_cards: list[dict],
+    tmp_path: Path,
+    synthetic_box_15_cards: list[dict[str, Any]],
     two_phase_boss_stage: BossStage,
 ) -> None:
     """Black-box integration test: Box JSON -> Solver -> Rotations -> TeamRecommendation."""
@@ -575,26 +579,26 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
     )
 
     # 38 glass cannons / offensive floaters (DR < 60%, no Guard)
-    for i in range(103, 141):
-        pool.append(
-            DokkanCard(
-                id=i,
-                name=f"Pure Saiyan Warrior {i}",
-                categories=["Pure Saiyans"],
-                category_ids=[17],
-                passive_skill="ATK +180%, DEF +100%",
-                base_form=CardForm(
-                    form_id=i,
-                    form_name=f"Pure Saiyan Warrior {i}",
-                    element=12,
-                    passive_tags=PassiveTags(
-                        slot1_viable=False,
-                        has_guard=False,
-                        dr_base_percent=20,
-                    ),
+    pool.extend(
+        DokkanCard(
+            id=i,
+            name=f"Pure Saiyan Warrior {i}",
+            categories=["Pure Saiyans"],
+            category_ids=[17],
+            passive_skill="ATK +180%, DEF +100%",
+            base_form=CardForm(
+                form_id=i,
+                form_name=f"Pure Saiyan Warrior {i}",
+                element=12,
+                passive_tags=PassiveTags(
+                    slot1_viable=False,
+                    has_guard=False,
+                    dr_base_percent=20,
                 ),
-            )
+            ),
         )
+        for i in range(103, 141)
+    )
 
     builder = TeamBuilder(dokkandb=FakeDokkanDBClient())
     team_rec, _ = builder.select_best_team_for_boss(

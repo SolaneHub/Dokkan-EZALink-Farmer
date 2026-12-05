@@ -266,8 +266,8 @@ class TestLLMAdvisorModular:
         assert res2[0] == 102
 
     def test_synergy_none_links_and_same_name_safety(self, sample_cards: list[DokkanCard]) -> None:
-        c_none1 = DokkanCard(id=201, name="Mock Goku", element=0, links=None)  # type: ignore
-        c_none2 = DokkanCard(id=202, name="Mock Vegeta", element=1, links=None)  # type: ignore
+        c_none1 = DokkanCard(id=201, name="Mock Goku", element=0, links=None)  # type: ignore[arg-type]
+        c_none2 = DokkanCard(id=202, name="Mock Vegeta", element=1, links=None)  # type: ignore[arg-type]
         score, shared, ki = calculate_link_synergy(c_none1, c_none2)
         assert score == 0.0
         assert shared == []
@@ -350,7 +350,7 @@ class TestTeamBuilderDelegationContracts:
         )
         # 1. Instance call
         tb = TeamBuilder()
-        card, reason = tb.recommend_candidate(
+        card, _reason = tb.recommend_candidate(
             top_candidates=cands,
             current_team=sample_cards[:5],
             boss_stage=boss,
@@ -460,8 +460,8 @@ class TestSynergyAndAdvisorAdversarialHardening:
         lr_low_kit = DokkanCard(id=501, name="LR Low", rarity=5, element=0)
         lr_high_kit = DokkanCard(id=502, name="LR High", rarity=5, element=1)
         # Mock kit power
-        lr_low_kit.evaluate_kit_power = lambda: (50.0, {})  # type: ignore
-        lr_high_kit.evaluate_kit_power = lambda: (200.0, {})  # type: ignore
+        lr_low_kit.evaluate_kit_power = lambda: (50.0, {})
+        lr_high_kit.evaluate_kit_power = lambda: (200.0, {})
 
         # Symmetrical test: order of arguments should NOT change who is Slot 1
         rot1 = evaluate_rotation_pair(lr_low_kit, lr_high_kit)

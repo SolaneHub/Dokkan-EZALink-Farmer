@@ -7,11 +7,13 @@ Tests:
 4. DokkanSyncer caching, chunk processing, and lazy box detail syncing completely in-memory.
 """
 
+# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import json
 import os
 import tempfile
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -50,13 +52,16 @@ class TestTitleNormalizationAndTextMatching:
 
         # Stripping Growth variants
         m1 = scanner._match_card_by_text("Growth Inescapable Justice")
-        assert m1 is not None and m1["id"] == 1020011
+        assert m1 is not None
+        assert m1["id"] == 1020011
 
         m2 = scanner._match_card_by_text("owth - Courage to Confront Evil")
-        assert m2 is not None and m2["id"] == 1029621
+        assert m2 is not None
+        assert m2["id"] == 1029621
 
         m3 = scanner._match_card_by_text("wth. Inescapable Justice")
-        assert m3 is not None and m3["id"] == 1020011
+        assert m3 is not None
+        assert m3["id"] == 1020011
 
 
 class TestRainbowStarDetection:
@@ -143,7 +148,7 @@ class TestCardDeduplicationAndAntiCollision:
 
         seq_iter = iter(cards_sequence)
 
-        def mock_scan(*_args, **_kwargs):
+        def mock_scan(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], float, bool, bool, int]:
             return next(seq_iter)
 
         with (
@@ -200,7 +205,7 @@ class TestDokkanSyncerInMemory:
             syncer = DokkanSyncer(cache_dir=tmpdir)
             call_count = 0
 
-            def mock_get(_url: str, **_kwargs):
+            def mock_get(_url: str, **_kwargs: Any) -> MagicMock:
                 nonlocal call_count
                 call_count += 1
                 mock_resp = MagicMock()
@@ -208,12 +213,9 @@ class TestDokkanSyncerInMemory:
                     mock_resp.status_code = 429
                     mock_resp.headers = {"Retry-After": "0"}
                     return mock_resp
-                else:
-                    mock_resp.status_code = 200
-                    mock_resp.json.return_value = [
-                        {"id": 5001, "name": "Recovered Goku", "element": 1}
-                    ]
-                    return mock_resp
+                mock_resp.status_code = 200
+                mock_resp.json.return_value = [{"id": 5001, "name": "Recovered Goku", "element": 1}]
+                return mock_resp
 
             with patch("requests.get", side_effect=mock_get), patch("time.sleep") as mock_sleep:
                 card = syncer.fetch_card_detail_sync(5001, force=True)
@@ -230,7 +232,7 @@ class TestDokkanSyncerInMemory:
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump({"id": 5002, "name": "Cached Vegeta", "element": 2}, f)
 
-            def mock_get_429(_url: str, **_kwargs):
+            def mock_get_429(_url: str, **_kwargs: Any) -> MagicMock:
                 mock_resp = MagicMock()
                 mock_resp.status_code = 429
                 mock_resp.headers = {"Retry-After": "0"}
@@ -255,9 +257,11 @@ class TestBoxFilterVerification:
         task = MagicMock()
         task.adb.screencap.return_value = np.zeros((2400, 1080, 3), dtype=np.uint8)
         task.adb.get_screen_size.return_value = (1080, 2400)
-        task.vision.find_template.side_effect = lambda _s, t, **_kw: (
-            (850, 1825, 0.99) if "tag_" in t else None
-        )
+
+        def _find_tag(_s: Any, t: str, **_kw: Any) -> tuple[int, int, float] | None:
+            return (850, 1825, 0.99) if "tag_" in t else None
+
+        task.vision.find_template.side_effect = _find_tag
 
         res = verify_and_enforce_filters(task)
         assert res is True
@@ -292,7 +296,7 @@ class TestBoxFilterVerification:
         task.vision.find_yellow_sort_button.return_value = (850, 1825)
         task.vision.is_filter_dialog_open.return_value = True
 
-        def mock_find_template(_s, name, **_kw):
+        def mock_find_template(_s: Any, name: str, **_kw: Any) -> tuple[int, int, float] | None:
             if "button_ok" in name:
                 return (540, 2020, 0.95)
             if "btn_ur_unselected" in name:

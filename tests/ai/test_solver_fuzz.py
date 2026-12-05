@@ -21,7 +21,7 @@ class TestDokkanSolverFuzz:
     """Parametrized high-level fuzzed robustness tests for DokkanConstraintSolver."""
 
     @pytest.mark.parametrize("seed", [42, 1337, 2026, 9999])
-    def test_generative_fuzz_runs(self, seed: int):
+    def test_generative_fuzz_runs(self, seed: int) -> None:
         """Verifies solver invariants across 25 procedural runs per seed."""
         solved, unsat, elapsed = run_fuzzer(
             num_runs=25,
@@ -33,7 +33,7 @@ class TestDokkanSolverFuzz:
         assert solved + unsat == 25, "All runs must complete either as SOLVED or UNSATISFIABLE"
         assert elapsed < 3.0, f"25 fuzz runs took {elapsed:.3f}s (must complete under 3s)"
 
-    def test_extreme_small_box_degradation(self):
+    def test_extreme_small_box_degradation(self) -> None:
         """Boxes with fewer than 6 distinct cards must gracefully degrade without crash."""
         solver = DokkanConstraintSolver(dokkandb=FakeDokkanDBClient())
         import random
@@ -44,7 +44,7 @@ class TestDokkanSolverFuzz:
         assert result.error_message is not None
         assert "Need at least 6 distinct cards" in result.error_message
 
-    def test_full_fuzz_suite_under_three_seconds(self):
+    def test_full_fuzz_suite_under_three_seconds(self) -> None:
         """Validates that a 50-run batch finishes in under 3.0 seconds with zero crashes."""
         solved, unsat, elapsed = run_fuzzer(
             num_runs=50,
