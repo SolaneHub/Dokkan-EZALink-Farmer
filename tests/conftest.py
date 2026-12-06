@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
-
 from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_dokkandb import FakeDokkanDBClient, fake_dokkandb_requests_get
 
