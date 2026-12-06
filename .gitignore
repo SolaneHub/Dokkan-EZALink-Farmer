@@ -45,6 +45,7 @@ cache/
 !assets/**/*.png
 !docs/**/*.*
 !src/dokkan_eza_link_farmer/assets/**/*.*
+!tests/fixtures/**/*.png
 # Local User Configurations & Box Caches
 /config/
 *.json.bak

@@ -12,35 +12,24 @@ Returns exit code 0 on success, or non-zero on the first step failure.
 from __future__ import annotations
 
 import argparse
-import os
-import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
 
-def _get_env_guards() -> dict[str, str]:
-    """Environment guards to prevent multi-thread contention across matrix runs."""
-    env = os.environ.copy()
-    env.setdefault("OMP_NUM_THREADS", "1")
-    env.setdefault("OPENBLAS_NUM_THREADS", "1")
-    env.setdefault("MKL_NUM_THREADS", "1")
-    return env
-
-
-def _resolve_executable(tool_name: str) -> list[str]:
-    """Resolve the command prefix for running a python tool.
-
-    Prefers `uv run <tool_name>` if uv is present on PATH, otherwise falls back to
-    `[sys.executable, "-m", <tool_name>]`.
-    """
-    if shutil.which("uv"):
-        return ["uv", "run", tool_name]
-    return [sys.executable, "-m", tool_name]
+from test_runner import (  # noqa: E402
+    build_pytest_args,
+    get_env_guards,
+    resolve_executable,
+)
 
 
 def run_step(step_name: str, cmd: Sequence[str], env: dict[str, str] | None = None) -> int:
@@ -55,17 +44,6 @@ def run_step(step_name: str, cmd: Sequence[str], env: dict[str, str] | None = No
     elapsed = time.perf_counter() - start_time
 
     exit_code = result.returncode
-
-    # On Linux glibc 2.39+ teardowns, C++ destructors (e.g. onnxruntime/OpenMP)
-    # can trigger SIGABRT (exit code 134 or -6) during interpreter shutdown
-    # after tests pass completely.
-    if exit_code in (134, -6) and sys.platform.startswith("linux") and "pytest" in cmd:
-        print(
-            "\n[QUALITY-GATE] Note: Caught Linux glibc SIGABRT (134) during C++ teardown; "
-            "test suite completed successfully."
-        )
-        exit_code = 0
-
     if exit_code == 0:
         print(f"[QUALITY-GATE] PASSED: {step_name} ({elapsed:.2f}s)")
     else:
@@ -76,7 +54,7 @@ def run_step(step_name: str, cmd: Sequence[str], env: dict[str, str] | None = No
 
 def run_fix() -> int:
     """Run automated code formatting and autofixing."""
-    ruff_base = _resolve_executable("ruff")
+    ruff_base = resolve_executable("ruff")
 
     check_fix_cmd = [*ruff_base, "check", "--fix"]
     code = run_step("Ruff Lint Auto-Fix", check_fix_cmd)
@@ -89,9 +67,9 @@ def run_fix() -> int:
 
 def run_fast() -> int:
     """Run fast feedback gate (target < 20s)."""
-    env = _get_env_guards()
-    ruff_base = _resolve_executable("ruff")
-    pytest_base = _resolve_executable("pytest")
+    env = get_env_guards()
+    ruff_base = resolve_executable("ruff")
+    pytest_base = resolve_executable("pytest")
 
     start_total = time.perf_counter()
 
@@ -108,7 +86,7 @@ def run_fast() -> int:
     # Step 3: Fast logical in-memory tests (<20s target)
     code = run_step(
         "Logical Tests (pytest -m 'not slow' -q)",
-        [*pytest_base, "-m", "not slow", "-q"],
+        [*pytest_base, *build_pytest_args("fast")],
         env=env,
     )
     if code != 0:
@@ -125,10 +103,10 @@ def run_fast() -> int:
 
 def run_full() -> int:
     """Run full pre-release matrix gate (ruff, pyright, and all pytest tests)."""
-    env = _get_env_guards()
-    ruff_base = _resolve_executable("ruff")
-    pyright_base = _resolve_executable("pyright")
-    pytest_base = _resolve_executable("pytest")
+    env = get_env_guards()
+    ruff_base = resolve_executable("ruff")
+    pyright_base = resolve_executable("pyright")
+    pytest_base = resolve_executable("pytest")
 
     start_total = time.perf_counter()
 
@@ -148,10 +126,9 @@ def run_full() -> int:
         return code
 
     # Step 4: Full Test Matrix (all pytest tests including slow in tests/e2e)
-    # pyproject.toml specifies `addopts = "-v --strict-markers -m 'not slow'"`, so we override addopts to run all tests
     code = run_step(
-        "Full Test Matrix (pytest -o addopts= -q)",
-        [*pytest_base, "-o", "addopts=", "-q"],
+        "Full Test Matrix (pytest -o addopts= -v)",
+        [*pytest_base, *build_pytest_args("full")],
         env=env,
     )
     if code != 0:

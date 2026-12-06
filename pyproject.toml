@@ -15,9 +15,12 @@ authors = [
 keywords = ["dokkan-battle", "eza-farm", "link-leveling", "box-scanner", "ai-team-builder", "zeni-farm", "automation", "adb", "computer-vision", "discord-bot"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
+    "Environment :: MacOS X",
     "Environment :: Win32 (MS Windows)",
     "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -130,13 +133,12 @@ ignore = [
 "scripts/**" = ["SLF001", "INP001", "S103", "S605"]
 "tools/**" = ["S101", "INP001", "S103", "S311"]
 "main.py" = ["INP001"]
-"build_exe.py" = ["INP001"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dokkan_eza_link_farmer"]
 
 [tool.pyright]
-include = ["src", "main.py", "build_exe.py", "scripts", "tools", "tests"]
+include = ["src", "main.py", "scripts", "tools", "tests"]
 extraPaths = ["src"]
 exclude = [
     "**/__pycache__",
@@ -145,7 +147,7 @@ exclude = [
     ".venv",
 ]
 pythonVersion = "3.10"
-pythonPlatform = "Windows"
+pythonPlatform = "All"
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "strict"

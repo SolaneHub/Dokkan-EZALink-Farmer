@@ -57,10 +57,10 @@ jobs:
           uv run pyright
 
       - name: Pre-Release Full Test Suite Matrix
-        env:
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
         run: uv run python scripts/test_runner.py full
+
+      - name: Run Solver Benchmark
+        run: uv run python tools/bench_solver.py
 
       - name: Build Standalone Distribution
         run: uv run python scripts/build_dist.py
