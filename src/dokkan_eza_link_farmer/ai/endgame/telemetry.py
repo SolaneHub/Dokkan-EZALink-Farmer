@@ -31,7 +31,6 @@ from dokkan_eza_link_farmer.ai.card_heuristics import (
     is_covered_by_leader,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.llm_advisor import FailureReport
 from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
 )
@@ -40,6 +39,47 @@ from dokkan_eza_link_farmer.core.system_tools import AppPaths
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+
+
+@dataclass(slots=True)
+class FailureReport:
+    """Structured report of combat defeat for endgame telemetry."""
+
+    defeat_turn: int = 1
+    phase_index: int = 1
+    boss_element: int = 0
+    boss_hp_percent: float = 100.0
+    culprit_card_id: int | None = None
+    classification: str = ""
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "defeat_turn": self.defeat_turn,
+            "phase_index": self.phase_index,
+            "boss_element": self.boss_element,
+            "boss_hp_percent": self.boss_hp_percent,
+            "culprit_card_id": self.culprit_card_id,
+            "classification": self.classification,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> FailureReport:
+        if not data:
+            return cls()
+        return cls(
+            defeat_turn=int(data.get("defeat_turn", 1)),
+            phase_index=int(data.get("phase_index", 1)),
+            boss_element=int(data.get("boss_element", 0)),
+            boss_hp_percent=float(data.get("boss_hp_percent", 100.0)),
+            culprit_card_id=(
+                int(data["culprit_card_id"]) if data.get("culprit_card_id") is not None else None
+            ),
+            classification=str(data.get("classification", "")),
+            reason=str(data.get("reason", "")),
+        )
+
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +100,7 @@ def set_debug_telemetry(enabled: bool) -> None:
     _TELEMETRY_CONFIG["debug"] = enabled
 
 
-@dataclass
+@dataclass(slots=True)
 class TurnSnapshot:
     """Turn-start snapshot capturing combat state before action execution."""
 
@@ -88,7 +128,7 @@ class TurnSnapshot:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class CombatFrame:
     """Atomic combat frame recorded during turn execution."""
 
@@ -114,7 +154,7 @@ class CombatFrame:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class CulpritAttribution:
     """Attribution of defeat to a direct culprit or distributed vulnerability."""
 
@@ -137,7 +177,7 @@ class CulpritAttribution:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class PostDefeatDecision:
     """Decision produced by EpisodicMemory post-defeat evaluation."""
 

@@ -9,8 +9,6 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import cv2
 import yaml
 
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
@@ -38,8 +36,6 @@ class BotEngineProtocol(Protocol):
     adb: Any
     dokkandb: Any
     team_builder: Any
-    ai_config: AIConfig
-    ai_client: DokkanAIClient
 
     def save_config(self) -> None: ...
 
@@ -107,8 +103,6 @@ class BotEngineProtocol(Protocol):
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         mission_batches: list[Any] | None = None,
         auto_bundle_missions: bool = False,
         target_event: dict[str, Any] | None = None,
@@ -125,8 +119,6 @@ class BotEngineProtocol(Protocol):
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         mission_batches: list[Any] | None = None,
         auto_bundle_missions: bool = False,
         target_event: dict[str, Any] | None = None,
@@ -194,10 +186,8 @@ class BotEngine:
         self.detector = StateDetector(self.vision)
         self.dokkandb = DokkanDBClient()
 
-        # Initialize AI components (Qwen / DeepSeek-R1)
-        self.ai_config = AIConfig.from_dict(self.config.get("ai"))
-        self.ai_client = DokkanAIClient(self.ai_config)
-        self.team_builder = TeamBuilder(dokkandb=self.dokkandb, ai_client=self.ai_client)
+        # Initialize deterministic TeamBuilder
+        self.team_builder = TeamBuilder(dokkandb=self.dokkandb)
 
         self.current_task: BaseTask | None = None
         self._task_thread: threading.Thread | None = None
@@ -424,8 +414,6 @@ class BotEngine:
         mission_batches: list[Any] | None = None,
         auto_bundle_missions: bool = False,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         target_event: dict[str, Any] | None = None,
         stage_num: int | None = None,
         preferred_difficulty: str | None = None,
@@ -445,17 +433,12 @@ class BotEngine:
                 difficulty=diff_arg,
             )
         )
-        attempts = (
-            max_attempts
-            or self.config.get("ai", {}).get("max_attempts")
-            or getattr(self.ai_config, "max_attempts", 10)
-        )
+        attempts = max_attempts or self.config.get("endgame", {}).get("max_attempts", 5)
         return EndgameRunner(
             adb=self.adb,
             vision=self.vision,
             detector=self.detector,
             dokkandb=self.dokkandb,
-            ai_client=self.ai_client,
             team_builder=self.team_builder,
             boss_stage=target_stage,
             max_attempts=attempts,
@@ -465,8 +448,6 @@ class BotEngine:
             mission_batches=mission_batches,
             auto_bundle_missions=auto_bundle_missions,
             enable_telemetry=enable_telemetry,
-            use_ai_advisor=use_ai_advisor,
-            generate_tactics=generate_tactics,
             target_event=target_event,
             stage_num=stage_num,
             preferred_difficulty=preferred_difficulty,
@@ -484,8 +465,6 @@ class BotEngine:
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         mission_batches: list[Any] | None = None,
         auto_bundle_missions: bool = False,
         target_event: dict[str, Any] | None = None,
@@ -508,8 +487,6 @@ class BotEngine:
                 mission_batches=mission_batches,
                 auto_bundle_missions=auto_bundle_missions,
                 enable_telemetry=enable_telemetry,
-                use_ai_advisor=use_ai_advisor,
-                generate_tactics=generate_tactics,
                 target_event=target_event,
                 stage_num=stage_num,
                 preferred_difficulty=preferred_difficulty,
@@ -534,8 +511,6 @@ class BotEngine:
         force_solve: bool = False,
         mission_batch: Any | None = None,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         mission_batches: list[Any] | None = None,
         auto_bundle_missions: bool = False,
         target_event: dict[str, Any] | None = None,
@@ -553,8 +528,6 @@ class BotEngine:
             mission_batches=mission_batches,
             auto_bundle_missions=auto_bundle_missions,
             enable_telemetry=enable_telemetry,
-            use_ai_advisor=use_ai_advisor,
-            generate_tactics=generate_tactics,
             target_event=target_event,
             stage_num=stage_num,
             preferred_difficulty=preferred_difficulty,

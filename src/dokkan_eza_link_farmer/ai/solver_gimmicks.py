@@ -64,7 +64,7 @@ class StageContext:
     is_high_difficulty_stage: bool
 
 
-@dataclass
+@dataclass(slots=True)
 class SolveEvalCache:
     """Per-solve cache keyed by Python object identity `id(card)` to skip duplicate work."""
 

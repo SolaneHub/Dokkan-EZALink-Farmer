@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class ChallengeMission:
     """Represents a single mission inside a Challenge Event."""
 
@@ -176,7 +176,7 @@ class MissionParser:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class MissionBatch:
     """A bundle of missions that can be simultaneously cleared in a single run."""
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import importlib.util
 import io
 import sys
 import time
@@ -17,7 +16,7 @@ if sys.platform == "win32":
 
 from dokkan_eza_link_farmer import __version__
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
-from dokkan_eza_link_farmer.core.i18n import set_language, t
+from dokkan_eza_link_farmer.core.i18n import set_language
 from dokkan_eza_link_farmer.core.system_tools import AppPaths, SingleInstanceMutex
 from dokkan_eza_link_farmer.core.updater import check_for_updates
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI
@@ -26,7 +25,7 @@ from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="dokkan-farmer",
-        description="Dokkan-EZALink-Farmer: Automated EZA Climbing & Link Level Grinder (CLI & Discord)",
+        description="Dokkan-EZALink-Farmer: Automated EZA Climbing & Link Level Grinder (CLI)",
     )
     parser.add_argument(
         "--lang",
@@ -36,7 +35,6 @@ def main() -> None:
         default=None,
         help="Set interface language ('en' for English, 'it' for Italian)",
     )
-    parser.add_argument("--discord", action="store_true", help="Launch Discord Bot interface")
     parser.add_argument(
         "--debug-telemetry",
         action="store_true",
@@ -158,14 +156,6 @@ def main() -> None:
         help="Run deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector",
     )
     parser.add_argument(
-        "--with-llm",
-        "--ai-tactics",
-        dest="with_llm",
-        action="store_true",
-        default=False,
-        help="Opt-in to local Ollama LLM advisor and tactical generation (default: 100%% deterministic)",
-    )
-    parser.add_argument(
         "--yes",
         "-y",
         dest="auto_confirm",
@@ -266,21 +256,6 @@ def main() -> None:
         print("Continuing with existing process mutex...")
 
     try:
-        if args.discord:
-            if importlib.util.find_spec("discord") is None:
-                print(t("cli.discord.dependency_missing"))
-                sys.exit(1)
-
-            print("[Startup] Discord Bot mode selected...")
-            try:
-                engine.connect()
-            except Exception as e:
-                print(f"[Warning] Device connection: {e}")
-            from dokkan_eza_link_farmer.integrations.discord_bot import run_discord_bot
-
-            run_discord_bot(engine)
-            return
-
         if args.scrcpy:
             try:
                 engine.connect()
@@ -352,13 +327,6 @@ def main() -> None:
                 or ("--force-solve" in (args.subcommand_args or []))
                 or ("--force" in (args.subcommand_args or []))
             )
-            is_with_llm = bool(
-                getattr(args, "with_llm", False)
-                or any(
-                    a in (args.subcommand_args or [])
-                    for a in ("--with-llm", "--ai-tactics", "--llm")
-                )
-            )
             if not is_dry:
                 try:
                     engine.connect()
@@ -374,9 +342,6 @@ def main() -> None:
             }
             if is_force:
                 kwargs["force_solve"] = True
-            if is_with_llm:
-                kwargs["use_ai_advisor"] = True
-                kwargs["generate_tactics"] = True
             cli.handle_ai_endgame_run(
                 stage_target,
                 **kwargs,
@@ -402,10 +367,6 @@ def main() -> None:
                 and not any(a.startswith("--stage=") for a in sub_args)
             ):
                 sub_args.extend(["--stage", str(args.stage).strip()])
-            if getattr(args, "with_llm", False) and not any(
-                a in sub_args for a in ("--with-llm", "--ai-tactics", "--llm")
-            ):
-                sub_args.append("--with-llm")
             if is_dry and "--dry-run" not in sub_args:
                 sub_args.append("--dry-run")
             if getattr(args, "force_solve", False) and not any(
@@ -460,10 +421,6 @@ def main() -> None:
                 and not any(a.startswith(("--stage=", "-s=")) for a in sub_args)
             ):
                 sub_args.extend(["--stage", str(args.stage).strip()])
-            if getattr(args, "with_llm", False) and not any(
-                a in sub_args for a in ("--with-llm", "--ai-tactics", "--llm")
-            ):
-                sub_args.append("--with-llm")
             if getattr(args, "auto_confirm", False) and not any(
                 a in sub_args for a in ("-y", "--yes")
             ):

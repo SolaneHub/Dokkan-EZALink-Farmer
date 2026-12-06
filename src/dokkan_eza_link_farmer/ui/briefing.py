@@ -360,6 +360,7 @@ def render_team_presentation(
     console: Console | None = None,
     title: str = "",
     shortlist: list[Any] | None = None,
+    card_lookup: Any | None = None,
 ) -> None:
     """Displays minimal, clean 5-section CLI team presentation."""
     import re
@@ -703,11 +704,9 @@ def render_team_presentation(
             pt_b = getattr(form_b, "passive_tags", None)
             pb_text = str(getattr(form_b, "passive_skill_text", "") or "")
             fb_id = int(getattr(form_b, "form_id", 0) or 0)
-            if not pb_text.strip() and fb_id > 0:
+            if not pb_text.strip() and fb_id > 0 and callable(card_lookup):
                 try:
-                    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
-
-                    raw_b = DokkanDBClient().get_card(fb_id)
+                    raw_b = card_lookup(fb_id)
                     if isinstance(raw_b, dict):
                         pb_text = str(
                             raw_b.get("eza_passive_skill_description")

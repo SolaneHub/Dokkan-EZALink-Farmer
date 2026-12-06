@@ -52,7 +52,6 @@ from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
     from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
     from dokkan_eza_link_farmer.automation.vision import VisionProtocol
     from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
@@ -82,7 +81,7 @@ class EndgameRunnerState(StrEnum):
     STOPPED = "STOPPED"
 
 
-@dataclass
+@dataclass(slots=True)
 class EndgameResult:
     """Summary result of an autonomous EndgameRunner session."""
 
@@ -129,21 +128,18 @@ class EndgameRunner:
         vision: VisionProtocol | None = None,
         detector: StateDetector | None = None,
         dokkandb: DokkanDBClient | None = None,
-        ai_client: DokkanAIClient | None = None,
         team_builder: TeamBuilder | None = None,
         memory: EpisodicMemory | None = None,
         telemetry_tracker: CombatTelemetryTracker | None = None,
         user_box_path: str | Path | None = None,
         memory_path: str | Path | None = None,
         boss_stage: BossStage | None = None,
-        max_attempts: int = 10,
+        max_attempts: int = 5,
         dry_run: bool = False,
         force_solve: bool = False,
         mission_batch: Any | None = None,
         battle_simulator: BattleSimulatorFn | None = None,
         enable_telemetry: bool = False,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
         mission_batches: list[MissionBatch] | None = None,
@@ -158,14 +154,10 @@ class EndgameRunner:
         self.vision = vision
         self.detector = detector
         self.dokkandb = dokkandb or DokkanDBClient()
-        self.ai_client = ai_client
-        self.use_ai_advisor = use_ai_advisor
-        self.generate_tactics = generate_tactics
         self.last_recommendation: Any | None = None
         self.solver = DokkanConstraintSolver()
         self.team_builder = team_builder or TeamBuilder(
             dokkandb=self.dokkandb,
-            ai_client=self.ai_client,
             solver=self.solver,
         )
 
@@ -405,8 +397,6 @@ class EndgameRunner:
         rec, _shortlist = self.team_builder.select_best_team_for_boss(
             candidate_pool=self.user_box,
             boss_stage=stage,
-            use_ai_advisor=self.use_ai_advisor,
-            generate_tactics=self.generate_tactics,
             mission_batch=self.mission_batch,
         )
         self.last_recommendation = rec

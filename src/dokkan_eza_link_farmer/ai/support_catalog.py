@@ -195,9 +195,7 @@ def get_recommended_support_items(
     Maximum items allowed: 4.
     """
     _ = boss_stage
-    from dokkan_eza_link_farmer.core.i18n import get_language
-
-    lang = language or get_language()
+    lang = language or "en"
     if lang == "it":
         return [
             {
@@ -299,9 +297,7 @@ def get_recommended_support_memory(
     ("in battle" / "rest of battle") matching the dominant categories of the synthesized team.
     """
     _ = boss_stage
-    from dokkan_eza_link_farmer.core.i18n import get_language
-
-    lang = language or get_language()
+    lang = language or "en"
     if not team_cards:
         universal = CURATED_PERMANENT_MEMORIES[-1]
         return {

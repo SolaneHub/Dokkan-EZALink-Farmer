@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import logging
 import os
@@ -185,16 +184,12 @@ class TerminalCLI:
             max_att = (
                 int(m) if (m := _get_flag_val(f_list, "--max-attempts")) and m.isdigit() else None
             )
-            with_llm = any(f in ("--with-llm", "--ai-tactics", "--llm") for f in lows)
             run_kwargs: dict[str, Any] = {
                 "target_stage": target_stage,
                 "dry_run": any(f in ("--dry-run", "-d") for f in lows),
                 "force_solve": any(f in ("--force-solve", "--force", "-f") for f in lows),
                 "max_attempts": max_att,
             }
-            if with_llm:
-                run_kwargs["use_ai_advisor"] = True
-                run_kwargs["generate_tactics"] = True
             self.handle_ai_endgame_run(**run_kwargs)
             return True
 
@@ -316,8 +311,6 @@ class TerminalCLI:
         dry_run: bool = False,
         force_solve: bool = False,
         max_attempts: int | None = None,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
     ) -> None:
         """Runs the autonomous AI Endgame Trial & Error loop on target stage."""
         stage = (
@@ -350,8 +343,6 @@ class TerminalCLI:
             "force_solve": force_solve,
             "mission_batch": mission_batch,
             "max_attempts": max_attempts,
-            "use_ai_advisor": use_ai_advisor,
-            "generate_tactics": generate_tactics,
         }
         if getattr(stage, "stage_id", 0) >= 1_000_000:
             endgame_sync_kwargs["difficulty"] = getattr(stage, "difficulty", None)
@@ -396,8 +387,6 @@ class TerminalCLI:
     def _ai_build_team_for_stage(
         self,
         stage: Any,
-        use_ai_advisor: bool = False,
-        generate_tactics: bool = False,
         prompt_missions: bool = True,
     ) -> None:
         wizards.ai_build_team_for_stage(
@@ -405,8 +394,6 @@ class TerminalCLI:
             self.console,
             stage,
             on_render=self._render_team_presentation,
-            use_ai_advisor=use_ai_advisor,
-            generate_tactics=generate_tactics,
             prompt_missions=prompt_missions,
         )
 
@@ -423,22 +410,15 @@ class TerminalCLI:
         self.render_team_presentation(rec, title=title, shortlist=shortlist)
 
     def handle_ai_interactive(self, args: list[str] | None = None) -> None:
-        """Interactive AI Team Builder & Tactical Advisor (Qwen / DeepSeek-R1)."""
+        """Interactive deterministic Team Builder & Endgame runner."""
         wizards.handle_ai_interactive(
             self.engine,
             self.console,
             args or [],
-            on_status=self._ai_show_status,
             on_partner=self._ai_find_partners,
             on_build=self._ai_build_team,
-            on_config=self._ai_configure_model,
             on_endgame=self.handle_ai_endgame_run,
             on_select_stage=self._select_challenge_boss_stage,
-        )
-
-    def _ai_show_status(self) -> None:
-        panels.render_ai_status(
-            self.engine.ai_config, self.engine.ai_client.is_available(), self.console
         )
 
     def _ai_find_partners(self, query: str = "") -> None:
@@ -453,9 +433,6 @@ class TerminalCLI:
             on_render=self._render_team_presentation,
             on_select_stage=self._select_challenge_boss_stage,
         )
-
-    def _ai_configure_model(self) -> None:
-        wizards.ai_configure_model(self.engine, self.console, on_status=self._ai_show_status)
 
     def run(self, args: list[str] | None = None, interactive: bool | None = None) -> None:
         """Runs the CLI: executes declarative flags, monitors running tasks, or runs interactive shell."""
@@ -523,8 +500,6 @@ class TerminalCLI:
                     self._dispatch_inspect()
                 elif cmd in ("shot", "screenshot"):
                     self._dispatch_shot(cmd_args)
-                elif cmd == "discord":
-                    self._dispatch_discord(cmd_args)
                 elif cmd in ("stop", "pause", "resume"):
                     getattr(self.engine, f"{cmd}_task")()
                 elif self._dispatch_interactive_task(cmd, cmd_args):
@@ -558,26 +533,6 @@ class TerminalCLI:
             self.console.print(
                 f"[bold red]{t('cli.invalid_language', lang=target, available=', '.join(get_available_languages()))}[/]"
             )
-
-    def _dispatch_discord(self, args: list[str]) -> None:
-        if importlib.util.find_spec("discord") is None:
-            self.console.print(f"[bold red]{t('cli.discord.dependency_missing')}[/bold red]")
-            return
-
-        from dokkan_eza_link_farmer.integrations.discord_bot import (
-            run_discord_bot,
-            setup_discord_interactive,
-        )
-
-        sub = args[0].lower() if args else "setup"
-        if sub in ("setup", "config", "init"):
-            setup_discord_interactive(self.engine)
-        elif sub in ("start", "run"):
-            self.console.print(f"[cyan]{t('cli.discord.starting')}[/cyan]")
-            with contextlib.suppress(KeyboardInterrupt):
-                run_discord_bot(self.engine)
-        else:
-            self.console.print(f"[yellow]{t('cli.discord.usage')}[/yellow]")
 
     def _dispatch_inspect(self) -> None:
         try:
@@ -637,9 +592,6 @@ class TerminalCLI:
                 "dry_run": "--dry-run" in cmd_args or "-d" in cmd_args,
                 "force_solve": any(a in cmd_args for a in ("--force-solve", "--force", "-f")),
             }
-            if any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in cmd_args):
-                endgame_kwargs["use_ai_advisor"] = True
-                endgame_kwargs["generate_tactics"] = True
             self.handle_ai_endgame_run(st, **endgame_kwargs)
         else:
             return False

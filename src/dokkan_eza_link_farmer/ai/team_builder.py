@@ -12,15 +12,9 @@ from dokkan_eza_link_farmer.ai.card_models import (
     TeamRecommendation,
 )
 from dokkan_eza_link_farmer.ai.formatters import (
-    format_card_for_strategy,
     format_stage_tactical_briefing,
     format_team_summary_table,
     generate_deterministic_tactical_guide,
-)
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    FailureReport,
-    consult_ollama_advisor,
-    is_ai_advisor_enabled,
 )
 from dokkan_eza_link_farmer.ai.solver import (
     CandidateEvaluation,
@@ -37,27 +31,22 @@ from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.boss_models import BossStage
-    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+    from dokkan_eza_link_farmer.ai.endgame.telemetry import FailureReport
     from dokkan_eza_link_farmer.ai.solver import ConstraintSolverResult
 
 logger = logging.getLogger(__name__)
 
 
 class TeamBuilder:
-    """Combines high-speed algorithmic constraint solving with local Ollama AI
-
-    (DeepSeek-R1 / Qwen) tactical reasoning for Red Zone & Blue Zone challenge stages.
-    """
+    """Deterministic algorithmic constraint solver and rotation optimizer for challenge stages."""
 
     def __init__(
         self,
         dokkandb: DokkanDBClient | None = None,
-        ai_client: DokkanAIClient | None = None,
         solver: DokkanConstraintSolver | None = None,
         settings_path: str = "config/settings.yaml",
     ) -> None:
         self.dokkandb = dokkandb or DokkanDBClient()
-        self.ai_client = ai_client
         self.solver = solver or DokkanConstraintSolver(dokkandb=self.dokkandb)
         self.settings_path = settings_path
 
@@ -70,11 +59,9 @@ class TeamBuilder:
         cards: list[DokkanCard],
         boss_target: str | None = None,
         language: str = "it",
-        generate_tactics: bool = False,
         friend_leader: DokkanCard | None = None,
         candidate_pool: list[DokkanCard] | None = None,
         boss_stage: Any = None,
-        ai_client: DokkanAIClient | None = None,
     ) -> TeamRecommendation:
         if len(cards) < 6:
             raise ValueError(f"Need 6 cards for team formation, got {len(cards)}")
@@ -113,59 +100,16 @@ class TeamBuilder:
                 synergy_score=rot_b.synergy_score,
             )
 
-        def _label_card(c: DokkanCard) -> str:
-            badge = (
-                " [Friend Leader]"
-                if (c is friend or getattr(c, "is_friend_leader", False))
-                else (" [Leader]" if c is leader else "")
-            )
-            return f"{format_card_for_strategy(c)}{badge}"
-
-        is_it = language == "it"
-        summary_lines = [
-            (
-                f"- Leader Skill attiva: {leader.full_name} ({leader.leader_skill})"
-                if is_it
-                else f"- Active Leader Skill: {leader.full_name} ({leader.leader_skill})"
-            ),
-            (
-                f"- Rotazione A: Slot 1 [{_label_card(rot_a.slot1)}] + Slot 2 [{_label_card(rot_a.slot2)}] (Link: {', '.join(rot_a.shared_links)})"
-                if is_it
-                else f"- Rotation A: Slot 1 [{_label_card(rot_a.slot1)}] + Slot 2 [{_label_card(rot_a.slot2)}] (Links: {', '.join(rot_a.shared_links)})"
-            ),
-            (
-                f"- Rotazione B: Slot 1 [{_label_card(rot_b.slot1)}] + Slot 2 [{_label_card(rot_b.slot2)}] (Link: {', '.join(rot_b.shared_links)})"
-                if is_it
-                else f"- Rotation B: Slot 1 [{_label_card(rot_b.slot1)}] + Slot 2 [{_label_card(rot_b.slot2)}] (Links: {', '.join(rot_b.shared_links)})"
-            ),
-            f"- Floaters (Slot 3): {', '.join(_label_card(f) for f in floaters)}",
-        ]
-        summary_text = "\n".join(summary_lines)
-
-        tactical_guide = ""
-        ai_reasoning: str | None = None
-        active_client = ai_client or self.ai_client
-
-        if generate_tactics and active_client and active_client.is_available():
-            try:
-                tactical_guide, ai_reasoning = active_client.analyze_team_strategy(
-                    team_summary=summary_text,
-                    boss_info=boss_target,
-                    language=language,
-                )
-            except Exception as e:
-                logger.warning(f"AI strategy generation skipped due to error: {e}")
-
-        if not tactical_guide:
-            tactical_guide = generate_deterministic_tactical_guide(
-                rot_a=rot_a,
-                rot_b=rot_b,
-                floaters=floaters,
-                leader=leader,
-                friend=friend,
-                boss_stage=boss_stage,
-                language=language,
-            )
+        _ = boss_target
+        tactical_guide = generate_deterministic_tactical_guide(
+            rot_a=rot_a,
+            rot_b=rot_b,
+            floaters=floaters,
+            leader=leader,
+            friend=friend,
+            boss_stage=boss_stage,
+            language=language,
+        )
 
         return TeamRecommendation(
             leader=leader,
@@ -176,7 +120,7 @@ class TeamBuilder:
             all_cards=cards[:6],
             tactical_analysis=tactical_guide,
             recommended_items=["Whis", "Ghost Usher", "Princess Snake"],
-            ai_reasoning=ai_reasoning,
+            ai_reasoning=None,
             boss_stage=boss_stage,
         )
 
@@ -283,12 +227,10 @@ class TeamBuilder:
         forced_leader: DokkanCard | None = None,
         language: str = "it",
         failure_report: FailureReport | None = None,
-        ai_client: DokkanAIClient | None = None,
-        use_ai_advisor: bool | None = False,
-        generate_tactics: bool = False,
         mission_batch: Any | None = None,
         excluded_ids: set[int] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
+        _ = failure_report
         if excluded_ids:
             candidate_pool = [c for c in candidate_pool if c.card_id not in excluded_ids]
         if len(candidate_pool) < 6:
@@ -302,81 +244,6 @@ class TeamBuilder:
         )
         team_cards: list[DokkanCard] = list(solver_res.team_cards)
         shortlist: list[CandidateEvaluation] = list(solver_res.shortlist)
-        advisor_reason: str | None = None
-
-        client = ai_client or self.ai_client
-        should_consult = False
-        if use_ai_advisor is not None:
-            should_consult = use_ai_advisor
-        elif (
-            client
-            and hasattr(client, "config")
-            and client.config
-            and getattr(client.config, "enabled", False)
-        ) or is_ai_advisor_enabled(self.ai_client, self.settings_path):
-            should_consult = True
-
-        if should_consult and boss_stage is not None and len(team_cards) >= 6:
-            current_5 = team_cards[:5]
-            leader = team_cards[0]
-
-            cand1_ev = self.evaluate_card_against_boss(
-                team_cards[5], leader, boss_stage=boss_stage, selected_team=current_5
-            )
-            raw_eval_candidates = [cand1_ev]
-            for ev in shortlist:
-                if len(raw_eval_candidates) >= 5:
-                    break
-                if ev.card.id != cand1_ev.card.id:
-                    raw_eval_candidates.append(ev)
-
-            eval_candidates = raw_eval_candidates
-            if mission_batch is not None:
-                required_categories = getattr(mission_batch, "required_categories", [])
-                for req_count, cat_name in required_categories:
-                    cat_lower = cat_name.strip().lower()
-                    current_count = sum(
-                        1
-                        for tc in current_5
-                        if any(c_cat.strip().lower() == cat_lower for c_cat in tc.categories)
-                    )
-                    deficit = req_count - current_count
-                    if deficit > 0:
-                        filtered = [
-                            ev
-                            for ev in eval_candidates
-                            if any(
-                                c_cat.strip().lower() == cat_lower for c_cat in ev.card.categories
-                            )
-                        ]
-                        if filtered:
-                            eval_candidates = filtered
-                        logger.info(
-                            f"[TeamBuilder] Mission deficit for '{cat_name}' (needed: {req_count}, current_5: {current_count}). "
-                            f"Filtered candidates to {len(eval_candidates)} matching cards."
-                        )
-
-            chosen_card, reason = consult_ollama_advisor(
-                top_candidates=eval_candidates,
-                current_team=current_5,
-                boss_stage=boss_stage,
-                ai_client=client,
-                failure_report=failure_report,
-                mission_batch=mission_batch,
-                settings_path=self.settings_path,
-            )
-            advisor_reason = reason
-            team_cards[5] = chosen_card
-
-            active_ids = {c.id for c in team_cards}
-            shortlist = [ev for ev in eval_candidates if ev.card.id not in active_ids]
-            for ev in solver_res.shortlist:
-                if len(shortlist) >= 5:
-                    break
-                if ev.card.id not in active_ids and not any(
-                    s.card.id == ev.card.id for s in shortlist
-                ):
-                    shortlist.append(ev)
 
         boss_target_str = (
             format_stage_tactical_briefing(boss_stage, language=language) if boss_stage else None
@@ -385,19 +252,14 @@ class TeamBuilder:
             team_cards,
             boss_target=boss_target_str,
             language=language,
-            generate_tactics=generate_tactics,
             candidate_pool=candidate_pool,
             boss_stage=boss_stage,
-            ai_client=client,
         )
         if mission_batch is not None:
             team_rec.target_missions = list(getattr(mission_batch, "missions", []))
             team_rec.mission_summary = getattr(mission_batch, "summary", "")
             if getattr(mission_batch, "requires_no_items", False):
                 team_rec.recommended_items = []
-
-        if advisor_reason:
-            team_rec.ai_reasoning = advisor_reason
 
         table_str = format_team_summary_table(team_cards)
         logger.info(f"\n[TeamBuilder] Optimal Team Selection:\n{table_str}\n")
@@ -411,9 +273,6 @@ class TeamBuilder:
         forced_leader: DokkanCard | None = None,
         language: str = "it",
         failure_report: FailureReport | None = None,
-        ai_client: DokkanAIClient | None = None,
-        use_ai_advisor: bool | None = False,
-        generate_tactics: bool = False,
         mission_batch: Any | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
         """Synthesizes the optimal team for a challenge stage (contract method)."""
@@ -423,9 +282,6 @@ class TeamBuilder:
             forced_leader=forced_leader,
             language=language,
             failure_report=failure_report,
-            ai_client=ai_client,
-            use_ai_advisor=use_ai_advisor,
-            generate_tactics=generate_tactics,
             mission_batch=mission_batch,
         )
 

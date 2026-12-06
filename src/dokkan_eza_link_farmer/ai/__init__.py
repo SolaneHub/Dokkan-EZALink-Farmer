@@ -27,14 +27,8 @@ from dokkan_eza_link_farmer.ai.card_models import (
     TeamRecommendation,
     parse_dodge_percentage_from_text,
 )
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    AIConfig,
-    AIModelFamily,
-    FailureReport,
-    SupportedAIModel,
-)
+from dokkan_eza_link_farmer.ai.endgame.telemetry import FailureReport
 from dokkan_eza_link_farmer.ai.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -59,8 +53,6 @@ __all__ = [
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",
     "LEGACY_STAGE_ALIASES",
     "TYPE_NAMES",
-    "AIConfig",
-    "AIModelFamily",
     "BossEnemy",
     "BossMechanic",
     "BossPhase",
@@ -70,7 +62,6 @@ __all__ = [
     "ChallengeMission",
     "ChallengeStageInfo",
     "ConstraintSolverResult",
-    "DokkanAIClient",
     "DokkanCard",
     "DokkanConstraintSolver",
     "DokkanSyncer",
@@ -82,7 +73,6 @@ __all__ = [
     "PassiveTags",
     "RotationPair",
     "SATags",
-    "SupportedAIModel",
     "TeamBuilder",
     "TeamRecommendation",
     "calculate_damage_taken",

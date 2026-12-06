@@ -31,7 +31,6 @@ from dokkan_eza_link_farmer.ui.briefing import (
     render_stage_boss_info,
     render_team_presentation,
 )
-from dokkan_eza_link_farmer.ui.panels import render_ai_status
 
 logger = logging.getLogger(__name__)
 
@@ -546,7 +545,6 @@ def handle_challenge_interactive(
     with _ui_boundary(console):
         args_list = list(args) if args else []
         show_all = any(str(a).lower() in ("--all", "--closed", "-a") for a in args_list)
-        with_llm = any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in args_list)
         dry_run = any(str(a).lower() in ("--dry-run", "--dry") for a in args_list)
         force_solve = any(str(a).lower() in ("--force-solve", "--force") for a in args_list)
         skip_missions = any(str(a).lower() == "--no-missions" for a in args_list)
@@ -558,9 +556,6 @@ def handle_challenge_interactive(
             "-a",
             "--challenge",
             "-c",
-            "--with-llm",
-            "--ai-tactics",
-            "--llm",
             "--dry-run",
             "--dry",
             "--force-solve",
@@ -879,8 +874,6 @@ def handle_challenge_interactive(
             dry_run=dry_run,
             force_solve=force_solve,
             mission_batches=batches or None,
-            use_ai_advisor=with_llm,
-            generate_tactics=with_llm,
             target_event=selected_event,
             stage_num=target_stage_num or 1,
             preferred_difficulty=diff_str.lower(),
@@ -935,7 +928,9 @@ def handle_box_scan_interactive(
                 max_cards = int(a)
                 has_direct_flags = True
 
-        existing_ids = engine.dokkandb.get_user_box_card_ids()
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
+
+        existing_ids = get_user_box_card_ids()
         if existing_ids:
             if fresh_scan:
                 console.print(f"[yellow]⚡ {t('cli.scan_box.fresh_scan_notice')}[/yellow]\n")
@@ -1276,8 +1271,6 @@ def ai_build_team_for_stage(
     console: Console,
     stage: Any,
     on_render: Callable[..., Any] | None = None,
-    use_ai_advisor: bool = False,
-    generate_tactics: bool = False,
     prompt_missions: bool = True,
     pool_mode: str | None = None,
 ) -> None:
@@ -1332,8 +1325,6 @@ def ai_build_team_for_stage(
                         candidate_pool=candidate_pool,
                         boss_stage=stage,
                         language=get_language(),
-                        use_ai_advisor=use_ai_advisor,
-                        generate_tactics=generate_tactics,
                         mission_batch=mission_batch,
                     )
             except Exception as e:
@@ -1341,7 +1332,6 @@ def ai_build_team_for_stage(
                 rec = engine.team_builder.build_team_plan(
                     candidate_pool[:6],
                     language=get_language(),
-                    generate_tactics=generate_tactics,
                     boss_stage=stage,
                 )
             (on_render or render_team_presentation)(
@@ -1410,8 +1400,6 @@ def ai_build_team_for_stage(
                         candidate_pool=candidate_pool,
                         boss_stage=stage,
                         language=get_language(),
-                        use_ai_advisor=use_ai_advisor,
-                        generate_tactics=generate_tactics,
                         mission_batch=mission_batch,
                         excluded_ids=excluded,
                     )
@@ -1420,7 +1408,6 @@ def ai_build_team_for_stage(
                 rec = engine.team_builder.build_team_plan(
                     candidate_pool[:6],
                     language=get_language(),
-                    generate_tactics=generate_tactics,
                     boss_stage=stage,
                 )
 
@@ -1478,11 +1465,9 @@ def ai_build_team(
     on_build_for_stage: Callable[..., Any] | None = None,
     on_render: Callable[..., Any] | None = None,
     on_select_stage: Callable[..., Any] | None = None,
-    use_ai_advisor: bool = False,
-    generate_tactics: bool = False,
     prompt_missions: bool = True,
 ) -> None:
-    """Builds an optimized team and optional LLM/deterministic tactical breakdown."""
+    """Builds an optimized team and deterministic tactical breakdown."""
     with _ui_boundary(console):
         from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
         from dokkan_eza_link_farmer.ai.card_models import DokkanCard
@@ -1517,8 +1502,6 @@ def ai_build_team(
                             console,
                             stage,
                             on_render=on_render,
-                            use_ai_advisor=use_ai_advisor,
-                            generate_tactics=generate_tactics,
                             prompt_missions=prompt_missions,
                         )
                 return
@@ -1537,8 +1520,6 @@ def ai_build_team(
                     console,
                     resolved_stage,
                     on_render=on_render,
-                    use_ai_advisor=use_ai_advisor,
-                    generate_tactics=generate_tactics,
                     prompt_missions=prompt_missions,
                 )
                 return
@@ -1580,87 +1561,26 @@ def ai_build_team(
             sub_units.append(candidate_pool.pop(0))
 
         team_cards = [leader_card, *sub_units[:5]]
-        rec = engine.team_builder.build_team_plan(
-            team_cards, language=get_language(), generate_tactics=generate_tactics
-        )
+        rec = engine.team_builder.build_team_plan(team_cards, language=get_language())
         (on_render or render_team_presentation)(rec, title=f"🔄 {t('cli.ai.rotations_title')}")
-
-
-def ai_configure_model(
-    engine: BotEngineProtocol,
-    console: Console,
-    model_choice: str | None = None,
-    on_status: Callable[[], Any] | None = None,
-) -> None:
-    """Configures the selected local AI model (e.g. llama3.2:3b, qwen2.5:3b, gemma2:2b, phi4-mini)."""
-    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-    from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig, AIModelFamily, SupportedAIModel
-    from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-
-    if not model_choice:
-        choices = [
-            questionary.Choice(
-                title="🦙 Meta Llama 3.2 3B (llama3.2:3b) [Consigliato / Recommended]",
-                value="llama3.2:3b",
-            ),
-            questionary.Choice(
-                title="⚡ Alibaba Qwen 2.5 3B (qwen2.5:3b)",
-                value="qwen2.5:3b",
-            ),
-            questionary.Choice(
-                title="💎 Google Gemma 2 2B (gemma2:2b) [Ultra-leggero / 1.6GB]",
-                value="gemma2:2b",
-            ),
-            questionary.Choice(
-                title="🧠 Microsoft Phi-4 Mini 3.8B (phi4-mini) [Logica avanzata]",
-                value="phi4-mini",
-            ),
-        ]
-        selected = questionary.select(t("cli.ai.menu_title"), choices=choices).ask()
-        if not selected:
-            return
-        model_choice = selected
-
-    model_name = SupportedAIModel.normalize(model_choice or "")
-    family = AIModelFamily.from_model_name(model_name).value
-    if "ai" not in engine.config:
-        engine.config["ai"] = {}
-
-    engine.config["ai"]["enabled"] = True
-    engine.config["ai"]["model_family"] = family
-    engine.config["ai"]["model_name"] = model_name
-    engine.save_config()
-
-    engine.ai_config = AIConfig.from_dict(engine.config.get("ai"))
-    engine.ai_client = DokkanAIClient(engine.ai_config)
-    engine.team_builder = TeamBuilder(dokkandb=engine.dokkandb, ai_client=engine.ai_client)
-
-    console.print(f"[bold green]{t('cli.ai.model_configured', model=model_name)}[/bold green]")
-    if on_status:
-        on_status()
-    else:
-        render_ai_status(engine.ai_config, engine.ai_client.is_available(), console)
 
 
 def handle_ai_interactive(
     engine: BotEngineProtocol,
     console: Console,
     args: list[str] | None = None,
-    on_status: Callable[[], Any] | None = None,
     on_partner: Callable[[str], Any] | None = None,
     on_build: Callable[[str], Any] | None = None,
-    on_config: Callable[[], Any] | None = None,
     on_endgame: Callable[..., Any] | None = None,
     on_select_stage: Callable[[], Any] | None = None,
 ) -> None:
-    """Interactive AI Team Builder & Tactical Advisor (Deterministic by default, opt-in LLM)."""
+    """Interactive deterministic Team Builder & Endgame runner."""
     with _ui_boundary(console):
         from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
 
         args_raw = list(args) if args else []
         filtered = [a for a in args_raw if str(a).lower() not in ("--ai", "--team", "ai", "team")]
 
-        with_llm = any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in filtered)
         wants_missions = any(str(a).lower() == "--missions" for a in filtered)
 
         explicit_stage: str | None = None
@@ -1677,21 +1597,17 @@ def handle_ai_interactive(
                 skip_next = True
             elif low_tok.startswith(("--stage=", "-s=")):
                 explicit_stage = tok.split("=", 1)[1].strip()
-            elif low_tok in ("--with-llm", "--ai-tactics", "--llm", "-y", "--yes", "--missions"):
+            elif low_tok in ("-y", "--yes", "--missions"):
                 continue
             elif not tok.startswith("-"):
                 positional.append(tok)
 
         known_actions = (
-            "status",
-            "check",
             "partner",
             "link",
             "links",
             "build",
             "team",
-            "config",
-            "switch",
             "run",
             "endgame",
             "ai-run",
@@ -1721,8 +1637,6 @@ def handle_ai_interactive(
                 questionary.Choice(title=t("cli.ai.opt_build"), value="build"),
                 questionary.Choice(title=t("cli.ai.opt_endgame"), value="endgame"),
                 questionary.Choice(title=t("cli.ai.opt_partner"), value="partner"),
-                questionary.Choice(title=t("cli.ai.opt_status"), value="status"),
-                questionary.Choice(title=t("cli.ai.opt_config"), value="config"),
                 questionary.Choice(
                     title="📦 Manage Lazy Box Ownership (ownership.json)", value="ownership"
                 ),
@@ -1732,16 +1646,7 @@ def handle_ai_interactive(
             if not action or action == "cancel":
                 return
 
-        if action in ("status", "check"):
-            (
-                on_status
-                or (
-                    lambda: render_ai_status(
-                        engine.ai_config, engine.ai_client.is_available(), console
-                    )
-                )
-            )()
-        elif action in ("partner", "link", "links"):
+        if action in ("partner", "link", "links"):
             if on_partner is not None:
                 on_partner(query)
             else:
@@ -1772,13 +1677,11 @@ def handle_ai_interactive(
                         console,
                         resolved_stage,
                         on_render=_render_resolved,
-                        use_ai_advisor=with_llm,
-                        generate_tactics=with_llm,
                         prompt_missions=wants_missions,
                     )
                     return
 
-            if on_build is not None and not with_llm:
+            if on_build is not None:
                 on_build(query)
             else:
                 ai_build_team(
@@ -1786,12 +1689,8 @@ def handle_ai_interactive(
                     console,
                     query=query,
                     on_select_stage=on_select_stage,
-                    use_ai_advisor=with_llm,
-                    generate_tactics=with_llm,
                     prompt_missions=wants_missions or not stage_ref,
                 )
-        elif action in ("config", "switch"):
-            (on_config or (lambda: ai_configure_model(engine, console, on_status=on_status)))()
         elif action == "ownership":
             _manage_ownership_menu(console)
         elif action in ("run", "endgame", "ai-run"):
@@ -1801,7 +1700,4 @@ def handle_ai_interactive(
                 or (on_select_stage or (lambda: select_challenge_boss_stage(engine, console)))()
             )
             if stage and on_endgame:
-                if with_llm:
-                    on_endgame(stage, use_ai_advisor=True, generate_tactics=True)
-                else:
-                    on_endgame(stage)
+                on_endgame(stage)

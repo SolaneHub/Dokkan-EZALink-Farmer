@@ -179,13 +179,14 @@ def _defense_tags_str(c: DokkanCard, team_cards: list[DokkanCard], boss_stage: A
 
 
 def format_team_summary_table(
-    team_cards: list[DokkanCard], leader: DokkanCard | None = None, boss_stage: Any = None
+    team_cards: list[DokkanCard],
+    leader: DokkanCard | None = None,
+    boss_stage: Any = None,
+    language: str = "en",
 ) -> str:
     """Renders a plain-text tabular summary for the 6 team slots."""
     if not team_cards:
         return "No team cards provided."
-
-    from dokkan_eza_link_farmer.core.i18n import get_language
 
     lead = leader or team_cards[0]
     headers = [
@@ -198,7 +199,7 @@ def format_team_summary_table(
         "Ruolo",
         "Tag Difensivi",
     ]
-    rot_roles = _build_rotation_role_map(team_cards, boss_stage, get_language())
+    rot_roles = _build_rotation_role_map(team_cards, boss_stage, language)
     rows: list[list[str]] = []
 
     for idx, c in enumerate(team_cards, start=1):
