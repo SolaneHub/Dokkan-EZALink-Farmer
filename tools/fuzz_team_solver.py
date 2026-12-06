@@ -16,13 +16,13 @@ import sys
 import time
 from dataclasses import dataclass
 
-from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-from dokkan_eza_link_farmer.ai.models import (
+from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
+from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 
 # Plausible Dokkan categories (name, standard category_id)
