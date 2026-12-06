@@ -505,10 +505,9 @@ class TestBossGimmickOverrides:
         delta_unshielded, _, pen_unshielded = solver.evaluate_boss_gimmicks(unshielded_dodge, boss)
         delta_shielded, _, pen_shielded = solver.evaluate_boss_gimmicks(shielded_dodge, boss)
 
-        # Unshielded receives severe glass cannon vulnerability penalty (-60.0)
-        assert delta_unshielded == pytest.approx(-60.0, abs=0.1)
+        # Unshielded dodge unit gets 0 dodge bonus and no extra dodge-only penalty (monotonicity)
+        assert delta_unshielded == pytest.approx(0.0, abs=0.1)
         assert any("neutralized by Boss (Cancels Dodge)" in p for p in pen_unshielded)
-        assert any("Severe Glass Cannon Vulnerability" in p for p in pen_unshielded)
 
         # Shielded has dodge neutralized but does NOT suffer the extra -60.0 glass cannon penalty
         assert delta_shielded == pytest.approx(0.0, abs=0.1)
@@ -549,10 +548,9 @@ class TestBossGimmickOverrides:
 
         delta, _, penalties = solver.evaluate_boss_gimmicks(text_dodge_card, boss)
 
-        # Great chance parses to 70% and suffers severe glass cannon penalty (-60.0)
-        assert delta == pytest.approx(-60.0, abs=0.1)
+        # Great chance is neutralized (0 dodge bonus, no extra dodge-only penalty)
+        assert delta == pytest.approx(0.0, abs=0.1)
         assert any("Dodge (70%) neutralized by Boss (Cancels Dodge)" in p for p in penalties)
-        assert any("Severe Glass Cannon Vulnerability" in p for p in penalties)
 
         # Also test auto-instantiated base form where passive_tags.dodge_chance_percent defaults to 0
         auto_card = DokkanCard(
@@ -562,9 +560,8 @@ class TestBossGimmickOverrides:
             passive_skill="Great chance of evading enemy attacks",
         )
         delta_auto, _, pen_auto = solver.evaluate_boss_gimmicks(auto_card, boss)
-        assert delta_auto == pytest.approx(-60.0, abs=0.1)
+        assert delta_auto == pytest.approx(0.0, abs=0.1)
         assert any("Dodge (70%) neutralized by Boss (Cancels Dodge)" in p for p in pen_auto)
-        assert any("Severe Glass Cannon Vulnerability" in p for p in pen_auto)
 
     def test_has_aoe_gimmick(self, solver: DokkanConstraintSolver) -> None:
         boss = BossStage(
@@ -1583,7 +1580,13 @@ class TestFullSolverIntegration:
         card_1030431.element = 1  # TEQ (disadvantage)
         rival_lead.element = 0  # AGL (advantage)
 
-        res = solver.solve([card_1030431, rival_lead, *subs], boss_stage=boss)
+        from unittest.mock import patch
+
+        with patch(
+            "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+            return_value=None,
+        ):
+            res = solver.solve([card_1030431, rival_lead, *subs], boss_stage=boss)
         # Rival lead has type advantage (+10.0 score) and 1030431 no longer gets +25.0 free bonus
         assert res.leader.id == 99999
 

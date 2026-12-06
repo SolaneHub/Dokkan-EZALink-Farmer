@@ -718,6 +718,8 @@ class TestEnemyConditionalDrRestorationRegressions:
         assert ev_zamasu.estimated_damage_taken > 1_000_000
 
     def test_ui_ssbe_remains_0_pre_hit_dr_with_conditional_dr_restored(self) -> None:
+        from unittest.mock import patch
+
         from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
 
         ui_ssbe = DokkanCard(
@@ -743,7 +745,11 @@ class TestEnemyConditionalDrRestorationRegressions:
             leader_spec=LeaderSkillSpec(main_category_ids=[17], base_boost_pct=200),
         )
         rz_broly = get_boss_stage("10101", file_path=_BOSS_FIXTURE_PATH)
-        ev = DokkanConstraintSolver().evaluate_card(ui_ssbe, leader, rz_broly)
+        with patch(
+            "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+            return_value=None,
+        ):
+            ev = DokkanConstraintSolver().evaluate_card(ui_ssbe, leader, rz_broly)
 
         assert ui_ssbe.permanent_damage_reduction_percent == 0
         assert ui_ssbe.pre_hit_dr_percent == 0
@@ -1495,6 +1501,15 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         assert parse_defense_mechanics(int_broly)["has_domain_only_guard"] is True
 
     def test_sot_def_pct_and_est_sot_def_scale_realistically(self) -> None:
+        from unittest.mock import patch
+
+        with patch(
+            "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+            return_value=None,
+        ):
+            self._run_sot_def_pct_and_est_sot_def_scale_realistically()
+
+    def _run_sot_def_pct_and_est_sot_def_scale_realistically(self) -> None:
         beast = DokkanCard(
             id=1034341,
             name="Gohan (Beast)",
@@ -1562,3 +1577,790 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         assert beast_def_220 > beast_def_170
         assert beast_def_220 - tur_def_220 >= 100_000
         assert duo_def_220 > beast_def_220 > tur_def_220
+
+    def test_cancels_dodge_monotonicity_dodge_unit_never_scores_worse_than_identical_no_dodge(
+        self,
+    ) -> None:
+        leader = DokkanCard(
+            id=99600,
+            name="Test Leader",
+            rarity=5,
+            element=12,
+            category_ids=[6],
+            leader_spec=LeaderSkillSpec(main_category_ids=[6], base_boost_pct=220),
+        )
+        no_dodge_card = DokkanCard(
+            id=99601,
+            name="Base Unit",
+            rarity=5,
+            element=11,
+            category_ids=[6],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 200%\n- Damage reduction rate 30%\n",
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        with_dodge_card = DokkanCard(
+            id=99602,
+            name="Base Unit + 70% Dodge",
+            rarity=5,
+            element=11,
+            category_ids=[6],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 200%\n"
+                "- Damage reduction rate 30%\n"
+                "- Great chance of evading enemy's attack\n"
+            ),
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        stage_no_dodge = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=12,
+                    atk=1_100_000,
+                    estimated_sa_damage=3_360_000,
+                    cancels_dodge=True,
+                )
+            ],
+        )
+        solver = DokkanConstraintSolver()
+        ev_no_dodge = solver.evaluate_card(no_dodge_card, leader, stage_no_dodge)
+        ev_with_dodge = solver.evaluate_card(with_dodge_card, leader, stage_no_dodge)
+        assert ev_with_dodge.score >= ev_no_dodge.score
+
+    def test_conditional_guard_without_pre_hit_or_unconditional_does_not_halve_damage(
+        self,
+    ) -> None:
+        leader = DokkanCard(
+            id=99700,
+            name="Test Leader",
+            rarity=5,
+            element=12,
+            category_ids=[6],
+            leader_spec=LeaderSkillSpec(main_category_ids=[6], base_boost_pct=220),
+        )
+        cond_guard_unit = DokkanCard(
+            id=99701,
+            name="Conditional Guard Unit",
+            rarity=4,
+            element=14,
+            category_ids=[6],
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 150%\n"
+                '*When there is an ally whose name includes "Goku" on the team*\n'
+                "- Guards all attacks\n"
+            ),
+        )
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(phase_index=1, element=10, atk=900_000, estimated_sa_damage=2_880_000),
+            ],
+        )
+        ev = DokkanConstraintSolver().evaluate_card(cond_guard_unit, leader, stage)
+        assert ev.estimated_damage_taken is not None
+        assert ev.estimated_damage_taken > 2_000_000
+
+    def test_naked_guard_low_def_receives_normal_penalty_while_guard_50dr_stays_safe(self) -> None:
+        leader = DokkanCard(
+            id=99800,
+            name="Test Leader",
+            rarity=5,
+            element=12,
+            category_ids=[6],
+            leader_spec=LeaderSkillSpec(main_category_ids=[6], base_boost_pct=220),
+        )
+        naked_guard = DokkanCard(
+            id=99801,
+            name="Naked Guard Low DEF",
+            rarity=4,
+            element=13,
+            category_ids=[6],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 100%\n- Guards all attacks\n*For every attack received*\n- ATK & DEF 30%\n",
+        )
+        real_tank = DokkanCard(
+            id=99802,
+            name="Real Tank Guard 50DR",
+            rarity=5,
+            element=11,
+            category_ids=[6],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 300%\n- Guards all attacks\n- Damage reduction rate 50%\n",
+        )
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(phase_index=1, element=14, atk=770_000, estimated_sa_damage=2_464_000),
+            ],
+        )
+        solver = DokkanConstraintSolver()
+        ev_naked = solver.evaluate_card(naked_guard, leader, stage)
+        ev_tank = solver.evaluate_card(real_tank, leader, stage)
+        assert ev_naked.worst_normal_damage is not None
+        assert ev_naked.worst_normal_damage >= 180_000
+        assert any("Heavy Normal Vulnerability" in p for p in ev_naked.penalty_points)
+        assert not any("Heavy Normal Vulnerability" in p for p in ev_tank.penalty_points)
+
+    def test_slot1_fallback_prefers_f1_dodge_over_on_hit_defense_when_both_s1_false(self) -> None:
+        from dokkan_eza_link_farmer.ai.synergy import evaluate_rotation_pair
+
+        teq_ui = DokkanCard(
+            id=1029051,
+            name="Goku (Ultra Instinct -Sign-)",
+            rarity=5,
+            element=11,
+            passive_skill="*Basic effect(s)*\n- Great chance of evading enemy's attack\n",
+        )
+        str_ssbkk = DokkanCard(
+            id=1018541,
+            name="Super Saiyan God SS Goku (Kaioken)",
+            rarity=4,
+            element=13,
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n*For every attack received*\n- ATK & DEF 30%\n",
+        )
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=14,
+                    atk=770_000,
+                    estimated_sa_damage=2_464_000,
+                    cancels_dodge=False,
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=10,
+                    atk=900_000,
+                    estimated_sa_damage=2_880_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+        rot = evaluate_rotation_pair(teq_ui, str_ssbkk, boss_stage=stage)
+        assert rot.slot1.id == 1029051
+        assert rot.slot2.id == 1018541
+
+    def test_reversible_exchange_tag_switch_plan_renders_in_briefing(self) -> None:
+        from types import SimpleNamespace
+
+        from rich.console import Console
+
+        from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+        ui_ssbe = DokkanCard(
+            id=1032921,
+            name="Goku (Ultra Instinct -Sign-) + Super Saiyan God SS Evolved Vegeta",
+            rarity=5,
+            element=14,
+            passive_skill="*Basic effect(s)*\n- Great chance of evading enemy's attack\n",
+            active_skill_condition="Can be activated starting from the 4th turn from the start of battle",
+        )
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=14,
+                    atk=770_000,
+                    estimated_sa_damage=2_464_000,
+                    cancels_dodge=False,
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=10,
+                    atk=900_000,
+                    estimated_sa_damage=2_880_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+        rec = SimpleNamespace(
+            leader=ui_ssbe,
+            all_cards=[ui_ssbe],
+            sub_units=[ui_ssbe],
+            rotation_a=SimpleNamespace(
+                slot1=ui_ssbe, slot2=ui_ssbe, shared_ki_links=[], shared_links=[], synergy_score=0.0
+            ),
+            rotation_b=SimpleNamespace(
+                slot1=ui_ssbe, slot2=ui_ssbe, shared_ki_links=[], shared_links=[], synergy_score=0.0
+            ),
+            floaters=[ui_ssbe],
+            friend_leader=ui_ssbe,
+            boss_stage=stage,
+            tactical_summary="",
+            ai_reasoning="",
+            tactical_analysis="",
+            leader_skill_coverage_pct=220.0,
+            avg_links_per_rotation=3.0,
+            synergy_score=0.0,
+        )
+        console = Console(record=True, width=140)
+        render_team_presentation(rec, console=console)
+        out = console.export_text()
+        assert "TACTICAL NOTES" in out
+        assert "Switch to" in out
+        assert "Cancels Dodge" in out
+
+    def test_post_attack_dr_1030571_slot1_order_and_briefing_badge(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from rich.console import Console
+
+        from dokkan_eza_link_farmer.ai.synergy import evaluate_rotation_pair
+        from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+        ssbe = DokkanCard(
+            id=1030571,
+            name="Super Saiyan God SS Evolved Vegeta",
+            rarity=5,
+            element=13,
+            passive_skill=(
+                "*Activates the Entrance Animation when there is another "
+                '"Universe Survival Saga" Category ally on the team upon the character\'s entry*\n'
+                "- {passiveImg:once}ATK 60% and damage reduction rate 30% for 6 turns\n"
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 200%\n"
+                "*For every attack performed*\n"
+                "- Damage reduction rate 7% within the turn\n"
+                "*After the character performs 6 or more Super Attacks in battle*\n"
+                "- {passiveImg:forever}Damage reduction rate 30%\n"
+            ),
+        )
+        assert ssbe.defense_profile.pre_hit_dr == 30
+        assert ssbe.defense_profile.has_post_attack_dr is True
+        assert ssbe.defense_profile.post_attack_dr_percent == 60
+
+        teq_ui = DokkanCard(
+            id=1029051,
+            name="Goku (Ultra Instinct -Sign-)",
+            rarity=5,
+            element=11,
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Great chance of evading enemy's attack\n"
+                "- Damage reduction rate 15%\n"
+                "*For every attack evaded*\n"
+                "- DEF 30%\n"
+            ),
+        )
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=14,
+                    atk=770_000,
+                    estimated_sa_damage=2_464_000,
+                    cancels_dodge=False,
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=10,
+                    atk=900_000,
+                    estimated_sa_damage=2_880_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+        rot = evaluate_rotation_pair(ssbe, teq_ui, boss_stage=stage)
+        assert rot.slot1.id == 1029051
+        assert rot.slot2.id == 1030571
+
+        rec = SimpleNamespace(
+            leader=ssbe,
+            all_cards=[ssbe, teq_ui],
+            sub_units=[teq_ui],
+            rotation_a=rot,
+            rotation_b=rot,
+            floaters=[ssbe],
+            friend_leader=ssbe,
+            boss_stage=stage,
+            tactical_summary="",
+            ai_reasoning="",
+            tactical_analysis="",
+            leader_skill_coverage_pct=220.0,
+            avg_links_per_rotation=3.0,
+            synergy_score=0.0,
+        )
+        console = Console(record=True, width=160)
+        with patch(
+            "dokkan_eza_link_farmer.ai.stats_engine.compute_defense_profile",
+            side_effect=RuntimeError("isolated"),
+        ):
+            render_team_presentation(rec, console=console)
+        out = console.export_text()
+        assert "DR 30% (60% post-SA)" in out
+
+    def test_transformation_ids_resolution_and_math_side_a_vs_side_b_plan(self) -> None:
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from rich.console import Console
+
+        from dokkan_eza_link_farmer.ai.card_models import CardForm, PassiveTags
+        from dokkan_eza_link_farmer.ai.syncer import parse_transformation_ids
+        from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+        assert parse_transformation_ids("[4032931]") == [4032931]
+        assert parse_transformation_ids(None) == []
+
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(
+                    phase_index=1,
+                    element=14,
+                    atk=770_000,
+                    estimated_sa_damage=2_464_000,
+                    cancels_dodge=False,
+                ),
+                BossPhase(
+                    phase_index=2,
+                    element=10,
+                    atk=900_000,
+                    estimated_sa_damage=2_880_000,
+                    cancels_dodge=True,
+                ),
+            ],
+        )
+
+        # Case 1: Side B has Guard -> recommend Tag Switch -> Side B
+        side_b_tank = DokkanCard(
+            id=1032921,
+            name="Goku (UI -Sign-) + SSBE Vegeta",
+            rarity=5,
+            element=14,
+            passive_skill="*Basic effect(s)*\n- Great chance of evading enemy's attack\n",
+            transformations=[
+                CardForm(
+                    form_id=4032931,
+                    form_index=1,
+                    form_name="SSBE Vegeta + Goku (UI -Sign-)",
+                    element=14,
+                    min_turn=4,
+                    passive_tags=PassiveTags(
+                        has_guard=True, is_guard_unconditional=True, pre_hit_dr_percent=30
+                    ),
+                )
+            ],
+        )
+        assert side_b_tank.defense_profile.pre_hit_guard is False
+
+        # Case 2: Side A is Tank (Guard + 50% DR), Side B is fragile -> recommend Mantieni Side A
+        side_a_tank = DokkanCard(
+            id=1039991,
+            name="Tank Side A + Glass Side B",
+            rarity=5,
+            element=10,
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            transformations=[
+                CardForm(
+                    form_id=4039991,
+                    form_index=1,
+                    form_name="Glass Side B + Tank Side A",
+                    element=10,
+                    min_turn=4,
+                    passive_tags=PassiveTags(has_guard=False, pre_hit_dr_percent=0),
+                )
+            ],
+        )
+
+        rec = SimpleNamespace(
+            leader=side_b_tank,
+            all_cards=[side_b_tank, side_a_tank],
+            sub_units=[side_a_tank],
+            rotation_a=SimpleNamespace(
+                slot1=side_b_tank,
+                slot2=side_a_tank,
+                shared_ki_links=[],
+                shared_links=[],
+                synergy_score=0.0,
+            ),
+            rotation_b=SimpleNamespace(
+                slot1=side_a_tank,
+                slot2=side_b_tank,
+                shared_ki_links=[],
+                shared_links=[],
+                synergy_score=0.0,
+            ),
+            floaters=[side_b_tank],
+            friend_leader=side_b_tank,
+            boss_stage=stage,
+            tactical_summary="",
+            ai_reasoning="",
+            tactical_analysis="",
+            leader_skill_coverage_pct=220.0,
+            avg_links_per_rotation=3.0,
+            synergy_score=0.0,
+        )
+        console = Console(record=True, width=160)
+        with patch(
+            "dokkan_eza_link_farmer.ai.stats_engine.compute_defense_profile",
+            side_effect=RuntimeError("isolated"),
+        ):
+            render_team_presentation(rec, console=console)
+        out = console.export_text()
+        assert "Switch to SSBE Vegeta" in out
+        assert "Keep Tank Side A" in out
+
+    def test_briefing_renders_two_line_character_metadata_lr_eza_subname(self) -> None:
+        from types import SimpleNamespace
+
+        from rich.console import Console
+
+        from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+        lr_eza = DokkanCard(
+            id=1030571,
+            name="Super Saiyan God SS Evolved Vegeta",
+            subname="True Warrior Race",
+            rarity=5,
+            element=13,
+            is_eza=True,
+        )
+        rec = SimpleNamespace(
+            leader=lr_eza,
+            all_cards=[lr_eza],
+            sub_units=[],
+            rotation_a=SimpleNamespace(
+                slot1=lr_eza, slot2=lr_eza, shared_ki_links=[], shared_links=[], synergy_score=0.0
+            ),
+            rotation_b=SimpleNamespace(
+                slot1=lr_eza, slot2=lr_eza, shared_ki_links=[], shared_links=[], synergy_score=0.0
+            ),
+            floaters=[lr_eza],
+            friend_leader=lr_eza,
+            boss_stage=None,
+            tactical_summary="",
+            ai_reasoning="",
+            tactical_analysis="",
+            leader_skill_coverage_pct=220.0,
+            avg_links_per_rotation=3.0,
+            synergy_score=0.0,
+        )
+        console = Console(record=True, width=140)
+        render_team_presentation(rec, console=console)
+        out = console.export_text()
+        assert "LR · EZA" in out
+        assert "True Warrior Race" in out
+
+    def test_str_lr_ssbe_vegeta_1030571_parses_30_pct_pre_hit_and_permanent_dr(self) -> None:
+        ssbe = DokkanCard(
+            id=1030571,
+            name="Super Saiyan God SS Evolved Vegeta",
+            rarity=5,
+            element=13,
+            category_ids=[6],
+            leader_spec=LeaderSkillSpec(main_category_ids=[6], base_boost_pct=220),
+            passive_skill=(
+                "*Activates the Entrance Animation when there is another "
+                '"Universe Survival Saga" Category ally on the team upon the character\'s entry*\n'
+                "- {passiveImg:once}ATK 60% and damage reduction rate 30% for 6 turns\n"
+                "*Basic effect(s)*\n"
+                "- ATK & DEF 200%\n"
+                "*After the character performs 6 or more Super Attacks in battle*\n"
+                "- {passiveImg:forever}Damage reduction rate 30%\n"
+            ),
+            super_attack="Raises ATK & DEF for 1 turn",
+        )
+        mech = parse_defense_mechanics(ssbe)
+        assert mech["pre_hit_dr"] == 30
+        assert mech["permanent_dr"] == 30
+        assert mech["is_once_only_dr"] is False
+        assert mech["dr_turns_limit"] == 6
+
+        stage_2_phase = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(phase_index=1, element=12, atk=1_100_000, estimated_sa_damage=3_360_000),
+                BossPhase(phase_index=2, element=10, atk=1_200_000, estimated_sa_damage=3_600_000),
+            ],
+        )
+        ev = DokkanConstraintSolver().evaluate_card(ssbe, ssbe, stage_2_phase)
+        assert ev.estimated_damage_taken is not None
+        assert ev.estimated_damage_taken < 3_100_000
+
+    def test_select_leader_prefers_solid_6_plus_1_team_over_high_self_ev_with_negative_subs(
+        self,
+    ) -> None:
+        stage = BossStage(
+            stage_id=17380123,
+            event_id=1738,
+            stage_name="SMB USS Stage 4",
+            event_name="Supreme Magnificent Battle",
+            phases=[
+                BossPhase(phase_index=1, element=12, atk=1_100_000, estimated_sa_damage=3_360_000),
+            ],
+        )
+        # Leader A: high self_ev, leads cat 101 (only 2 good subs + 3 terrible subs)
+        lead_a = DokkanCard(
+            id=99501,
+            name="Selfish Lead A",
+            rarity=5,
+            element=11,
+            category_ids=[6, 101],
+            categories=["Universe Survival Saga", "CatA"],
+            leader_spec=LeaderSkillSpec(main_category_ids=[101], base_boost_pct=220),
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            super_attack="Raises ATK & DEF",
+        )
+        # Leader B: slightly lower self_ev, leads cat 102 (5 solid subs)
+        lead_b = DokkanCard(
+            id=99502,
+            name="Team Lead B",
+            rarity=5,
+            element=13,
+            category_ids=[6, 102],
+            categories=["Universe Survival Saga", "CatB"],
+            leader_spec=LeaderSkillSpec(main_category_ids=[102], base_boost_pct=220),
+            passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 40%\n",
+            super_attack="Raises ATK & DEF",
+        )
+        good_a = [
+            DokkanCard(
+                id=99510 + i,
+                name=f"Good A {i}",
+                rarity=5,
+                element=10,
+                category_ids=[6, 101],
+                categories=["Universe Survival Saga", "CatA"],
+                passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 40%\n",
+            )
+            for i in range(2)
+        ]
+        bad_a = [
+            DokkanCard(
+                id=99520 + i,
+                name=f"Bad A {i}",
+                rarity=4,
+                element=14,
+                category_ids=[6, 101],
+                categories=["Universe Survival Saga", "CatA"],
+                passive_skill="*Basic effect(s)*\n- ATK & DEF 50%\n",
+            )
+            for i in range(3)
+        ]
+        good_b = [
+            DokkanCard(
+                id=99530 + i,
+                name=f"Good B {i}",
+                rarity=5,
+                element=10,
+                category_ids=[6, 102],
+                categories=["Universe Survival Saga", "CatB"],
+                passive_skill="*Basic effect(s)*\n- Guards all attacks\n- Damage reduction rate 50%\n",
+            )
+            for i in range(5)
+        ]
+        res = DokkanConstraintSolver().solve(
+            candidate_pool=[lead_a, lead_b, *good_a, *bad_a, *good_b],
+            boss_stage=stage,
+        )
+        assert res.leader.id == 99502
+
+
+def test_conditional_guard_and_dr_not_unconditional() -> None:
+    """Guard/DR under ally/HP/chance blocks must not set is_guard_unconditional or permanent pre_hit_dr."""
+    piccolo_like = DokkanCard(
+        id=99601,
+        name="Piccolo Conditional",
+        rarity=4,
+        element=11,
+        passive_skill=(
+            "*Basic effect(s)*\n- DEF 200%\n"
+            '*When there is another "Universe Survival Saga" Category ally attacking in the same turn*\n'
+            "- Reduces damage received by 70%\n"
+            "*When HP is 50% or more*\n"
+            "- High chance of guarding all attacks\n"
+        ),
+    )
+    prof = piccolo_like.defense_profile
+    assert prof.is_guard_unconditional is False
+    assert prof.pre_hit_guard is False
+    assert prof.pre_hit_dr == 0
+
+
+def test_solver_counts_leader_2x_and_penalizes_dead_rotation_synergy() -> None:
+    """Solver counts leader 2x (Lead + Friend) and penalizes <=1 link / 0 Ki rotations."""
+    stage = BossStage(
+        stage_id=99600,
+        event_id=996,
+        stage_name="Test Stage",
+        event_name="Test Event",
+        phases=[BossPhase(phase=1, element=20, atk=800_000)],
+    )
+    fragile_lead = DokkanCard(
+        id=99611,
+        name="Fragile Lead",
+        rarity=4,
+        element=23,
+        category_ids=[6],
+        categories=["Universe Survival Saga"],
+        leader_skill='"Universe Survival Saga" Category Ki +3 and HP, ATK & DEF +200%',
+        passive_skill="*Basic effect(s)*\n- ATK & DEF 100%\n",
+        links=["LinkA"],
+    )
+    solid_lead = DokkanCard(
+        id=99612,
+        name="Solid Lead",
+        rarity=5,
+        element=11,
+        category_ids=[6],
+        categories=["Universe Survival Saga"],
+        leader_skill='"Universe Survival Saga" Category Ki +3 and HP, ATK & DEF +200%',
+        passive_skill="*Basic effect(s)*\n- ATK & DEF 200%\n- Guards all attacks\n- Damage reduction rate 50%\n",
+        links=["Prepared for Battle", "Fierce Battle", "Shocking Speed"],
+    )
+    subs = [
+        DokkanCard(
+            id=99620 + i,
+            name=f"Sub {i}",
+            rarity=5,
+            element=11,
+            category_ids=[6],
+            categories=["Universe Survival Saga"],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 200%\n- Guards all attacks\n- Damage reduction rate 40%\n",
+            links=["Prepared for Battle", "Fierce Battle", "Shocking Speed"],
+        )
+        for i in range(5)
+    ]
+    res = DokkanConstraintSolver().solve(
+        candidate_pool=[fragile_lead, solid_lead, *subs],
+        boss_stage=stage,
+    )
+    assert res.leader.id == 99612
+
+
+def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> None:
+    from unittest.mock import patch
+
+    from dokkan_eza_link_farmer.ai.stats_engine import StructuredDefenseProfile
+
+    cell = DokkanCard(
+        id=998001,
+        name="Cell Test",
+        rarity=4,
+        element=13,  # STR vs PHY boss
+        category_ids=[91],
+        leader_spec=LeaderSkillSpec(main_category_ids=[91], base_boost_pct=200),
+        passive_skill="*Basic effect(s)*\n- Guards all attacks",
+    )
+    caulifla = DokkanCard(
+        id=998002,
+        name="Caulifla Test",
+        rarity=5,
+        element=14,
+        category_ids=[91],
+        passive_skill="*Basic effect(s)*\n- Great chance of evading enemy's attack",
+    )
+    mui = DokkanCard(
+        id=998003,
+        name="MUI Test",
+        rarity=5,
+        element=10,
+        category_ids=[91],
+        passive_skill="*Basic effect(s)*\n- Great chance of evading enemy's attack",
+    )
+    boss = BossStage(
+        stage_id=17380143,
+        event_id=1738,
+        event_name="Serious Battle",
+        stage_name="Stage 14",
+        phases=[
+            BossPhase(
+                phase_index=1,
+                element=24,
+                element_name="Extreme PHY",
+                atk=920_000,
+                estimated_sa_damage=2_940_000,
+                cancels_dodge=True,
+            )
+        ],
+    )
+    profiles = {
+        998001: StructuredDefenseProfile(
+            base_def_55=10_000,
+            pre_attack_def=179_000.0,
+            post_attack_def=179_000.0,
+            pre_hit_dr=20.0,
+            post_attack_dr=20.0,
+            pre_hit_guard=False,
+            post_attack_guard=False,
+            dodge_chance=0.0,
+            int_free_dodge=0.0,
+            link_def_pct=0.0,
+            temp_guard_turns=0,
+            temp_dr_turns=0,
+        ),
+        998002: StructuredDefenseProfile(
+            base_def_55=10_000,
+            pre_attack_def=147_750.0,
+            post_attack_def=325_050.0,
+            pre_hit_dr=20.0,
+            post_attack_dr=60.0,
+            pre_hit_guard=False,
+            post_attack_guard=False,
+            dodge_chance=100.0,
+            int_free_dodge=0.0,
+            link_def_pct=0.0,
+            temp_guard_turns=0,
+            temp_dr_turns=0,
+        ),
+        998003: StructuredDefenseProfile(
+            base_def_55=10_000,
+            pre_attack_def=166_875.0,
+            post_attack_def=166_875.0,
+            pre_hit_dr=0.0,
+            post_attack_dr=0.0,
+            pre_hit_guard=False,
+            post_attack_guard=False,
+            dodge_chance=77.0,
+            int_free_dodge=0.0,
+            link_def_pct=0.0,
+            temp_guard_turns=0,
+            temp_dr_turns=0,
+        ),
+    }
+
+    def _fake_prof(card: DokkanCard, _lead_pct: float) -> StructuredDefenseProfile | None:
+        return profiles.get(card.card_id)
+
+    solver = DokkanConstraintSolver()
+    with patch(
+        "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+        side_effect=_fake_prof,
+    ):
+        ev_cell = solver.evaluate_card(cell, cell, boss)
+        ev_caulifla = solver.evaluate_card(caulifla, cell, boss)
+        ev_mui = solver.evaluate_card(mui, cell, boss)
+
+    assert "Natural Guard Tank" not in ev_cell.defensive_tier
+    assert ev_caulifla.score > ev_mui.score
+    assert ev_caulifla.score > ev_cell.score

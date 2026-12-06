@@ -419,10 +419,10 @@ class TestUIBriefing:
         console, buf = _create_test_console()
         briefing.render_team_presentation(rec, console=console)
         out = buf.getvalue()
-        assert "Rotation A" in out or "Rotazione A" in out
-        assert "Rotation B" in out or "Rotazione B" in out
-        assert "Leader • Floater" in out
-        assert "Friend • Floater" in out
+        assert "A · 1" in out
+        assert "B · 1" in out
+        assert "[Lead]" in out
+        assert "[Friend]" in out
 
     def test_render_endgame_result_empty_winning_team(self) -> None:
         console, buf = _create_test_console()
@@ -508,8 +508,8 @@ class TestUIBriefing:
 
         briefing.render_team_presentation(MockRec(), console=console, shortlist=[MockCand()])
         out = buf.getvalue()
-        assert "Rotazione A" in out or "Rotation A" in out
-        assert "Good sub" in out
+        assert "A · 2" in out
+        assert "BENCH (TOP 5)" in out
         assert "8.5" in out
 
     def test_render_mission_batches_and_endgame_header_none_safety(self) -> None:
@@ -1219,9 +1219,9 @@ class TestUITerminalCLI:
         assert kw_llm["use_ai_advisor"] is True
         assert kw_llm["generate_tactics"] is True
         out = buf.getvalue()
-        assert "link=1" in out
-        assert "Ki=1" in out
-        assert "syn=10.0" in out
+        assert "1 link" in out
+        assert "(1 Ki)" in out
+        assert "Prepared for Battle" in out
 
     def test_render_team_summary_table_rich_6_plus_1_columns(self) -> None:
         from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
@@ -1330,3 +1330,168 @@ class TestUITerminalCLI:
                 "generate_tactics": True,
             }
         ]
+
+
+def test_ai_build_team_for_stage_bis_and_lazy_modes(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    pool = [
+        DokkanCard(id=2000 + i, name=f"Unit {i}", element=10 + (i % 5), category_ids=[91])
+        for i in range(8)
+    ]
+    stage = BossStage(
+        stage_id=17380143,
+        event_id=1738,
+        event_name="Serious Battle",
+        stage_name="Stage 14",
+        phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
+    )
+    engine = MagicMock()
+    engine.dokkandb = MagicMock()
+    engine.team_builder.load_catalog_pool.return_value = pool
+
+    def _fake_solve(candidate_pool: list[DokkanCard], **_kw: Any) -> tuple[Any, list[Any]]:
+        team = candidate_pool[:6]
+        return SimpleNamespace(team_cards=team, leader=team[0]), []
+
+    engine.team_builder.select_best_team_for_boss.side_effect = _fake_solve
+
+    console, buf = _create_test_console()
+    rendered: list[Any] = []
+
+    def _capture(rec: Any, **_kw: Any) -> None:
+        rendered.append(rec)
+
+    wizards.ai_build_team_for_stage(
+        engine=engine,
+        console=console,
+        stage=stage,
+        on_render=_capture,
+        prompt_missions=False,
+        pool_mode="bis",
+    )
+    assert len(rendered) == 1
+    assert engine.team_builder.load_catalog_pool.call_count == 1
+    assert "Loaded 8 playable candidates" in buf.getvalue()
+
+    engine.team_builder.load_catalog_pool.reset_mock()
+    rendered.clear()
+    monkeypatch.setattr(
+        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    with patch("questionary.checkbox") as mock_cb:
+        mock_cb.return_value.ask.side_effect = [
+            [2001, 2002, 2003, 2004, 2005],
+            [2006],
+        ]
+        wizards.ai_build_team_for_stage(
+            engine=engine,
+            console=console,
+            stage=stage,
+            on_render=_capture,
+            prompt_missions=False,
+            pool_mode="lazy",
+        )
+    assert engine.team_builder.load_catalog_pool.call_count == 1
+    assert len(rendered) == 1
+    assert [c.card_id for c in rendered[0].team_cards] == [2001, 2002, 2003, 2004, 2005, 2006]
+
+
+def test_ai_build_team_for_stage_catalog_error_prints_message() -> None:
+    from unittest.mock import MagicMock
+
+    stage = BossStage(
+        stage_id=17380143,
+        event_id=1738,
+        event_name="Serious Battle",
+        stage_name="Stage 14",
+        phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
+    )
+    engine = MagicMock()
+    engine.dokkandb = MagicMock()
+    engine.team_builder.load_catalog_pool.side_effect = RuntimeError("network down")
+    console, buf = _create_test_console()
+    rendered: list[Any] = []
+
+    def _capture(rec: Any, **_kw: Any) -> None:
+        rendered.append(rec)
+
+    wizards.ai_build_team_for_stage(
+        engine=engine,
+        console=console,
+        stage=stage,
+        on_render=_capture,
+        prompt_missions=False,
+        pool_mode="bis",
+    )
+    assert rendered == []
+    assert "Failed to load catalog pool: network down" in buf.getvalue()
+
+
+def test_extract_six_team_cards_and_mission_category_names_real_models(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock, patch
+
+    from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
+
+    cards = [
+        DokkanCard(id=3000 + i, name=f"Card {i}", element=10 + (i % 5), category_ids=[91])
+        for i in range(6)
+    ]
+    friend = copy.copy(cards[0])
+    friend.is_friend_leader = True
+    rec = TeamRecommendation(
+        leader=cards[0],
+        friend_leader=friend,
+        rotation_a=RotationPair(
+            slot1=cards[0], slot2=cards[1], shared_links=[], shared_ki_links=[], synergy_score=5.0
+        ),
+        rotation_b=RotationPair(
+            slot1=cards[2], slot2=cards[3], shared_links=[], shared_ki_links=[], synergy_score=5.0
+        ),
+        floaters=[cards[4], cards[5], friend],
+        all_cards=cards,
+        tactical_analysis="OK",
+    )
+
+    extracted = wizards._extract_six_team_cards(rec)  # pyright: ignore[reportPrivateUsage]
+    assert [c.card_id for c in extracted] == [3000 + i for i in range(6)]
+
+    batch = MissionBatch(missions=[], required_categories=[(6, "Tournament Participants")])
+    assert wizards._extract_mission_category_names(batch) == [  # pyright: ignore[reportPrivateUsage]
+        "Tournament Participants"
+    ]
+
+    stage = BossStage(
+        stage_id=17380143,
+        event_id=1738,
+        event_name="Serious Battle",
+        stage_name="Stage 14",
+        phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
+    )
+    engine = MagicMock()
+    engine.dokkandb = MagicMock()
+    engine.team_builder.load_catalog_pool.return_value = cards
+    engine.team_builder.select_best_team_for_boss.return_value = (rec, [])
+
+    monkeypatch.setattr(
+        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
+        lambda: str(tmp_path),
+    )
+    console, _buf = _create_test_console()
+    with patch("questionary.checkbox") as mock_cb:
+        mock_cb.return_value.ask.return_value = [c.card_id for c in cards]
+        wizards.ai_build_team_for_stage(
+            engine=engine,
+            console=console,
+            stage=stage,
+            on_render=lambda *_a, **_kw: None,
+            prompt_missions=False,
+            pool_mode="lazy",
+        )
+    assert mock_cb.call_count == 1

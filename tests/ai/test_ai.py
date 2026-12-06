@@ -1171,8 +1171,6 @@ class TestDokkanAI:
         """Verifies CLI rendering of rotations table with proper badge labeling and markdown tactical panel."""
         import copy
 
-        from rich.markdown import Markdown
-        from rich.panel import Panel
         from rich.table import Table
 
         from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
@@ -1223,33 +1221,30 @@ class TestDokkanAI:
             obj
             for obj in printed_objects
             if isinstance(obj, Table)
-            and any(h in [c.header for c in obj.columns] for h in ("Rotazione", "Rotation"))
+            and any(h in [c.header for c in obj.columns] for h in ("Slot", "Rotazione", "Rotation"))
         ]
         assert len(rot_tables) == 1
         table = rot_tables[0]
-        assert table.expand is True
+        assert table.expand is False
 
         # Check column properties
         col_names = [c.header for c in table.columns]
-        assert any(h in col_names for h in ("Rotazione", "Rotation"))
-        assert any(h in col_names for h in ("Posizione", "Position"))
-        assert any(h in col_names for h in ("Personaggio", "Character"))
+        assert any(h in col_names for h in ("Slot", "Rotazione", "Rotation"))
+        assert any(h in col_names for h in ("Unit", "Character"))
+        assert any(h in col_names for h in ("Kit", "Character"))
 
-        p_col = next(c for c in table.columns if c.header in ("Personaggio", "Character"))
+        p_col = next(c for c in table.columns if c.header in ("Unit", "Personaggio", "Character"))
         assert p_col.no_wrap is False
 
         # 2. Verify distinction between Leader and Friend in floaters
         floater_cells = [str(cell) for cell in table.columns[2].cells]
-        lead_floater = next((c for c in floater_cells if "Leader • Floater" in c), None)
-        friend_floater = next((c for c in floater_cells if "Friend • Floater" in c), None)
+        lead_floater = next((c for c in floater_cells if "[Lead]" in c), None)
+        friend_floater = next((c for c in floater_cells if "[Friend]" in c), None)
         assert lead_floater is not None
         assert friend_floater is not None
 
-        # 3. Verify tactical panel wraps content in Markdown
-        panels = [obj for obj in printed_objects if isinstance(obj, Panel)]
-        tactical_panel = next((p for p in panels if "⚔️" in str(p.title)), None)
-        assert tactical_panel is not None
-        assert isinstance(tactical_panel.renderable, Markdown)
+        # 3. Verify minimal LOADOUT section is printed without Panel
+        assert any("LOADOUT" in str(obj) for obj in printed_objects)
 
     def test_llm_advisor_payload_slot1_constraints_and_benchmarks(self) -> None:
         """Verifies candidate serialization from build_advisor_payload using structured models directly."""

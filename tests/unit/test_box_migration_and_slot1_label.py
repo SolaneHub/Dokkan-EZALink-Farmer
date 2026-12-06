@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.automation.scanner.box_storage import load_and_migrate_box
+from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+
+def test_load_and_migrate_legacy_box_creates_backup_and_preserves_cards(tmp_path: Path) -> None:
+    box_file = tmp_path / "user_box.json"
+    legacy_payload = {
+        "updated_at": "2026-10-29T15:06:01+00:00",
+        "total_cards": 1,
+        "unique_cards": 1,
+        "cards": [
+            {
+                "id": 1013391,
+                "name": "Great Saiyaman 1 & 2",
+                "potential_percent": 100,
+                "is_eza": True,
+                "is_rainbow": True,
+            }
+        ],
+    }
+    box_file.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    migrated = load_and_migrate_box(str(box_file))
+
+    assert migrated["schema_version"] == 3
+    assert len(migrated["cards"]) == 1
+    assert migrated["cards"][0]["id"] == 1013391
+    assert migrated["cards"][0]["potential_percent"] == 100
+    assert migrated["cards"][0]["is_eza"] is True
+
+    backups = list(tmp_path.glob("user_box.json.v0.*.bak"))
+    assert len(backups) == 1
+
+    reloaded = json.loads(box_file.read_text(encoding="utf-8"))
+    assert reloaded["schema_version"] == 3
+
+
+def test_load_and_migrate_box_raises_on_corrupted_json(tmp_path: Path) -> None:
+    box_file = tmp_path / "user_box.json"
+    box_file.write_text("{not valid json", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Corrupted JSON"):
+        load_and_migrate_box(str(box_file))
+
+
+def test_team_builder_load_user_box_fails_fast_on_empty_box(tmp_path: Path) -> None:
+    box_file = tmp_path / "empty_box.json"
+    box_file.write_text(json.dumps({"schema_version": 3, "cards": []}), encoding="utf-8")
+
+    builder = TeamBuilder()
+    with pytest.raises(ValueError, match="0 valid cards"):
+        builder.load_user_box(str(box_file))
+
+
+def test_render_team_presentation_slot1_fragile_label() -> None:
+    fragile_card = DokkanCard(
+        id=1001,
+        name="Glass Cannon",
+        subname="No Defense",
+        rarity=5,
+        element=10,
+        is_rainbow=True,
+        potential_percent=100,
+    )
+    rec: Any = SimpleNamespace(
+        leader=fragile_card,
+        all_cards=[fragile_card],
+        sub_units=[fragile_card],
+        rotation_a=SimpleNamespace(
+            slot1=fragile_card,
+            slot2=fragile_card,
+            shared_ki_links=[],
+            shared_links=[],
+            synergy_score=0.0,
+        ),
+        rotation_b=SimpleNamespace(
+            slot1=fragile_card,
+            slot2=fragile_card,
+            shared_ki_links=[],
+            shared_links=[],
+            synergy_score=0.0,
+        ),
+        floaters=[fragile_card],
+        friend_leader=fragile_card,
+        tactical_summary="",
+        ai_reasoning="",
+        tactical_analysis="",
+        leader_skill_coverage_pct=200.0,
+        avg_links_per_rotation=3.0,
+        synergy_score=0.0,
+    )
+    console = Console(record=True, width=120)
+    render_team_presentation(rec, console=console)
+    output = console.export_text()
+    assert "A · 1 !" in output
+    assert "✗" in output
+    assert "Solid Defense" not in output
