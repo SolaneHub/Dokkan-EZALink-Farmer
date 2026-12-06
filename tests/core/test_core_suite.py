@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import os
+import stat
 import sys
-import unittest.mock
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -137,9 +137,11 @@ class TestFakeDokkanDBHarness:
         assert len(resp_cat_lead.json()) > 0
 
     def test_category_leaders_in_memory(self, fake_dokkandb: FakeDokkanDBClient) -> None:
+        from dokkan_eza_link_farmer.ai.dokkandb_parser import build_category_leaders_map
+
         leaders = fake_dokkandb.get_category_leaders(1)
         assert len(leaders) > 0
-        leader_map = fake_dokkandb.get_category_leaders_map(1)
+        leader_map = build_category_leaders_map(leaders, 1)
         assert 1001 in leader_map
         parsed = leader_map[1001]
         assert parsed["base_boost_pct"] == 170.0
@@ -171,8 +173,6 @@ class TestSystemTools:
     def test_get_config_path(self) -> None:
         import yaml
 
-        from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig, AIModelFamily
-
         cfg_path = get_config_path("config/settings.yaml")
         assert os.path.isfile(cfg_path), (
             f"Config path '{cfg_path}' should resolve to an existing file"
@@ -181,13 +181,8 @@ class TestSystemTools:
             raw_cfg = yaml.safe_load(f)
         assert raw_cfg.get("schema_version") == 3
         assert "ai_teambuilder" not in raw_cfg
-        ai_cfg = AIConfig.from_dict(raw_cfg.get("ai"))
-        assert ai_cfg.enabled is False
-        assert ai_cfg.model_name == "granite4:micro-h"
-        assert ai_cfg.model_family == AIModelFamily.GRANITE
-        assert ai_cfg.num_ctx == 8192
-        assert ai_cfg.think is False
-        assert ai_cfg.keep_alive == "30s"
+        assert "ai" not in raw_cfg
+        assert raw_cfg.get("endgame", {}).get("max_attempts") == 5
 
     def test_diagnose_system_structure(self) -> None:
         diag = ToolLocator.diagnose_system()
@@ -278,14 +273,17 @@ class TestAppPaths:
     def test_oserror_directory_creation_resilience(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        with unittest.mock.patch(
-            "os.makedirs", side_effect=PermissionError("Read-only filesystem")
-        ):
+        readonly_dir = tmp_path / "readonly_home"
+        readonly_dir.mkdir()
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(readonly_dir))
+        os.chmod(readonly_dir, stat.S_IRUSR | stat.S_IXUSR)
+        try:
             cache_dir = AppPaths.get_cache_dir()
-            assert cache_dir == os.path.join(str(tmp_path), "cache")
+            assert cache_dir == os.path.join(str(readonly_dir), "cache")
             thumbs_dir = AppPaths.get_thumbnails_cache_dir()
-            assert thumbs_dir == os.path.join(str(tmp_path), "cache", "thumbs")
+            assert thumbs_dir == os.path.join(str(readonly_dir), "cache", "thumbs")
+        finally:
+            os.chmod(readonly_dir, stat.S_IRWXU)
 
     def test_canonical_user_box_resolution_with_runtime_home_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -352,14 +350,13 @@ class TestAppPaths:
     def test_dokkandb_client_candidate_paths_honors_apppaths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
         box_file.write_text('{"schema_version": 3, "cards": [{"id": 9999999}]}', encoding="utf-8")
 
-        client = DokkanDBClient()
-        ids = client.get_user_box_card_ids()
+        ids = get_user_box_card_ids()
         assert 9999999 in ids
 
     def test_non_ascii_dokkan_farmer_home(
@@ -391,6 +388,7 @@ class TestAppPaths:
     ) -> None:
         import json
 
+        import requests
         from tests.harness.fake_adb import FakeADBClient
         from tests.harness.scenario_runner import FakeVision
 
@@ -398,9 +396,11 @@ class TestAppPaths:
         from dokkan_eza_link_farmer.automation.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setattr(requests, "get", fake_dokkandb_requests_get)
+
         box_file = tmp_path / "user_box.json"
         box_file.write_text(
-            json.dumps({"schema_version": 3, "cards": [{"id": 1025551, "name": "Goku"}]}),
+            json.dumps({"schema_version": 3, "cards": [{"id": 1001, "name": "LR Goku"}]}),
             encoding="utf-8",
         )
 
@@ -409,19 +409,14 @@ class TestAppPaths:
             adb=FakeADBClient(),
             vision=fake_vision,
             detector=StateDetector(fake_vision),
+            dokkandb=FakeDokkanDBClient(),
             user_box_path=str(box_file),
         )
 
-        with unittest.mock.patch(
-            "dokkan_eza_link_farmer.ai.syncer.DokkanSyncer"
-        ) as mock_syncer_cls:
-            mock_inst = unittest.mock.MagicMock()
-            mock_inst.sync_box_details.return_value = []
-            mock_syncer_cls.return_value = mock_inst
-
-            runner.load_user_box()
-
-            mock_syncer_cls.assert_called_once_with(cache_dir=AppPaths.get_cache_dir())
+        loaded = runner.load_user_box()
+        assert len(loaded) >= 1
+        assert (tmp_path / "cache").is_dir()
+        assert (tmp_path / "cache" / "thumbs").is_dir()
 
     def test_support_catalog_respects_env_home(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

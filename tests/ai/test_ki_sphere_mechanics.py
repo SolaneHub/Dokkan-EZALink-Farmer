@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.llm_advisor import build_advisor_messages, build_advisor_payload
 from dokkan_eza_link_farmer.ai.passive_parser import (
     calculate_team_conditional_defense,
     parse_passive_tags,
@@ -190,29 +188,6 @@ class TestKiSphereSlotAllocationAndSynergy:
 
         # Orb hungry unit must be in Slot 2 or Slot 3, NEVER Slot 1 of rotation A if unconditional tank is present
         assert rot_a.slot1.id != orb_hungry_tank.id
-
-
-class TestAdvisorPayloadKiSphereRules:
-    """Verifies that the LLM system prompt and payload explicitly warn about Ki Sphere defense."""
-
-    def test_advisor_system_prompt_contains_ki_sphere_rules(self) -> None:
-        boss = BossStage(
-            stage_id=1,
-            event_id=1,
-            event_name="Test Event",
-            stage_name="Stage 1",
-            phases=[BossPhase(phase_index=1, element=0, element_name="AGL")],
-        )
-        lead = DokkanCard(id=1, name="L", element=0)
-        payload = build_advisor_payload(boss_stage=boss, current_team=[lead], top_candidates=[])
-        msgs = build_advisor_messages(boss_stage=boss, current_team=[lead], payload=payload)
-
-        system_prompt = msgs[0]["content"]
-        assert "CRITICAL KI SPHERE CONDITIONAL DEFENSE" in system_prompt
-        assert "DO NOT have that defense active pre-attack in Slot 1" in system_prompt
-        assert "Rainbow Ki Sphere Changers" in system_prompt
-        assert "CRITICAL DUAL CONDITIONAL PASSIVES" in system_prompt
-        assert "Majin Vegeta (1033061)" in system_prompt
 
 
 class TestDualConditionTeamBypass:

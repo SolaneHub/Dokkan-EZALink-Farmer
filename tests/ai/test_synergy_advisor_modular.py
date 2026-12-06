@@ -1,14 +1,13 @@
-"""Black-box contract tests for modular synergy and LLM advisor architecture.
+"""Black-box contract tests for modular synergy and TeamBuilder architecture.
 
 Validates that:
 - ai/synergy.py functions are pure, deterministic, and compute link and rotation synergy correctly.
-- ai/llm_advisor.py correctly strips <think> tags, parses JSON responses, and executes zero-grade fallback.
-- TeamBuilder delegates build_team to solver + synergy + llm_advisor cleanly.
+- TeamBuilder delegates build_team to solver + synergy cleanly.
 """
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -21,13 +20,6 @@ from dokkan_eza_link_farmer.ai.card_models import (
     SATags,
     TeamRecommendation,
 )
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    consult_ollama_advisor,
-    parse_advisor_response,
-    strip_think_tags,
-)
-from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation
 from dokkan_eza_link_farmer.ai.synergy import (
     RotationPair,
     calculate_link_synergy,
@@ -157,112 +149,7 @@ class TestSynergyPureEngine:
         assert check_type_matchup(0, 0) == 0  # AGL vs AGL
 
 
-class TestLLMAdvisorModular:
-    def test_strip_think_tags(self) -> None:
-        raw = '<think>\nThinking about Goku...\n</think>{"selected_card_id": 101}'
-        assert strip_think_tags(raw) == '{"selected_card_id": 101}'
-
-        unclosed = "<think>Still thinking..."
-        assert strip_think_tags(unclosed) == ""
-
-        plain = '{"selected_card_id": 101}'
-        assert strip_think_tags(plain) == plain
-
-    def test_strip_think_tags_case_insensitive_and_nested(self) -> None:
-        # Uppercase and mixed case
-        assert (
-            strip_think_tags('<Think>reasoning</Think>{"selected_card_id": 101}')
-            == '{"selected_card_id": 101}'
-        )
-        assert (
-            strip_think_tags('<THINK>all caps</THINK>{"selected_card_id": 101}')
-            == '{"selected_card_id": 101}'
-        )
-        assert (
-            strip_think_tags('<tHink>mixed</tHink>{"selected_card_id": 101}')
-            == '{"selected_card_id": 101}'
-        )
-
-        # Nested think tags
-        nested = '<think>outer <think>inner</think> remaining</think>{"selected_card_id": 101}'
-        assert strip_think_tags(nested) == '{"selected_card_id": 101}'
-
-        # Think tag with attributes or whitespace
-        with_attrs = "<think class='analysis' id='1'>analysis</think>{\"selected_card_id\": 101}"
-        assert strip_think_tags(with_attrs) == '{"selected_card_id": 101}'
-
-        # Stray closing tags
-        stray = 'prefix </think>{"selected_card_id": 101}'
-        assert strip_think_tags(stray) == 'prefix {"selected_card_id": 101}'
-
-    def test_parse_advisor_response_valid_and_markdown(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        cands = [
-            CandidateEvaluation(card=c, lead_boost_pct=170.0, score=10.0, base_slot1_viable=False)
-            for c in sample_cards[:3]
-        ]
-        # JSON inside markdown code block
-        markdown_resp = '```json\n{"selected_card_id": 102, "reasoning": "Best link partner"}\n```'
-        res = parse_advisor_response(markdown_resp, None, cands)
-        assert res is not None
-        assert res[0] == 102
-        assert "Best link partner" in res[1]
-
-        # Unknown ID outside shortlist returns None
-        hallucinated = '{"selected_card_id": 9999, "reasoning": "hallucinated"}'
-        assert parse_advisor_response(hallucinated, None, cands) is None
-
-    def test_parse_advisor_response_multi_json_resilience(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        cands = [
-            CandidateEvaluation(card=c, lead_boost_pct=170.0, score=10.0, base_slot1_viable=False)
-            for c in sample_cards[:3]
-        ]
-        # Multiple JSON objects in text (e.g., example + chosen)
-        multi = (
-            'Here is a discarded card: {"card_id": 101, "note": "rejected"}. '
-            'Optimal pick: {"selected_card_id": 102, "reasoning": "Best partner"}'
-        )
-        res = parse_advisor_response(multi, None, cands)
-        assert res is not None
-        assert res[0] == 102
-        assert res[1] == "Best partner"
-
-        # Case-insensitive Think tag with braces in reasoning
-        with_think_braces = (
-            "<Think>Candidate {101} is suboptimal</Think>"
-            '{"selected_card_id": 102, "reasoning": "Superior stats"}'
-        )
-        res2 = parse_advisor_response(with_think_braces, None, cands)
-        assert res2 is not None
-        assert res2[0] == 102
-        assert res2[1] == "Superior stats"
-
-    def test_parse_advisor_response_truncated_json_and_token_boundaries(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        c10 = DokkanCard(id=10, name="Old Card", element=10)
-        cands = [
-            CandidateEvaluation(card=c10, lead_boost_pct=170.0, score=5.0, base_slot1_viable=False),
-            CandidateEvaluation(
-                card=sample_cards[1], lead_boost_pct=170.0, score=10.0, base_slot1_viable=False
-            ),
-        ]
-        # 1. Truncated unclosed JSON
-        truncated = '{"selected_card_id": 102, "reasoning": "Ottima difesa contro Broly'
-        res = parse_advisor_response(truncated, None, cands)
-        assert res is not None
-        assert res[0] == 102
-        assert "Ottima difesa contro Broly" in res[1]
-
-        # 2. Token boundary: "10M HP" should not match candidate ID 10 over candidate ID 102
-        plain_text = "Il boss ha 10M HP e 50k ATK. Raccomando card 102 per la vittoria."
-        res2 = parse_advisor_response(plain_text, None, cands)
-        assert res2 is not None
-        assert res2[0] == 102
-
+class TestSynergyEdgeCases:
     def test_synergy_none_links_and_same_name_safety(self, sample_cards: list[DokkanCard]) -> None:
         from typing import Any, cast
 
@@ -295,33 +182,6 @@ class TestLLMAdvisorModular:
         rate_diff = rate_sub_unit(sub_diff_name, lead)
         assert rate_diff > rate_same
 
-    def test_consult_ollama_advisor_zero_crash_fallback(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        cands = [
-            CandidateEvaluation(card=c, lead_boost_pct=170.0, score=10.0, base_slot1_viable=False)
-            for c in sample_cards[:3]
-        ]
-        boss = BossStage(
-            stage_id=1,
-            event_id=1,
-            stage_name="Test Boss",
-            event_name="Test Event",
-            phases=[BossPhase(phase_index=1, hp=1000000)],
-        )
-
-        # Offline client fallback
-        mock_client = MagicMock(spec=DokkanAIClient)
-        mock_client.is_available.return_value = False
-        card, reason = consult_ollama_advisor(
-            top_candidates=cands,
-            current_team=sample_cards[:5],
-            boss_stage=boss,
-            ai_client=mock_client,
-        )
-        assert card.id == cands[0].card.id
-        assert "Offline / Graceful Fallback" in reason
-
 
 class TestTeamBuilderDelegationContracts:
     def test_team_builder_build_team_contract(self, sample_cards: list[DokkanCard]) -> None:
@@ -336,8 +196,6 @@ class TestTeamBuilderDelegationContracts:
         rec, shortlist = tb.build_team(
             candidate_pool=sample_cards,
             boss_stage=boss,
-            generate_tactics=False,
-            use_ai_advisor=False,
         )
         assert isinstance(rec, TeamRecommendation)
         assert len(rec.all_cards) == 6
@@ -346,8 +204,6 @@ class TestTeamBuilderDelegationContracts:
         rec_mod, shortlist_mod = build_team(
             candidate_pool=sample_cards,
             boss_stage=boss,
-            generate_tactics=False,
-            use_ai_advisor=False,
         )
         assert isinstance(rec_mod, TeamRecommendation)
         assert len(rec_mod.all_cards) == 6
@@ -355,58 +211,6 @@ class TestTeamBuilderDelegationContracts:
 
 
 class TestSynergyAndAdvisorAdversarialHardening:
-    def test_parse_advisor_response_alternative_keys_and_nested_json(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        cands = [
-            CandidateEvaluation(card=c, lead_boost_pct=170.0, score=10.0, base_slot1_viable=False)
-            for c in sample_cards[:3]
-        ]
-        # 1. Alternative key "choice"
-        res_choice = parse_advisor_response('{"choice": 102, "reasoning": "Ottimo"}', None, cands)
-        assert res_choice is not None
-        assert res_choice[0] == 102
-        assert "Ottimo" in res_choice[1]
-
-        # 2. Nested JSON: {"decision": {"selected_card_id": 102}}
-        res_nested = parse_advisor_response(
-            '{"decision": {"selected_card_id": 102}, "reasoning": "Decision made"}', None, cands
-        )
-        assert res_nested is not None
-        assert res_nested[0] == 102
-
-        # 3. Message containing card token inside valid JSON
-        res_msg = parse_advisor_response(
-            '{"status": "ok", "message": "Raccomando card 102 per vincere"}', None, cands
-        )
-        assert res_msg is not None
-        assert res_msg[0] == 102
-
-        # 4. Complex nested JSON with best_candidate_id, list of dicts, and recommendation string
-        complex_nested = (
-            "{\n"
-            '  "best_candidate_id": 102,\n'
-            '  "card_name": "Optimal Card",\n'
-            '  "explanation": {\n'
-            '    "matchup_analysis": "Crucial tank for Phase 3",\n'
-            '    "conditions": [{"cond": "guard", "value": "active"}]\n'
-            "  },\n"
-            '  "recommendation": "Place Card ID 102 in Slot 1"\n'
-            "}"
-        )
-        res_complex = parse_advisor_response(complex_nested, None, cands)
-        assert res_complex is not None
-        assert res_complex[0] == 102
-        assert "Crucial tank for Phase 3" in res_complex[1]
-
-        # 5. Empty content, reasoning contains JSON
-        res_from_reasoning = parse_advisor_response(
-            "", '{"best_candidate_id": 102, "reasoning": "Extracted from reasoning"}', cands
-        )
-        assert res_from_reasoning is not None
-        assert res_from_reasoning[0] == 102
-        assert "Extracted from reasoning" in res_from_reasoning[1]
-
     def test_evaluate_rotation_pair_symmetric_tiebreaking_between_lrs(self) -> None:
         # Two LRs with identical defense priority (0.0), but different kit power
         lr_low_kit = DokkanCard(id=501, name="LR Low", rarity=5, element=0)

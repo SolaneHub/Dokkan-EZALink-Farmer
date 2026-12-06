@@ -44,7 +44,6 @@ from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
     get_base_form_name,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 
 class TestTypeMatrix:
@@ -1591,7 +1590,7 @@ class TestFullSolverIntegration:
         assert res.leader.id == 99999
 
     def test_parse_category_leader_payloads(self) -> None:
-        client = DokkanDBClient()
+        from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_category_leader
 
         # 1. Efficacy 82 with 220% boost and extra 30% boost, ki 5
         item_220 = {
@@ -1615,7 +1614,7 @@ class TestFullSolverIntegration:
                 },
             ],
         }
-        parsed_220 = client.parse_category_leader(item_220, category_id=9)
+        parsed_220 = parse_category_leader(item_220, category_id=9)
         assert parsed_220["card_id"] == 1034201
         assert parsed_220["base_boost_pct"] == 220.0
         assert parsed_220["extra_boost_pct"] == 30.0
@@ -1642,7 +1641,7 @@ class TestFullSolverIntegration:
                 },
             ],
         }
-        parsed_104 = client.parse_category_leader(item_104, category_id=9)
+        parsed_104 = parse_category_leader(item_104, category_id=9)
         assert parsed_104["card_id"] == 1034151
         assert parsed_104["base_boost_pct"] == 170.0
         assert parsed_104["hp_stat_pct"] == 200.0

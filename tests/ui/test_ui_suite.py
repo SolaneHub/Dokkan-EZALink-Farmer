@@ -9,12 +9,11 @@ import numpy as np
 import questionary
 from rich.console import Console
 from rich.prompt import Prompt
+from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 from dokkan_eza_link_farmer.ai.mission_solver import MissionParser
 from dokkan_eza_link_farmer.ai.synergy import RotationPair
 from dokkan_eza_link_farmer.automation.game_state import GameState
@@ -58,10 +57,11 @@ class _ScriptedPrompts:
         return _FakePromptHandle(next(self._iter))
 
 
-class FakeUIDokkanDB:
+class FakeUIDokkanDB(FakeDokkanDBClient):
     """In-memory DokkanDB stub for UI wizard tests."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.challenge_events: list[dict[str, Any]] = []
         self.event_details: dict[str, Any] = {"quests": []}
         self.stage_boss_info: dict[str, Any] = {"phases": []}
@@ -123,10 +123,8 @@ class FakeBotEngine:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.dokkandb = FakeUIDokkanDB()
         self.team_builder = FakeUITeamBuilder()
-        self.adb = SimpleNamespace(is_connected=lambda: True)
+        self.adb = FakeADBClient()
         self.config: dict[str, Any] = {}
-        self.ai_config: AIConfig = AIConfig()
-        self.ai_client: DokkanAIClient = DokkanAIClient(self.ai_config)
         self.running_fn: Callable[[], bool] = lambda: False
         self.log_callbacks: list[Callable[[str], None]] = []
         self.run_callbacks: list[Callable[[int, int], None]] = []
@@ -271,21 +269,6 @@ class TestUIPanels:
         out = buf.getvalue()
         assert "emulator-5554" in out
         assert "5 / 30" in out
-
-        conf = AIConfig(
-            model_name="granite4:micro-h",
-            provider="ollama",
-            base_url="http://127.0.0.1:11434",
-        )
-
-        console, buf = _create_test_console()
-        panels.render_ai_status(conf, is_up=True, console=console)
-        assert "ONLINE" in buf.getvalue()
-        assert "granite4:micro-h" in buf.getvalue()
-
-        console, buf = _create_test_console()
-        panels.render_ai_status(conf, is_up=False, console=console)
-        assert "OFFLINE" in buf.getvalue()
 
     def test_render_devices_table(self) -> None:
         console, buf = _create_test_console()
@@ -1017,18 +1000,16 @@ class TestUITerminalCLI:
         assert len(calls) == 1
         assert calls[0]["stage_num"] == 2
 
-        # 4. Event name + --stage= flag + --with-llm
+        # 4. Event name + --stage= flag
         engine.reset()
         wizards.handle_challenge_interactive(
             engine,
             console,
-            ["broly", "--stage=2", "--with-llm"],
+            ["broly", "--stage=2"],
         )
         calls = engine.calls_for("start_ai_endgame")
         assert len(calls) == 1
         assert calls[0]["stage_num"] == 2
-        assert calls[0]["use_ai_advisor"] is True
-        assert calls[0]["generate_tactics"] is True
 
     def test_handle_eza_interactive_declarative_flags(self) -> None:
         """Verifies that handle_eza_interactive parses varied declarative level flags without interaction."""
@@ -1219,19 +1200,15 @@ class TestUITerminalCLI:
             ("https://www.dokkandb.com/events/challenge/1737/17370765", engine.dokkandb)
         ]
         assert prompt_calls == []
-        kw = engine.team_builder.calls[-1]
-        assert kw["use_ai_advisor"] is False
-        assert kw["generate_tactics"] is False
+        assert len(engine.team_builder.calls) == 1
 
         engine.team_builder.calls.clear()
         wizards.handle_ai_interactive(
             engine,
             console,
-            args=["build", "1737/17370765", "--with-llm"],
+            args=["build", "1737/17370765"],
         )
-        kw_llm = engine.team_builder.calls[-1]
-        assert kw_llm["use_ai_advisor"] is True
-        assert kw_llm["generate_tactics"] is True
+        assert len(engine.team_builder.calls) == 1
         out = buf.getvalue()
         assert "1 link" in out
         assert "(1 Ki)" in out
@@ -1298,9 +1275,7 @@ class TestUITerminalCLI:
         assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
         assert len(rich_table.rows) == 7
 
-    def test_cli_team_declarative_flags_and_ai_run_with_llm(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_cli_team_declarative_flags_and_ai_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
         engine = FakeBotEngine()
         ai_calls: list[Any] = []
 
@@ -1331,7 +1306,7 @@ class TestUITerminalCLI:
         monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", fake_endgame)
         cli_run = TerminalCLI(
             engine,
-            args=["--ai-run", "--stage", "1737/17370765", "--dry-run", "--with-llm"],
+            args=["--ai-run", "--stage", "1737/17370765", "--dry-run"],
         )
         cli_run.run()
         assert endgame_calls == [
@@ -1340,8 +1315,6 @@ class TestUITerminalCLI:
                 "dry_run": True,
                 "force_solve": False,
                 "max_attempts": None,
-                "use_ai_advisor": True,
-                "generate_tactics": True,
             }
         ]
 

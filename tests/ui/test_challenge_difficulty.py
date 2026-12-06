@@ -396,7 +396,6 @@ class TestEndgameRunnerDifficultyAutomation:
             adb=mock_adb,
             vision=mock_vision,
             dokkandb=MagicMock(),
-            ai_client=MagicMock(),
             target_event={"id": 1779, "name": "Alternate Art Clash"},
             stage_num=2,
             preferred_difficulty="super3",

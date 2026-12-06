@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 pytestmark = pytest.mark.ci
 
@@ -13,15 +15,26 @@ SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "dokkan_eza_link_farmer"
 
 
 def _extract_imported_modules(py_file: Path) -> set[str]:
-    """Return all imported module names from a Python source file."""
+    """Return all imported module names from a Python source file, resolving relative imports."""
     tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+    package_parts = py_file.relative_to(SRC_DIR.parent).with_suffix("").parts[:-1]
     imported: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported.add(alias.name)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                up = node.level - 1
+                if up <= len(package_parts):
+                    base_parts = package_parts[: len(package_parts) - up]
+                    if node.module:
+                        imported.add(".".join((*base_parts, node.module)))
+                    else:
+                        for alias in node.names:
+                            imported.add(".".join((*base_parts, alias.name)))
+            elif node.module:
+                imported.add(node.module)
     return imported
 
 
@@ -60,8 +73,7 @@ def test_pure_ai_layer_isolation() -> None:
 def test_integrations_layer_isolation() -> None:
     """Verify integrations/ does not import ui/, automation/, ai/, or core.updater.
 
-    Only core.system_tools is allowed across integrations/, plus core.bot_engine/core.i18n
-    exclusively in discord_bot.py.
+    Only core.system_tools is allowed across integrations/.
     """
     integrations_dir = SRC_DIR / "integrations"
     for py_file in integrations_dir.rglob("*.py"):
@@ -78,18 +90,15 @@ def test_integrations_layer_isolation() -> None:
             ):
                 forbidden.append(mod)
             elif mod.startswith("dokkan_eza_link_farmer.core"):
-                allowed_core = (
-                    (
-                        "dokkan_eza_link_farmer.core.system_tools",
-                        "dokkan_eza_link_farmer.core.bot_engine",
-                        "dokkan_eza_link_farmer.core.i18n",
-                    )
-                    if py_file.name == "discord_bot.py"
-                    else ("dokkan_eza_link_farmer.core.system_tools",)
-                )
+                allowed_core = ("dokkan_eza_link_farmer.core.system_tools",)
                 if not mod.startswith(allowed_core):
                     forbidden.append(mod)
         assert not forbidden, f"{py_file.name} violates integrations/ boundary: {forbidden}"
+        if py_file.name == "dokkandb_client.py":
+            source = py_file.read_text(encoding="utf-8")
+            assert "get_user_box_path" not in source, (
+                "dokkandb_client.py must not reference get_user_box_path"
+            )
 
 
 def test_core_layer_does_not_import_ui() -> None:
@@ -119,3 +128,101 @@ def test_ui_layer_does_not_import_low_level_internals() -> None:
             )
         ]
         assert not forbidden, f"{py_file.name} imports forbidden low-level modules: {forbidden}"
+
+
+def test_ui_layer_does_not_import_integrations() -> None:
+    """Verify ui/ never imports any dokkan_eza_link_farmer.integrations.* module."""
+    ui_dir = SRC_DIR / "ui"
+    for py_file in ui_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod == "dokkan_eza_link_farmer.integrations"
+            or mod.startswith("dokkan_eza_link_farmer.integrations.")
+        ]
+        assert not forbidden, f"{py_file.name} imports integrations modules: {forbidden}"
+
+
+def test_pure_ai_does_not_import_i18n() -> None:
+    """Verify ai/ never imports dokkan_eza_link_farmer.core.i18n."""
+    ai_dir = SRC_DIR / "ai"
+    for py_file in ai_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod == "dokkan_eza_link_farmer.core.i18n"
+            or mod.startswith("dokkan_eza_link_farmer.core.i18n.")
+        ]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports forbidden i18n module: {forbidden}"
+
+
+def test_automation_layer_isolation() -> None:
+    """Verify automation/ only imports whitelisted ai/ modules."""
+    allowed_ai = (
+        "dokkan_eza_link_farmer.ai.card_models",
+        "dokkan_eza_link_farmer.ai.art_variants",
+        "dokkan_eza_link_farmer.ai.dokkandb_parser",
+        "dokkan_eza_link_farmer.ai.syncer",
+    )
+    automation_dir = SRC_DIR / "automation"
+    for py_file in automation_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod.startswith("dokkan_eza_link_farmer.ai") and not mod.startswith(allowed_ai)
+        ]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports non-whitelisted ai/ modules: {forbidden}"
+
+
+def _flatten_yaml_keys(data: dict[str, Any], prefix: str = "") -> set[str]:
+    """Flatten nested dictionary keys into dot-separated strings."""
+    keys: set[str] = set()
+    for key, value in data.items():
+        full_key = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(value, dict):
+            keys.update(_flatten_yaml_keys(value, full_key))
+        else:
+            keys.add(full_key)
+    return keys
+
+
+def test_locale_key_parity() -> None:
+    """Verify en.yaml and it.yaml have identical flattened key sets."""
+    locales_dir = SRC_DIR / "assets" / "locales"
+    en_data = yaml.safe_load((locales_dir / "en.yaml").read_text(encoding="utf-8"))
+    it_data = yaml.safe_load((locales_dir / "it.yaml").read_text(encoding="utf-8"))
+    assert isinstance(en_data, dict), "en.yaml must be a mapping"
+    assert isinstance(it_data, dict), "it.yaml must be a mapping"
+    en_keys = _flatten_yaml_keys(en_data)
+    it_keys = _flatten_yaml_keys(it_data)
+    missing_in_it = sorted(en_keys - it_keys)
+    extra_in_it = sorted(it_keys - en_keys)
+    assert not missing_in_it, f"Locale key parity mismatch: missing_in_it={missing_in_it}"
+    assert not extra_in_it, f"Locale key parity mismatch: extra_in_it={extra_in_it}"
+
+
+def test_settings_yaml_contract() -> None:
+    """Verify assets/config/settings.yaml is valid YAML with expected sections and no removed ones."""
+    settings_path = SRC_DIR / "assets" / "config" / "settings.yaml"
+    data = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), "settings.yaml must be a mapping"
+    assert "schema_version" in data, "settings.yaml must contain schema_version"
+    expected_sections = {
+        "bot",
+        "device",
+        "farming",
+        "link_leveling",
+        "vision",
+        "language",
+        "endgame",
+    }
+    missing = sorted(expected_sections - data.keys())
+    assert not missing, f"settings.yaml missing expected sections: {missing}"
+    removed_sections = {"ai", "discord"}
+    present_removed = sorted(removed_sections & data.keys())
+    assert not present_removed, f"settings.yaml contains removed sections: {present_removed}"

@@ -18,10 +18,14 @@ import ast
 import inspect
 import json
 from pathlib import Path
-from typing import Any, Literal, cast
-from unittest.mock import MagicMock, patch
+from typing import Any, Literal
+from unittest.mock import patch
 
 import pytest
+from tests.harness.fake_adb import FakeADBClient
+from tests.harness.fake_clock import VirtualClock
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
+from tests.harness.scenario_runner import FakeVision
 
 from dokkan_eza_link_farmer.ai.boss_catalog import (
     get_boss_stage,
@@ -1146,10 +1150,7 @@ class TestEndgameRunnerEdgeCases:
             battle_simulator=always_die,
         )
 
-        with patch(
-            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True
-        ):
-            res = runner.run(stage)
+        res = runner.run(stage)
 
         assert res.success is False
         assert res.attempts == 3
@@ -1262,10 +1263,7 @@ class TestEndgameRunnerEdgeCases:
             battle_simulator=friend_death_then_win,
         )
 
-        with patch(
-            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True
-        ):
-            res = runner.run(stage)
+        res = runner.run(stage)
 
         assert res.success is True
         assert res.attempts == 2
@@ -1341,51 +1339,64 @@ class TestEndgameRunnerEdgeCases:
         mock_handle.assert_called_once_with(None, dry_run=True, max_attempts=None)
 
     def test_dokkandb_user_box_cache_path_priority(self, tmp_path: Path) -> None:
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
 
         test_box = tmp_path / "user_box.json"
         test_payload = {"schema_version": 3, "cards": [{"id": 1099991, "name": "Test Card"}]}
         test_box.write_text(json.dumps(test_payload), encoding="utf-8")
 
-        db = DokkanDBClient(cache_dir=str(tmp_path))
         with patch(
-            "dokkan_eza_link_farmer.integrations.dokkandb_client.AppPaths.get_user_box_path",
+            "dokkan_eza_link_farmer.automation.scanner.box_storage.AppPaths.get_user_box_path",
             return_value=str(test_box),
         ):
-            box_ids = db.get_user_box_card_ids()
+            box_ids = get_user_box_card_ids()
             assert 1099991 in box_ids
 
     def test_get_boss_stage_dokkandb_numeric_stage_id(self) -> None:
-        mock_dokkandb = MagicMock()
-        mock_dokkandb.get_stage_boss_info.return_value = {
-            "event_id": 1737,
-            "stage_id": 17370775,
-            "event_name": "Ultimate Red Zone",
-            "stage_name": "DAIMA Edition Stage 1",
-            "difficulty": 5,
-            "phases": [
-                {
-                    "phase": 1,
-                    "bosses": [
+        class _StageDokkanDB(FakeDokkanDBClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stage_calls: list[tuple[int, int]] = []
+
+            def get_stage_boss_info(
+                self,
+                event_id: int,
+                stage_id: int,
+                region: str = "glb",
+                force_refresh: bool = False,
+            ) -> dict[str, Any] | None:
+                _ = (region, force_refresh)
+                self.stage_calls.append((event_id, stage_id))
+                return {
+                    "event_id": 1737,
+                    "stage_id": 17370775,
+                    "event_name": "Ultimate Red Zone",
+                    "stage_name": "DAIMA Edition Stage 1",
+                    "difficulty": 5,
+                    "phases": [
                         {
-                            "name": "Tamagami Number Three",
-                            "element": 10,
-                            "type_name": "Super AGL",
-                            "card_id": 9130881,
+                            "phase": 1,
+                            "bosses": [
+                                {
+                                    "name": "Tamagami Number Three",
+                                    "element": 10,
+                                    "type_name": "Super AGL",
+                                    "card_id": 9130881,
+                                }
+                            ],
                         }
                     ],
                 }
-            ],
-        }
 
-        stage = get_boss_stage(17370775, dokkandb=mock_dokkandb)
+        fake_dokkandb = _StageDokkanDB()
+        stage = get_boss_stage(17370775, dokkandb=fake_dokkandb)
         assert stage.stage_id == 17370775
         assert stage.event_id == 1737
         assert stage.event_name == "Ultimate Red Zone"
         assert stage.stage_name == "DAIMA Edition Stage 1"
         assert len(stage.phases) == 1
         assert stage.phases[0].element_name == "Super AGL"
-        mock_dokkandb.get_stage_boss_info.assert_called_once_with(1737, 17370775)
+        assert fake_dokkandb.stage_calls == [(1737, 17370775)]
 
 
 # ==============================================================================
@@ -1504,10 +1515,7 @@ class TestSubsystemIsolation:
             battle_simulator=sim_win,
         )
 
-        with patch(
-            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True
-        ):
-            res = runner.run(stage)
+        res = runner.run(stage)
 
         assert res.success is True
         assert res.cleared_batches == 2
@@ -1518,23 +1526,39 @@ class TestSubsystemIsolation:
         assert len(seen_batches) == 2
 
         # Also test Challenge banner scanning & tap
-        mock_adb = MagicMock()
-        mock_adb.screencap.return_value = np.zeros((1920, 1080, 3), dtype=np.uint8)
-        mock_vision = MagicMock()
-        mock_vision.find_banner_on_screen.side_effect = [None, (540, 800, 0.92)]
+        class _BannerFakeVision(FakeVision):
+            def __init__(self) -> None:
+                super().__init__()
+                self._calls = 0
+
+            def find_banner_on_screen(
+                self,
+                screen: np.ndarray | None,
+                banner_img: np.ndarray | None,
+                threshold: float = 0.72,
+                scales: list[float] | None = None,
+            ) -> tuple[int, int, float] | None:
+                _ = (screen, banner_img, threshold, scales)
+                self._calls += 1
+                if self._calls == 1:
+                    return None
+                return (540, 800, 0.92)
+
+        adb = FakeADBClient(screen_size=(1080, 1920))
+        adb.set_current_frame(np.zeros((1920, 1080, 3), dtype=np.uint8))
         nav_runner = EndgameRunner(
-            adb=mock_adb,
-            vision=mock_vision,
-            dokkandb=MagicMock(),
+            adb=adb,
+            vision=_BannerFakeVision(),
+            dokkandb=FakeDokkanDBClient(),
             target_event={"id": 1779, "name": "Alternate Art Clash"},
         )
         nav_runner.target_banner_img = np.zeros((100, 300, 3), dtype=np.uint8)
-        with patch.object(nav_runner, "wait_check"):
+        with VirtualClock():
             found = nav_runner.navigate_to_challenge_banner(1080, 1920)
         assert found is True
         assert nav_runner.banner_selected is True
-        mock_adb.swipe.assert_called_once()
-        mock_adb.tap.assert_called_once_with(540, 800, delay_after=2.5)
+        assert len(adb.swipe_history) == 1
+        assert adb.tap_history == [{"x": 540, "y": 800, "delay_after": 2.5}]
 
     def test_start_ai_endgame_run_contract_and_alias(self) -> None:
         """Verifies start_ai_endgame_run public contract and on-demand initialization."""
@@ -1572,247 +1596,7 @@ class TestSubsystemIsolation:
 
 
 # ==============================================================================
-# 6. Discord Bot Optional Integration Isolation
-# ==============================================================================
-
-
-class TestDiscordBotIsolation:
-    """Verifies that Discord Bot is treated as a secondary optional integration."""
-
-    def test_bot_engine_init_does_not_attach_discord_listener(self) -> None:
-        """Engine startup should never instantiate DiscordBotClient or attach discord listeners."""
-        engine = BotEngine()
-        assert len(engine.log_callbacks) == 0
-        assert len(engine.run_callbacks) == 0
-
-    def test_discord_callbacks_swallow_exceptions_safely(self) -> None:
-        """No exception from discord background notification callbacks can crash automation."""
-        pytest.importorskip("discord")
-        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
-
-        mock_engine = MagicMock()
-        mock_engine.config = {"discord": {"allowed_user_ids": []}}
-
-        bot = DiscordBotClient(mock_engine, main_channel=MagicMock())
-        loop_mock = MagicMock()
-        loop_mock.is_running.side_effect = RuntimeError("Event loop is closed")
-        bot.event_loop = loop_mock
-
-        bot.on_bot_log("Test Victory Completed!")
-        bot.on_bot_run(5, 10)
-
-
-class _FakeDiscordResponse:
-    def __init__(self) -> None:
-        self.messages: list[dict[str, Any]] = []
-        self.deferred = False
-
-    async def send_message(self, content: str | None = None, **kwargs: Any) -> None:
-        self.messages.append({"content": content, **kwargs})
-
-    async def defer(self) -> None:
-        self.deferred = True
-
-
-class _FakeDiscordFollowup:
-    def __init__(self) -> None:
-        self.messages: list[dict[str, Any]] = []
-
-    async def send(self, content: str | None = None, **kwargs: Any) -> None:
-        self.messages.append({"content": content, **kwargs})
-
-
-class _FakeDiscordChannel:
-    def __init__(self) -> None:
-        self.sent: list[str] = []
-
-    async def send(self, content: str) -> None:
-        self.sent.append(content)
-
-
-class _FakeDiscordInteraction:
-    def __init__(self, user_id: int, channel: Any = None) -> None:
-        self.user = type("FakeUser", (), {"id": user_id})()
-        self.channel = channel
-        self.response = _FakeDiscordResponse()
-        self.followup = _FakeDiscordFollowup()
-
-
-class _FakeDiscordBotEngine:
-    def __init__(self, allowed_user_ids: list[int] | None = None) -> None:
-        self.config: dict[str, Any] = {
-            "discord": {"allowed_user_ids": list(allowed_user_ids or [])}
-        }
-        self.log_callbacks: list[Any] = []
-        self.run_callbacks: list[Any] = []
-        self.actions: list[tuple[str, dict[str, Any]]] = []
-        self.conflict = False
-        self.status_calls = 0
-
-    def register_log_callback(self, cb: Any) -> None:
-        self.log_callbacks.append(cb)
-
-    def register_run_callback(self, cb: Any) -> None:
-        self.run_callbacks.append(cb)
-
-    def get_status_summary(self) -> dict[str, Any]:
-        self.status_calls += 1
-        return {
-            "device_serial": "emulator-5554",
-            "task_running": True,
-            "task_type": "LinkLevelFarmTask",
-            "runs_target": 30,
-            "runs_completed": 5,
-            "current_state": "BATTLE_SCREEN",
-        }
-
-    def get_screenshot(self) -> Any:
-        import numpy as np
-
-        return np.zeros((64, 64, 3), dtype=np.uint8)
-
-    def start_eza_farm(self, target_level: int = 999) -> bool:
-        self.actions.append(("start_eza_farm", {"target_level": target_level}))
-        return not self.conflict
-
-    def start_link_level_farm(self, **kwargs: Any) -> bool:
-        self.actions.append(("start_link_level_farm", kwargs))
-        return not self.conflict
-
-    def start_stage_farm(self, **kwargs: Any) -> bool:
-        self.actions.append(("start_stage_farm", kwargs))
-        return not self.conflict
-
-    def stop_task(self) -> None:
-        self.actions.append(("stop_task", {}))
-
-    def pause_task(self) -> None:
-        self.actions.append(("pause_task", {}))
-
-    def resume_task(self) -> None:
-        self.actions.append(("resume_task", {}))
-
-
-class TestDiscordBotClientBehavioral:
-    """Offline behavioral tests for DiscordBotClient commands, auth, and notifications."""
-
-    def test_allowed_user_ids_and_unauthorized_status_rejected(self) -> None:
-        import asyncio
-
-        pytest.importorskip("discord")
-        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
-
-        engine = _FakeDiscordBotEngine(allowed_user_ids=[111, 222])
-        bot = DiscordBotClient(cast("Any", engine), sync_commands=False)
-
-        assert bot.is_user_allowed(111) is True
-        assert bot.is_user_allowed(999) is False
-
-        async def _run() -> None:
-            await bot.setup_hook()
-            cmd_status: Any = bot.tree.get_command("status")
-            assert cmd_status is not None
-            interaction = _FakeDiscordInteraction(user_id=999)
-            await cmd_status.callback(interaction)
-            assert len(interaction.response.messages) == 1
-            assert interaction.response.messages[0].get("ephemeral") is True
-            assert engine.status_calls == 0
-
-        asyncio.run(_run())
-
-    def test_status_eza_stop_and_screenshot_commands(self) -> None:
-        import asyncio
-
-        pytest.importorskip("discord")
-        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
-
-        engine = _FakeDiscordBotEngine(allowed_user_ids=[111])
-        bot = DiscordBotClient(cast("Any", engine), sync_commands=False)
-
-        async def _run() -> None:
-            await bot.setup_hook()
-
-            # /status
-            status_cmd: Any = bot.tree.get_command("status")
-            assert status_cmd is not None
-            status_ix = _FakeDiscordInteraction(user_id=111)
-            await status_cmd.callback(status_ix)
-            assert engine.status_calls == 1
-            embed = status_ix.response.messages[0]["embed"]
-            field_values = [f.value for f in embed.fields]
-            assert "emulator-5554" in field_values
-            assert "5 / 30" in field_values
-
-            # /eza (success & conflict)
-            eza_cmd: Any = bot.tree.get_command("eza")
-            assert eza_cmd is not None
-            eza_ix = _FakeDiscordInteraction(user_id=111)
-            await eza_cmd.callback(eza_ix, target_level=120)
-            assert engine.actions[-1] == ("start_eza_farm", {"target_level": 120})
-
-            engine.conflict = True
-            eza_conflict_ix = _FakeDiscordInteraction(user_id=111)
-            await eza_cmd.callback(eza_conflict_ix, target_level=200)
-            assert len(eza_conflict_ix.response.messages) == 1
-
-            # /stop
-            stop_cmd: Any = bot.tree.get_command("stop")
-            assert stop_cmd is not None
-            stop_ix = _FakeDiscordInteraction(user_id=111)
-            await stop_cmd.callback(stop_ix)
-            assert engine.actions[-1] == ("stop_task", {})
-
-            # /screenshot
-            shot_cmd: Any = bot.tree.get_command("screenshot")
-            assert shot_cmd is not None
-            shot_ix = _FakeDiscordInteraction(user_id=111)
-            await shot_cmd.callback(shot_ix)
-            assert shot_ix.response.deferred is True
-            assert len(shot_ix.followup.messages) == 1
-            assert shot_ix.followup.messages[0]["file"].filename == "dokkan_screen.png"
-
-        asyncio.run(_run())
-
-    def test_log_and_run_callbacks_relay_notifications_to_main_channel(self) -> None:
-        import asyncio
-
-        pytest.importorskip("discord")
-        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
-
-        channel = _FakeDiscordChannel()
-        engine = _FakeDiscordBotEngine()
-        bot = DiscordBotClient(
-            cast("Any", engine),
-            sync_commands=False,
-            main_channel=channel,
-        )
-
-        async def _yield_loop() -> None:
-            loop = asyncio.get_running_loop()
-            fut: asyncio.Future[None] = loop.create_future()
-            loop.call_soon(fut.set_result, None)
-            await fut
-
-        async def _run() -> None:
-            await bot.setup_hook()
-            assert len(engine.log_callbacks) == 1
-            assert len(engine.run_callbacks) == 1
-
-            engine.log_callbacks[0]("Stage victory completed!")
-            engine.run_callbacks[0](3, 10)
-            for _ in range(10):
-                if len(channel.sent) >= 2:
-                    break
-                await _yield_loop()
-
-            assert any("Stage victory completed!" in m for m in channel.sent)
-            assert any("3/10" in m for m in channel.sent)
-
-        asyncio.run(_run())
-
-
-# ==============================================================================
-# 7. Boss Catalog Loading
+# 6. Boss Catalog Loading
 # ==============================================================================
 
 
@@ -1847,99 +1631,129 @@ class TestBossCatalogLoading:
         assert "not found in catalog" in str(exc_info.value)
 
     def test_dynamic_stage_cache_and_legacy_alias_persistence(self, tmp_path: Path) -> None:
-        mock_dokkandb = MagicMock()
-        mock_dokkandb.get_stage_boss_info.return_value = {
-            "event_id": 1737,
-            "stage_id": 17370765,
-            "event_name": "Ultimate Red Zone",
-            "stage_name": "Pure Saiyans Edition Stage 6",
-            "difficulty": 5,
-            "phases": [
-                {
-                    "phase_index": 1,
-                    "atk": 620_000,
-                    "estimated_sa_damage": 2_170_000,
-                    "bosses": [
+        class _CachingStageDokkanDB(FakeDokkanDBClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stage_calls: list[tuple[int, int]] = []
+
+            def get_stage_boss_info(
+                self,
+                event_id: int,
+                stage_id: int,
+                region: str = "glb",
+                force_refresh: bool = False,
+            ) -> dict[str, Any] | None:
+                _ = (region, force_refresh)
+                self.stage_calls.append((event_id, stage_id))
+                return {
+                    "event_id": 1737,
+                    "stage_id": 17370765,
+                    "event_name": "Ultimate Red Zone",
+                    "stage_name": "Pure Saiyans Edition Stage 6",
+                    "difficulty": 5,
+                    "phases": [
                         {
-                            "name": "Broly",
-                            "card_id": 9116061,
-                            "element": 20,
-                            "type_name": "Extreme AGL",
-                            "categories": ["Pure Saiyans", "Movie Bosses"],
+                            "phase_index": 1,
+                            "atk": 620_000,
+                            "estimated_sa_damage": 2_170_000,
+                            "bosses": [
+                                {
+                                    "name": "Broly",
+                                    "card_id": 9116061,
+                                    "element": 20,
+                                    "type_name": "Extreme AGL",
+                                    "categories": ["Pure Saiyans", "Movie Bosses"],
+                                }
+                            ],
                         }
                     ],
                 }
-            ],
-        }
 
-        stage_first = get_boss_stage("stage_76", dokkandb=mock_dokkandb, cache_dir=tmp_path)
+        fake_dokkandb = _CachingStageDokkanDB()
+        stage_first = get_boss_stage("stage_76", dokkandb=fake_dokkandb, cache_dir=tmp_path)
         assert stage_first.stage_id == 17370765
         assert stage_first.stage_name == "Pure Saiyans Edition Stage 6"
         assert (tmp_path / "stage_17370765.json").exists()
-        mock_dokkandb.get_stage_boss_info.assert_called_once_with(1737, 17370765)
+        assert fake_dokkandb.stage_calls == [(1737, 17370765)]
 
-        mock_dokkandb.reset_mock()
+        fake_dokkandb.stage_calls.clear()
         stage_cached = get_boss_stage(
-            "rz_pure_saiyans_6", dokkandb=mock_dokkandb, cache_dir=tmp_path
+            "rz_pure_saiyans_6", dokkandb=fake_dokkandb, cache_dir=tmp_path
         )
         assert stage_cached.stage_id == 17370765
-        assert mock_dokkandb.get_stage_boss_info.call_count == 0
+        assert len(fake_dokkandb.stage_calls) == 0
 
     def test_resolve_stage_input_urls_and_event_stage_pairs(self, tmp_path: Path) -> None:
-        mock_dokkandb = MagicMock()
-        mock_dokkandb.get_event_details.return_value = {
-            "id": 1737,
-            "name": "Ultimate Red Zone",
-            "quests": [
-                {
-                    "quest_id": 76,
-                    "quest_name": "Stage 76",
-                    "stages": [{"stage_id": 17370765, "difficulty": 5}],
-                }
-            ],
-        }
-        mock_dokkandb.get_stage_boss_info.return_value = {
-            "event_id": 1737,
-            "stage_id": 17370765,
-            "event_name": "Ultimate Red Zone",
-            "stage_name": "Pure Saiyans Edition Stage 6",
-            "difficulty": 5,
-            "phases": [
-                {
-                    "phase_index": 1,
-                    "atk": 620_000,
-                    "estimated_sa_damage": 2_170_000,
-                    "bosses": [
+        class _ResolveStageDokkanDB(FakeDokkanDBClient):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stage_calls: list[tuple[int, int]] = []
+
+            def get_event_details(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+                return {
+                    "id": 1737,
+                    "name": "Ultimate Red Zone",
+                    "quests": [
                         {
-                            "name": "Broly",
-                            "card_id": 9116061,
-                            "element": 20,
-                            "type_name": "Extreme AGL",
-                            "categories": ["Pure Saiyans", "Movie Bosses"],
+                            "quest_id": 76,
+                            "quest_name": "Stage 76",
+                            "stages": [{"stage_id": 17370765, "difficulty": 5}],
                         }
                     ],
                 }
-            ],
-        }
 
+            def get_stage_boss_info(
+                self,
+                event_id: int,
+                stage_id: int,
+                region: str = "glb",
+                force_refresh: bool = False,
+            ) -> dict[str, Any] | None:
+                _ = (region, force_refresh)
+                self.stage_calls.append((event_id, stage_id))
+                return {
+                    "event_id": 1737,
+                    "stage_id": 17370765,
+                    "event_name": "Ultimate Red Zone",
+                    "stage_name": "Pure Saiyans Edition Stage 6",
+                    "difficulty": 5,
+                    "phases": [
+                        {
+                            "phase_index": 1,
+                            "atk": 620_000,
+                            "estimated_sa_damage": 2_170_000,
+                            "bosses": [
+                                {
+                                    "name": "Broly",
+                                    "card_id": 9116061,
+                                    "element": 20,
+                                    "type_name": "Extreme AGL",
+                                    "categories": ["Pure Saiyans", "Movie Bosses"],
+                                }
+                            ],
+                        }
+                    ],
+                }
+
+        fake_dokkandb = _ResolveStageDokkanDB()
         url_stage = resolve_stage_input(
             "https://www.dokkandb.com/events/challenge/1737/17370765/",
-            dokkandb=mock_dokkandb,
+            dokkandb=fake_dokkandb,
             cache_dir=tmp_path,
         )
         assert url_stage.stage_id == 17370765
-        assert mock_dokkandb.get_stage_boss_info.call_count == 1
+        assert len(fake_dokkandb.stage_calls) == 1
 
-        mock_dokkandb.reset_mock()
+        fake_dokkandb.stage_calls.clear()
         for ref in (
             "https://dokkandb.com/events/challenge/1737/17370765?tab=boss",
             "1737/17370765",
             "1737 : 17370765",
             "1737/76",
         ):
-            resolved = resolve_stage_input(ref, dokkandb=mock_dokkandb, cache_dir=tmp_path)
+            resolved = resolve_stage_input(ref, dokkandb=fake_dokkandb, cache_dir=tmp_path)
             assert resolved.stage_id == 17370765
-        assert mock_dokkandb.get_stage_boss_info.call_count == 0
+        assert len(fake_dokkandb.stage_calls) == 0
 
 
 class TestDeterministicModeAndTacticalNotes:
@@ -1948,14 +1762,9 @@ class TestDeterministicModeAndTacticalNotes:
     def test_default_teambuilder_and_endgame_make_zero_ollama_http_calls(
         self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
     ) -> None:
-        from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-        from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
         from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
         _cards, stage, box_path, memory_path = test_box_and_stage
-        ai_client = DokkanAIClient(
-            config=AIConfig(enabled=True, base_url="http://localhost:11434/v1")
-        )
 
         def win_first_try(
             _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
@@ -1976,7 +1785,7 @@ class TestDeterministicModeAndTacticalNotes:
             patch("requests.post", side_effect=AssertionError("HTTP POST forbidden")),
             patch("dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True),
         ):
-            tb = TeamBuilder(ai_client=ai_client)
+            tb = TeamBuilder()
             rec, _shortlist = tb.select_best_team_for_boss(
                 candidate_pool=_cards,
                 boss_stage=stage,
@@ -1986,7 +1795,6 @@ class TestDeterministicModeAndTacticalNotes:
             assert rec.ai_reasoning is None
 
             runner = EndgameRunner(
-                ai_client=ai_client,
                 user_box_path=box_path,
                 memory_path=memory_path,
                 boss_stage=stage,

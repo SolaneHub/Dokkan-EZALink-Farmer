@@ -15,10 +15,6 @@ import pytest
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    build_advisor_messages,
-    build_advisor_payload,
-)
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.synergy import (
     calculate_slot1_def_priority,
@@ -216,36 +212,3 @@ class TestTacticalDictionaryIntegration:
         priority_s1 = calculate_slot1_def_priority(lr_gogeta_card, boss_stage=hard_boss_stage)
         priority_beast = calculate_slot1_def_priority(beast_gohan_card, boss_stage=hard_boss_stage)
         assert priority_s1 < priority_beast
-
-    def test_llm_advisor_payload_enrichment_and_prompt_penalties(
-        self, lr_gogeta_card: DokkanCard, hard_boss_stage: BossStage
-    ) -> None:
-        """Step 3: Enrich Qwen prompt payload with Slot 1 penalties and tactical metadata."""
-        solver = DokkanConstraintSolver()
-        leader = DokkanCard(
-            id=1,
-            name="Leader",
-            element=10,
-            category_ids=[1, 2, 3],
-            leader_spec=LeaderSkillSpec(main_category_ids=[1, 2, 3], base_boost_pct=170),
-        )
-        ev_gogeta = solver.evaluate_card(lr_gogeta_card, leader, boss_stage=hard_boss_stage)
-
-        payload = build_advisor_payload(
-            boss_stage=hard_boss_stage,
-            current_team=[leader],
-            top_candidates=[ev_gogeta],
-        )
-
-        cand_data = payload["top_5_candidates"][0]
-        assert cand_data["tactical_guard_type"] == "slot_2_3_locked"
-        assert cand_data["has_slot_2_3_guard"] is True
-        assert cand_data["slot_1_penalty"] is not None
-        assert "Slot 2/3 restricted guard" in cand_data["slot_1_penalty"]
-
-        messages = build_advisor_messages(hard_boss_stage, [leader], payload)
-        system_content = messages[0]["content"]
-
-        assert "has_slot_2_3_guard" in system_content
-        assert "CRITICAL INTRO CLIFF EFFECT" in system_content
-        assert "1030481" in system_content or "Slot 2/3 conditional guard" in system_content

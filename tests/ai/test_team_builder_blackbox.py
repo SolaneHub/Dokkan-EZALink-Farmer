@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
 
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
@@ -17,8 +16,6 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
@@ -406,23 +403,17 @@ def test_team_builder_blackbox_pipeline(
     # 2. Use in-memory harness FakeDokkanDBClient (no real HTTP requests)
     fake_dokkandb = FakeDokkanDBClient()
 
-    # 3. Initialize offline AI Advisor (verifying zero-crash deterministic fallback)
-    mock_ai = MagicMock(spec=DokkanAIClient)
-    mock_ai.config = AIConfig(enabled=True)
-    mock_ai.is_available.return_value = False
-
-    # 4. Ingest cards through TeamBuilder.load_user_box
+    # 3. Ingest cards through TeamBuilder.load_user_box
     candidate_cards: list[DokkanCard] = TeamBuilder.load_user_box(
         str(box_file), dokkandb=fake_dokkandb
     )
     assert len(candidate_cards) == 15
 
-    # 5. Execute team building end-to-end
-    team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=mock_ai)
+    # 4. Execute team building end-to-end
+    team_builder = TeamBuilder(dokkandb=fake_dokkandb)
     team_rec, _shortlist = team_builder.select_best_team_for_boss(
         candidate_pool=candidate_cards,
         boss_stage=two_phase_boss_stage,
-        use_ai_advisor=True,
     )
 
     # =========================================================================
@@ -601,7 +592,6 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
     team_rec, _ = builder.select_best_team_for_boss(
         candidate_pool=pool,
         boss_stage=boss,
-        use_ai_advisor=False,
     )
 
     # Invariant 1: Exactly 6 unique titular cards
@@ -818,7 +808,6 @@ def test_blackbox_box_constrained_mission_solver() -> None:
     team_rec, _ = builder.select_best_team_for_boss(
         candidate_pool=box,
         mission_batch=mission_batch,
-        use_ai_advisor=False,
     )
 
     # Invariant 1: Exactly 6 unique titular cards

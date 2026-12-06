@@ -421,14 +421,21 @@ class TestFreshScanFlag:
 
             engine = SimpleNamespace(
                 adb=SimpleNamespace(is_connected=lambda: True),
-                dokkandb=SimpleNamespace(get_user_box_card_ids=lambda: [1001, 1002]),
+                dokkandb=SimpleNamespace(),
                 start_box_scanner=_record_scan,
             )
             console = Console(file=StringIO())
 
             from typing import cast
+            from unittest.mock import patch
 
-            handle_box_scan_interactive(cast("Any", engine), console, args=["scan-box", flag, "20"])
+            with patch(
+                "dokkan_eza_link_farmer.automation.scanner.box_storage.get_user_box_card_ids",
+                return_value=[1001, 1002],
+            ):
+                handle_box_scan_interactive(
+                    cast("Any", engine), console, args=["scan-box", flag, "20"]
+                )
             assert len(recorded) == 1
             assert recorded[0].get("fresh_scan") is True
             assert recorded[0].get("max_cards_to_scan") == 20

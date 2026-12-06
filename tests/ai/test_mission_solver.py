@@ -209,7 +209,6 @@ class TestTeamBuilderMissionIntegration:
 
         rec, _ = builder.select_best_team_for_boss(
             candidate_pool=pool,
-            generate_tactics=False,
             mission_batch=batch,
         )
         assert rec.mission_summary is not None

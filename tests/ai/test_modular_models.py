@@ -504,7 +504,6 @@ class TestSchemaSerializationImmutability:
         assert "dokkan_eza_link_farmer.ai.card_models" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.models" not in hidden_imports
         assert "dokkan_eza_link_farmer.ai.synergy" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.llm_advisor" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.solver" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.solver_scoring" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.skill_parser" in hidden_imports

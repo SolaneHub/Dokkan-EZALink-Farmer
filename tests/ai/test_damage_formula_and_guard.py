@@ -6,12 +6,7 @@ from __future__ import annotations
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    build_advisor_messages,
-    build_advisor_payload,
-)
 from dokkan_eza_link_farmer.ai.solver import (
-    CandidateEvaluation,
     DokkanConstraintSolver,
 )
 
@@ -176,63 +171,6 @@ class TestAdvisorPayloadAndPromptIntegration:
         assert "God Tank" in ev.defensive_tier
         assert ev.estimated_damage_taken is not None
         assert ev.estimated_damage_taken < 600_000
-
-    def test_advisor_payload_structure_includes_guard_and_damage_fields(self) -> None:
-        card = DokkanCard(
-            id=201,
-            name="Test Tank",
-            element=2,
-            category_ids=[1],
-            passive_skill="Guards all attacks; reduces damage received by 50%",
-        )
-        ev = CandidateEvaluation(
-            card=card,
-            score=90.0,
-            lead_boost_pct=170.0,
-            base_slot1_viable=True,
-            guard_type="passive_guard",
-            defensive_tier="God Tank (Passive Guard + 50% DR)",
-            estimated_damage_taken=450_000,
-        )
-        stage = BossStage(
-            stage_id=2,
-            event_id=2,
-            event_name="Event",
-            stage_name="Stage",
-            phases=[BossPhase(phase_index=1, element=0, element_name="AGL")],
-        )
-
-        payload = build_advisor_payload(
-            boss_stage=stage,
-            current_team=[card],
-            top_candidates=[ev],
-        )
-
-        cand_json = payload["top_5_candidates"][0]
-        assert cand_json["guard_type"] == "passive_guard"
-        assert "God Tank" in cand_json["defensive_tier"]
-        assert cand_json["estimated_sa_damage_taken"] == 450_000
-        assert cand_json["dr_percent"] == 50
-
-    def test_advisor_messages_include_damage_formula_instructions(self) -> None:
-        card = DokkanCard(id=301, name="Test Card", element=0, category_ids=[1])
-        stage = BossStage(
-            stage_id=3,
-            event_id=3,
-            event_name="Event",
-            stage_name="Stage",
-            phases=[BossPhase(phase_index=1, element=0, element_name="AGL")],
-        )
-        payload = build_advisor_payload(stage, [card], [])
-
-        messages = build_advisor_messages(stage, [card], payload)
-        system_content = messages[0]["content"]
-
-        assert "CRITICAL DOKKAN DAMAGE FORMULA" in system_content
-        assert "Enemy ATK * Variance * Type Modifier" in system_content
-        assert "Naked Guard" in system_content
-        assert "Natural Guard" in system_content
-        assert "has_slot_1_only_guard" in system_content
 
 
 class TestSlot1RestrictedDefenseAndSupremeKai:
