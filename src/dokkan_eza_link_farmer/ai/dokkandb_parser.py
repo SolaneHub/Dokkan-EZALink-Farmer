@@ -415,4 +415,105 @@ def parse_card_from_dokkandb(
         return cls(**common_kwargs)
 
 
-__all__ = ["infer_eza_seza_flags", "parse_card_from_dokkandb"]
+def parse_category_leader(item: dict[str, Any], category_id: int) -> dict[str, Any]:
+    """Parses leader skill efficacy and stat boosts for a specific category from a category leader item."""
+    card_id = int(item.get("id", 0))
+    name = str(item.get("name", ""))
+
+    base_boost = 0.0
+    extra_boost = 0.0
+    hp_stat = 0.0
+    ki = 0
+    is_main = False
+    is_extra = False
+
+    leader_skills = item.get("leader_skills", []) or []
+    for ls in leader_skills:
+        if not isinstance(ls, dict):
+            continue
+        sub_targets = ls.get("sub_target_types", []) or []
+        cat_match = any(
+            isinstance(st, dict) and int(st.get("target_value", -1)) == int(category_id)
+            for st in sub_targets
+        )
+        if not cat_match:
+            continue
+
+        eff_type = ls.get("efficacy_type")
+        eff_vals_raw = ls.get("efficacy_values")
+        parsed: list[Any] = []
+        if isinstance(eff_vals_raw, str):
+            try:
+                parsed = json.loads(eff_vals_raw)
+                if isinstance(parsed, str):
+                    parsed = json.loads(parsed)
+            except Exception:
+                parsed = []
+        elif isinstance(eff_vals_raw, list):
+            parsed = eff_vals_raw
+
+        parsed_vals: Any = parsed
+        if not isinstance(parsed_vals, list) or not parsed_vals:
+            continue
+        parsed = parsed_vals
+
+        try:
+            if eff_type == 82:
+                if len(parsed) >= 2:
+                    flag = int(parsed[0])
+                    val = float(parsed[1])
+                    if flag == 31:
+                        base_boost = max(base_boost, val)
+                        hp_stat = max(hp_stat, val)
+                        is_main = True
+                    elif flag == 64:
+                        extra_boost = max(extra_boost, val)
+                        is_extra = True
+            elif eff_type == 104:
+                if len(parsed) >= 2:
+                    hp_val = float(parsed[0])
+                    atk_def_val = float(parsed[1])
+                    base_boost = max(base_boost, atk_def_val)
+                    hp_stat = max(hp_stat, hp_val)
+                    is_main = True
+            elif eff_type in (5, 83):
+                if eff_type == 5 and len(parsed) >= 1:
+                    ki = max(ki, int(parsed[0]))
+                elif eff_type == 83 and len(parsed) >= 2:
+                    ki = max(ki, int(parsed[1]))
+        except (ValueError, TypeError):
+            continue
+
+    return {
+        "card_id": card_id,
+        "name": name,
+        "base_boost_pct": float(base_boost),
+        "extra_boost_pct": float(extra_boost),
+        "total_boost_pct": float(base_boost + extra_boost),
+        "hp_stat_pct": float(hp_stat),
+        "ki": int(ki),
+        "is_main_leader": bool(is_main),
+        "is_extra_leader": bool(is_extra),
+    }
+
+
+def build_category_leaders_map(
+    raw_leaders: list[Any], category_id: int
+) -> dict[int, dict[str, Any]]:
+    """Builds a card_id-indexed dictionary of parsed leader stats for a category."""
+    result: dict[int, dict[str, Any]] = {}
+    for item in raw_leaders:
+        if isinstance(item, dict) and "id" in item:
+            parsed = parse_category_leader(item, category_id)
+            cid = parsed["card_id"]
+            if cid > 0:
+                result[cid] = parsed
+    return result
+
+
+__all__ = [
+    "build_category_leaders_map",
+    "infer_eza_seza_flags",
+    "parse_card_from_dokkandb",
+    "parse_category_leader",
+]

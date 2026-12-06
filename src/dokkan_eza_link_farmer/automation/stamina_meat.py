@@ -19,7 +19,7 @@ AGED_MEAT_STA_VALUES: dict[str, int] = {
 MEAT_SIZES: tuple[str, str, str] = ("S", "M", "L")
 
 
-@dataclass
+@dataclass(slots=True)
 class MeatItemDetection:
     """Detected Aged Meat option on the Restore STA / Aged Meat selection modal."""
 
@@ -29,7 +29,7 @@ class MeatItemDetection:
     row_y: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class RestoreStaInspection:
     """Result of inspecting any Restore STA / Aged Meat modal via templates and OCR."""
 

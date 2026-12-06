@@ -882,101 +882,6 @@ class DokkanDBClient:
             or []
         )
 
-    def parse_category_leader(self, item: dict[str, Any], category_id: int) -> dict[str, Any]:
-        """Parses leader skill efficacy and stat boosts for a specific category from a category leader item."""
-        card_id = int(item.get("id", 0))
-        name = str(item.get("name", ""))
-
-        base_boost = 0.0
-        extra_boost = 0.0
-        hp_stat = 0.0
-        ki = 0
-        is_main = False
-        is_extra = False
-
-        leader_skills = item.get("leader_skills", []) or []
-        for ls in leader_skills:
-            if not isinstance(ls, dict):
-                continue
-            sub_targets = ls.get("sub_target_types", []) or []
-            cat_match = any(
-                isinstance(st, dict) and int(st.get("target_value", -1)) == int(category_id)
-                for st in sub_targets
-            )
-            if not cat_match:
-                continue
-
-            eff_type = ls.get("efficacy_type")
-            eff_vals_raw = ls.get("efficacy_values")
-            parsed: list[Any] = []
-            if isinstance(eff_vals_raw, str):
-                try:
-                    parsed = json.loads(eff_vals_raw)
-                    if isinstance(parsed, str):
-                        parsed = json.loads(parsed)
-                except Exception:
-                    parsed = []
-            elif isinstance(eff_vals_raw, list):
-                parsed = eff_vals_raw
-
-            parsed_vals: Any = parsed
-            if not isinstance(parsed_vals, list) or not parsed_vals:
-                continue
-            parsed = parsed_vals
-
-            try:
-                if eff_type == 82:
-                    if len(parsed) >= 2:
-                        flag = int(parsed[0])
-                        val = float(parsed[1])
-                        if flag == 31:
-                            base_boost = max(base_boost, val)
-                            hp_stat = max(hp_stat, val)
-                            is_main = True
-                        elif flag == 64:
-                            extra_boost = max(extra_boost, val)
-                            is_extra = True
-                elif eff_type == 104:
-                    if len(parsed) >= 2:
-                        hp_val = float(parsed[0])
-                        atk_def_val = float(parsed[1])
-                        base_boost = max(base_boost, atk_def_val)
-                        hp_stat = max(hp_stat, hp_val)
-                        is_main = True
-                elif eff_type in (5, 83):
-                    if eff_type == 5 and len(parsed) >= 1:
-                        ki = max(ki, int(parsed[0]))
-                    elif eff_type == 83 and len(parsed) >= 2:
-                        ki = max(ki, int(parsed[1]))
-            except (ValueError, TypeError):
-                continue
-
-        return {
-            "card_id": card_id,
-            "name": name,
-            "base_boost_pct": float(base_boost),
-            "extra_boost_pct": float(extra_boost),
-            "total_boost_pct": float(base_boost + extra_boost),
-            "hp_stat_pct": float(hp_stat),
-            "ki": int(ki),
-            "is_main_leader": bool(is_main),
-            "is_extra_leader": bool(is_extra),
-        }
-
-    def get_category_leaders_map(
-        self, category_id: int, region: str = "glb"
-    ) -> dict[int, dict[str, Any]]:
-        """Retrieves leaders for a category as a card_id-indexed dictionary with parsed leader stats."""
-        raw_leaders: list[Any] = self.get_category_leaders(category_id, region=region)
-        result: dict[int, dict[str, Any]] = {}
-        for item in raw_leaders:
-            if isinstance(item, dict) and "id" in item:
-                parsed = self.parse_category_leader(item, category_id)
-                cid = parsed["card_id"]
-                if cid > 0:
-                    result[cid] = parsed
-        return result
-
     def get_leader_200_catalog(
         self, region: str = "glb", force_refresh: bool = False
     ) -> list[dict[str, Any]]:
@@ -1341,24 +1246,6 @@ class DokkanDBClient:
                 if len(results) >= limit:
                     break
         return results
-
-    def get_user_box_card_ids(self) -> list[int]:
-        """Reads player-owned card IDs from schema v3 user_box.json if available."""
-        box_path = AppPaths.get_user_box_path()
-        if not os.path.exists(box_path):
-            return []
-        try:
-            with open(box_path, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict) or data.get("schema_version") != 3:
-                return []
-            cards = data.get("cards")
-            if not isinstance(cards, list):
-                return []
-            return [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
-        except (OSError, ValueError, TypeError) as e:
-            logger.warning("Error reading user box file %s: %s", box_path, e)
-            return []
 
     def get_challenge_missions(
         self,

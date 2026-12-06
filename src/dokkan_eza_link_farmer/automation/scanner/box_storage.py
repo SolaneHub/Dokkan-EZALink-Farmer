@@ -49,6 +49,20 @@ def load_user_box_data(path: str | None = None) -> dict[str, Any]:
     return data
 
 
+def get_user_box_card_ids(path: str | None = None) -> list[int]:
+    """Reads player-owned card IDs from schema v3 user_box.json if available."""
+    target_path = resolve_box_path(path)
+    if not os.path.exists(target_path):
+        return []
+    try:
+        data = load_user_box_data(target_path)
+        cards = data.get("cards", [])
+        return [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
+    except (OSError, ValueError, TypeError) as e:
+        logger.warning("Error reading user box file %s: %s", target_path, e)
+        return []
+
+
 def load_existing_box(output_file: str | None = None) -> dict[int, dict[str, Any]]:
     """Loads previously scanned cards (schema_version == 3) so scans are resumable."""
     target_path = resolve_box_path(output_file)
@@ -142,6 +156,7 @@ def save_box(
 
 
 __all__ = [
+    "get_user_box_card_ids",
     "load_existing_box",
     "load_user_box_data",
     "resolve_box_path",

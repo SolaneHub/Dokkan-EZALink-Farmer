@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
-@dataclass
+@dataclass(slots=True)
 class ScanSessionContext:
     """Explicit typed state container for an active card scanning session.
 
