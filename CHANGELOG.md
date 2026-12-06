@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.2.0] - 2026-12-06
+
+### Architecture, Module Decomposition & Unified Schema v3
+- **God-Module Decomposition (`ai.defense_profile`, `integrations.dokkandb_cache`, `ui.wizards_farming`, `ui.wizards_challenge`)**: extracted `DefenseProfile`/`TeamConditionalBuff` from `ai.card_models`, `DokkanDBCache` from `integrations.dokkandb_client`, and farming/challenge wizards from `ui.wizards` with backward-compatible re-exports.
+- **Unified Schema v3 & Layer Isolation (`core.system_tools`, `ai.ownership_store`, `ai.support_catalog`, `automation.vision`, `automation.tasks.link_level_farm`)**: added centralized `CURRENT_SCHEMA_VERSION = 3` and `validate_schema_version`, migrated `OwnershipStore` to `schema_version: 3` with `atomic_write_json`, removed unused HTTP fetching from `ai.support_catalog`, and delegated `cv2.imread` in `LinkLevelFarmTask` to `Vision.load_image`.
+
+### Packaging, Invariants & Testing
+- **CI Invariants & Packaging (`tests/ci/test_architectural_invariants.py`, `build_exe.py`, `tools/bench_vision.py`, `ARCHITECTURE.md`)**: enforced strict HTTP-free `ai/`, `cv2`-free `automation/tasks/`, and a 1,000-LOC god-module gate with legacy ceilings; switched PyInstaller packaging to `--collect-submodules dokkan_eza_link_farmer` and added `BATTLE_SCREEN` to the Vision latency benchmark.
+- **Test Alignment (`tests/`)**: updated AI, core, endgame, harness, and UI suites for the split modules, unified `schema_version: 3`, `FakeVision.load_image`, and non-mocked CLI/wizard flows.
+
 ## [v3.1.0] - 2026-12-06
 
 ### Architecture, Resilience & Atomic Persistence
