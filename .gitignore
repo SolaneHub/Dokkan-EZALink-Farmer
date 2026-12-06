@@ -14,6 +14,7 @@ __pycache__/
 # Testing & Linters Cache
 .pytest_cache/
 .ruff_cache/
+.pyright/
 .coverage
 
 # Build & Standalone Distribution Artifacts
@@ -25,7 +26,6 @@ dist/
 .idea/
 .vscode/*
 !.vscode/settings.json
-!.vscode/extensions.json
 *.swp
 *.swo
 *~
@@ -51,6 +51,7 @@ cache/
 *.json.bak
 
 # Internal Agent Teamwork
+.ai/
 .agents/
 
 # API Dumps & Temporary Query Fixtures
