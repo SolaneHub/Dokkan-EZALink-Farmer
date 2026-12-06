@@ -33,9 +33,9 @@ from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetecto
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.models import DokkanCard
-    from dokkan_eza_link_farmer.automation.vision import Vision
-    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def get_card_thumb_id(card: DokkanCard) -> str:
     return str(cid)[:-1] + "0"
 
 
-def open_filter_menu(adb: ADBClient, vision: Vision, w: int, h: int) -> bool:
+def open_filter_menu(adb: ADBProtocol, vision: VisionProtocol, w: int, h: int) -> bool:
     """Opens the Filter / Sort modal in Dokkan Battle Character Box.
 
     Checks if filter modal is already open; if not, checks tag_filter_on or taps
@@ -123,8 +123,8 @@ def open_filter_menu(adb: ADBClient, vision: Vision, w: int, h: int) -> bool:
 
 
 def apply_surgical_filter(
-    adb: ADBClient,
-    vision: Vision,
+    adb: ADBProtocol,
+    vision: VisionProtocol,
     card: DokkanCard,
     w: int,
     h: int,
@@ -288,8 +288,8 @@ def _prepare_thumb_template(thumb_path: str) -> np.ndarray | None:
 
 
 def find_card_on_screen(
-    adb: ADBClient,
-    vision: Vision,
+    adb: ADBProtocol,
+    vision: VisionProtocol,
     card: DokkanCard,
     thumbs_dir: str | None = None,
     max_swipes: int = 2,
@@ -416,8 +416,8 @@ def find_card_on_screen(
 
 
 def apply_team_in_game(
-    adb: ADBClient | None,
-    vision: Vision | None,
+    adb: ADBProtocol | None,
+    vision: VisionProtocol | None,
     detector: StateDetector | None,
     team_cards: list[DokkanCard],
     user_box_path: str | None = None,
@@ -477,7 +477,7 @@ def apply_team_in_game(
     # Real ADB or Mock ADB execution flow
     if adb is None or vision is None or detector is None:
         raise ValueError(
-            "apply_team_in_game requires ADBClient, Vision, and StateDetector unless dry_run=True."
+            "apply_team_in_game requires ADBProtocol, VisionProtocol, and StateDetector unless dry_run=True."
         )
 
     try:

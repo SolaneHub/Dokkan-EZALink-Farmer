@@ -11,14 +11,8 @@ from dokkan_eza_link_farmer.ai.art_variants import (
 )
 from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
 from dokkan_eza_link_farmer.automation.scanner import (
-    _DEFAULT_IMPORT_CACHE_BOX,
-    CACHE_BOX_PATH,
-    CANONICAL_BOX_PATH,
-    DEFAULT_USER_BOX_PATH,
     ScanSessionContext,
     advance_to_next_card,
-    compute_screen_diff,
-    detect_rainbow_star,
     ensure_detail_page_3,
     extract_banner_text,
     extract_element_badge,
@@ -26,23 +20,18 @@ from dokkan_eza_link_farmer.automation.scanner import (
     extract_potential_and_rainbow,
     is_card_details_screen,
     load_existing_box,
-    match_card_by_text,
     match_card_candidate,
-    normalize_title,
-    preprocess_text_banner,
-    read_card_title_from_screen,
     read_counter_total_cards,
     register_card,
-    resolve_box_path,
     save_box,
     scan_detail_screen,
     scroll_to_top,
     stitch_marquee_text,
-    sync_box_cache,
     verify_and_enforce_filters,
 )
 from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
+from dokkan_eza_link_farmer.automation.vision import SHARED_OCR_CACHE, get_shared_ocr
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
@@ -51,28 +40,13 @@ if TYPE_CHECKING:
 
     import numpy as np
 
-    from dokkan_eza_link_farmer.automation.vision import Vision
-    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+    from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BOX_SCAN_LOG_PATH = AppPaths.get_box_scan_log_path()
-_DEFAULT_IMPORT_LOG_PATH = DEFAULT_BOX_SCAN_LOG_PATH
-_normalize_title = normalize_title
-_ocr_cache: dict[str, Any] = {}
-
-
-def get_shared_ocr() -> Any:
-    """Returns a shared, cached RapidOCR engine instance to prevent thread pool leaks."""
-    if _ocr_cache.get("instance") is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-
-            _ocr_cache["instance"] = RapidOCR()
-            logger.info("RapidOCR engine initialized successfully.")
-        except Exception:
-            logger.exception("Failed to initialize RapidOCR engine")
-    return _ocr_cache.get("instance")
+_ocr_cache = SHARED_OCR_CACHE
 
 
 class BoxScannerTask(BaseTask):
@@ -96,18 +70,10 @@ class BoxScannerTask(BaseTask):
             return int(w * 0.139), int(h * 0.958)
         return int(w * 0.139), int(h * 0.858)
 
-    @staticmethod
-    def _compute_screen_diff(
-        img1: np.ndarray | None,
-        img2: np.ndarray | None,
-        roi: tuple[int, int, int, int] | None = None,
-    ) -> float:
-        return compute_screen_diff(img1, img2, roi=roi)
-
     def __init__(
         self,
-        adb: ADBClient,
-        vision: Vision,
+        adb: ADBProtocol,
+        vision: VisionProtocol,
         config: dict[str, Any],
         dokkandb: DokkanDBClient | None = None,
         syncer: DokkanSyncer | None = None,
@@ -117,6 +83,7 @@ class BoxScannerTask(BaseTask):
         max_cards_to_scan: int | None = None,
         log_file: str | None = None,
         fresh_scan: bool = False,
+        ocr_engine: Any | None = None,
     ) -> None:
         super().__init__(adb, vision, config, on_status, on_run_complete)
         self.fresh_scan = fresh_scan or bool(config.get("fresh_scan", False))
@@ -124,31 +91,15 @@ class BoxScannerTask(BaseTask):
         db_cache = getattr(self.dokkandb, "cache_dir", None)
         syncer_cache = db_cache if isinstance(db_cache, str) else None
         self.syncer = syncer or DokkanSyncer(cache_dir=syncer_cache)
-        self.output_file = (
-            output_file
-            if (output_file is not None and output_file != _DEFAULT_IMPORT_CACHE_BOX)
-            else (
-                DEFAULT_USER_BOX_PATH
-                if DEFAULT_USER_BOX_PATH != _DEFAULT_IMPORT_CACHE_BOX
-                else AppPaths.get_user_box_path()
-            )
-        )
+        self.output_file = output_file if output_file is not None else AppPaths.get_user_box_path()
         self.max_cards_to_scan = max_cards_to_scan
         self.pure_grid_mode = config.get("pure_grid_mode", False)
         self.include_ssr = bool(config.get("include_ssr", False))
-        self.log_file = (
-            log_file
-            if (log_file is not None and log_file != _DEFAULT_IMPORT_LOG_PATH)
-            else (
-                DEFAULT_BOX_SCAN_LOG_PATH
-                if DEFAULT_BOX_SCAN_LOG_PATH != _DEFAULT_IMPORT_LOG_PATH
-                else AppPaths.get_box_scan_log_path()
-            )
-        )
+        self.log_file = log_file if log_file is not None else AppPaths.get_box_scan_log_path()
         self._file_handler: logging.Handler | None = None
         self._setup_file_logger()
 
-        self._ocr = get_shared_ocr()
+        self._ocr = ocr_engine if ocr_engine is not None else get_shared_ocr()
 
         self._catalog: list[dict[str, Any]] = []
         self._subname_index: dict[str, Any] = {}
@@ -274,12 +225,6 @@ class BoxScannerTask(BaseTask):
         return verify_and_enforce_filters(self)
 
     def init_catalog(self) -> None:
-        self._init_catalog()
-
-    def is_card_details_screen(self, screen_img: np.ndarray | None) -> bool:
-        return self._is_card_details_screen(screen_img)
-
-    def _init_catalog(self) -> None:
         self.log("Fetching card database catalog from DokkanDB...")
         if self.syncer:
             try:
@@ -297,16 +242,14 @@ class BoxScannerTask(BaseTask):
             if cands:
                 self._subname_index[norm] = list(cands)
 
-    def _match_card_by_text(self, recognized_text: str) -> dict[str, Any] | None:
-        matcher = CatalogMatcher()
-        matcher.subname_index = {
-            k: list(v) if isinstance(v, (list, set)) else [v]
-            for k, v in self._subname_index.items()
-        }
-        matcher.id_index = self._id_index
-        return matcher.match_card_by_text(recognized_text)
+    def is_card_details_screen(self, screen_img: np.ndarray | None) -> bool:
+        return is_card_details_screen(screen_img, ocr=self._ocr)
 
-    def _match_card_candidate(
+    @property
+    def ocr_engine(self) -> Any:
+        return self._ocr
+
+    def match_card_candidate(
         self,
         recognized_text: str,
         detected_class: str | None = None,
@@ -329,114 +272,30 @@ class BoxScannerTask(BaseTask):
             last_registered_card_id=self._last_registered_card_id,
         )
 
-    def _read_card_title_from_screen(self, screen_img: np.ndarray) -> str | None:
-        return read_card_title_from_screen(
-            screen_img, ocr=self._ocr, crop_y=self.TITLE_CROP_Y, crop_x=self.TITLE_CROP_X
-        )
-
-    def _is_card_details_screen(self, screen_img: np.ndarray | None) -> bool:
-        return is_card_details_screen(screen_img, ocr=self._ocr)
-
-    def _detect_rainbow_star(self, screen_or_crop: np.ndarray) -> bool:
-        return detect_rainbow_star(screen_or_crop)
-
-    def _extract_banner_text(self, screen_img: np.ndarray | None) -> str:
+    def extract_banner_text(self, screen_img: np.ndarray | None) -> str:
         return extract_banner_text(screen_img, ocr=self._ocr)
 
-    def _extract_element_badge(
-        self, screen_img: np.ndarray | None
-    ) -> tuple[str | None, str | None]:
+    def extract_element_badge(self, screen_img: np.ndarray | None) -> tuple[str | None, str | None]:
         return extract_element_badge(screen_img, ocr=self._ocr)
 
-    def _extract_level_and_sa(
+    def extract_level_and_sa(
         self, screen_img: np.ndarray | None, rarity: int = 4
     ) -> tuple[bool, bool, int, int]:
         return extract_level_and_sa(screen_img, ocr=self._ocr, rarity=rarity)
 
-    def _extract_potential_and_rainbow(
+    def extract_potential_and_rainbow(
         self, screen_img: np.ndarray | None, curr_sa: int = 10, max_sa: int = 10
     ) -> tuple[bool, int]:
         return extract_potential_and_rainbow(
             screen_img, ocr=self._ocr, curr_sa=curr_sa, max_sa=max_sa
         )
 
-    @property
-    def ocr_engine(self) -> Any:
-        return self._ocr
-
-    def match_card_candidate(
-        self,
-        recognized_text: str,
-        detected_class: str | None = None,
-        detected_elem: str | None = None,
-        detected_rarity: int | None = None,
-    ) -> tuple[dict[str, Any] | None, float]:
-        return self._match_card_candidate(
-            recognized_text,
-            detected_class=detected_class,
-            detected_elem=detected_elem,
-            detected_rarity=detected_rarity,
-        )
-
-    def extract_banner_text(self, screen_img: np.ndarray | None) -> str:
-        return self._extract_banner_text(screen_img)
-
-    def extract_element_badge(self, screen_img: np.ndarray | None) -> tuple[str | None, str | None]:
-        return self._extract_element_badge(screen_img)
-
-    def extract_level_and_sa(
-        self, screen_img: np.ndarray | None, rarity: int = 4
-    ) -> tuple[bool, bool, int, int]:
-        return self._extract_level_and_sa(screen_img, rarity=rarity)
-
-    def extract_potential_and_rainbow(
-        self, screen_img: np.ndarray | None, curr_sa: int = 10, max_sa: int = 10
-    ) -> tuple[bool, int]:
-        return self._extract_potential_and_rainbow(screen_img, curr_sa=curr_sa, max_sa=max_sa)
-
     @staticmethod
     def stitch_marquee_text(text_f1: str | None, text_f2: str | None) -> str:
         return stitch_marquee_text(text_f1, text_f2)
 
-    @staticmethod
-    def _stitch_marquee_text(text_f1: str | None, text_f2: str | None) -> str:
-        return stitch_marquee_text(text_f1, text_f2)
-
     def scroll_to_top(self) -> None:
         scroll_to_top(self)
-
-    def _advance_to_next_card(
-        self, current_screen: np.ndarray, current_card_id: int | None = None
-    ) -> tuple[np.ndarray, bool]:
-        return advance_to_next_card(self, current_screen, current_card_id=current_card_id)
-
-    def _register_card(
-        self,
-        cand: dict[str, Any] | None,
-        score: float,
-        crop: np.ndarray | None = None,
-        cy: float = 0.0,
-        cx: int = 0,
-        swipe_page: int = 0,
-        grid_slot: int = 0,
-        is_rainbow: bool | None = None,
-        is_eza: bool | None = None,
-        potential_percent: int | None = None,
-    ) -> bool:
-        return register_card(
-            self.session_ctx,
-            cand,
-            score,
-            crop=crop,
-            cy=cy,
-            cx=cx,
-            swipe_page=swipe_page,
-            grid_slot=grid_slot,
-            is_rainbow=is_rainbow,
-            is_eza=is_eza,
-            potential_percent=potential_percent,
-            log_fn=self.log,
-        )
 
     def run(self) -> None:
         """Main automated scanning loop using OCR detail evaluation and swipe progression."""
@@ -459,14 +318,14 @@ class BoxScannerTask(BaseTask):
                 "🚀 Starting Autonomous Character Box Scanner (Detail Evaluator & Swipe Controller)..."
             )
 
-            self._init_catalog()
+            self.init_catalog()
 
             w, h = self.adb.get_screen_size()
             self.log(f"Device resolution: {w}x{h}. Initializing detail scanning pipeline...")
 
             initial_screen = self.adb.screencap()
             total_detected = None
-            if not self._is_card_details_screen(initial_screen):
+            if not self.is_card_details_screen(initial_screen):
                 self.ensure_box_filters()
                 self.scroll_to_top()
                 top_screen = self.adb.screencap()
@@ -481,12 +340,12 @@ class BoxScannerTask(BaseTask):
                 t_open = time.time()
                 current_screen = self.adb.screencap()
                 while (
-                    not self._is_card_details_screen(current_screen) and time.time() - t_open < 3.0
+                    not self.is_card_details_screen(current_screen) and time.time() - t_open < 3.0
                 ):
                     time.sleep(0.4)
                     current_screen = self.adb.screencap()
 
-                if not self._is_card_details_screen(current_screen):
+                if not self.is_card_details_screen(current_screen):
                     self.log("Retrying opening card details...")
                     self.adb.tap(slot1_x, slot1_y, delay_after=2.0)
                     current_screen = self.adb.screencap()
@@ -500,7 +359,7 @@ class BoxScannerTask(BaseTask):
             self.session_ctx.recently_scanned_positions.clear()
             self.session_ctx.last_registered_card_id = None
 
-            if total_detected is None and not self._is_card_details_screen(current_screen):
+            if total_detected is None and not self.is_card_details_screen(current_screen):
                 total_detected = read_counter_total_cards(current_screen, ocr=self._ocr)
                 if total_detected:
                     self.log(f"Detected total cards to scan from counter: {total_detected}")
@@ -526,7 +385,8 @@ class BoxScannerTask(BaseTask):
                     )
                     break
 
-                registered = self._register_card(
+                registered = register_card(
+                    self.session_ctx,
                     cand,
                     score=score,
                     crop=None,
@@ -535,6 +395,7 @@ class BoxScannerTask(BaseTask):
                     is_rainbow=is_rainbow,
                     is_eza=is_eza,
                     potential_percent=pot_pct,
+                    log_fn=self.log,
                 )
                 if registered:
                     if first_scanned_card_id is None and card_id:
@@ -604,33 +465,7 @@ class BoxScannerTask(BaseTask):
 
 
 __all__ = [
-    "CACHE_BOX_PATH",
-    "CANONICAL_BOX_PATH",
     "DEFAULT_BOX_SCAN_LOG_PATH",
-    "DEFAULT_USER_BOX_PATH",
     "BoxScannerTask",
-    "_normalize_title",
-    "advance_to_next_card",
-    "compute_screen_diff",
-    "detect_rainbow_star",
-    "extract_banner_text",
-    "extract_element_badge",
-    "extract_level_and_sa",
-    "extract_potential_and_rainbow",
-    "is_card_details_screen",
-    "load_existing_box",
-    "match_card_by_text",
-    "match_card_candidate",
-    "normalize_title",
-    "preprocess_text_banner",
-    "read_card_title_from_screen",
-    "read_counter_total_cards",
-    "register_card",
-    "resolve_box_path",
-    "save_box",
-    "scan_detail_screen",
-    "scroll_to_top",
-    "stitch_marquee_text",
-    "sync_box_cache",
-    "verify_and_enforce_filters",
+    "get_shared_ocr",
 ]

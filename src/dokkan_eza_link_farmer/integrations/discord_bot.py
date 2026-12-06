@@ -1,4 +1,3 @@
-# pyright: reportMissingImports=false, reportUntypedBaseClass=false, reportUntypedFunctionDecorator=false, reportUnknownParameterType=false
 from __future__ import annotations
 
 import asyncio
@@ -18,7 +17,7 @@ from discord import app_commands
 from discord.ext import commands
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+    from dokkan_eza_link_farmer.core.bot_engine import BotEngineProtocol
 
 from dokkan_eza_link_farmer.core.i18n import get_language, t
 
@@ -26,12 +25,41 @@ from dokkan_eza_link_farmer.core.i18n import get_language, t
 class DiscordBotClient(commands.Bot):
     """Discord Bot controller for Dokkan Battle Automation."""
 
-    def __init__(self, engine: BotEngine) -> None:
+    def __init__(
+        self,
+        engine: BotEngineProtocol,
+        *,
+        sync_commands: bool = True,
+        main_channel: Any | None = None,
+    ) -> None:
         intents = discord.Intents.default()
         super().__init__(command_prefix="!", intents=intents)
         self.engine = engine
-        self._main_channel: discord.abc.Messageable | None = None
+        self._sync_commands = sync_commands
+        self._main_channel: Any | None = main_channel
         self._loop: asyncio.AbstractEventLoop | None = None
+
+    @property
+    def main_channel(self) -> Any | None:
+        return self._main_channel
+
+    @property
+    def event_loop(self) -> asyncio.AbstractEventLoop | None:
+        return self._loop
+
+    @event_loop.setter
+    def event_loop(self, value: asyncio.AbstractEventLoop | None) -> None:
+        self._loop = value
+
+    def on_bot_log(self, msg: str) -> None:
+        self._on_bot_log(msg)
+
+    def on_bot_run(self, curr: int, tot: int) -> None:
+        self._on_bot_run(curr, tot)
+
+    @main_channel.setter
+    def main_channel(self, channel: discord.abc.Messageable | None) -> None:
+        self._main_channel = channel
 
     async def setup_hook(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -41,14 +69,18 @@ class DiscordBotClient(commands.Bot):
         self.engine.register_run_callback(self._on_bot_run)
 
         # Register slash commands
-        await self._register_slash_commands()
-        await self.tree.sync()
+        await self.register_slash_commands()
+        if self._sync_commands:
+            await self.tree.sync()
 
-    def _is_user_allowed(self, user_id: int) -> bool:
+    def is_user_allowed(self, user_id: int) -> bool:
         allowed = self.engine.config.get("discord", {}).get("allowed_user_ids", [])
         if not allowed:
             return True
         return user_id in allowed
+
+    def _is_user_allowed(self, user_id: int) -> bool:
+        return self.is_user_allowed(user_id)
 
     def _on_bot_log(self, msg: str) -> None:
         try:
@@ -102,7 +134,7 @@ class DiscordBotClient(commands.Bot):
                 self._main_channel = channel
                 await channel.send(t("discord.bot_ready"))
 
-    async def _register_slash_commands(self) -> None:
+    async def register_slash_commands(self) -> None:
         @self.tree.command(name="status", description="Shows current status of the bot and device")
         async def cmd_status(interaction: discord.Interaction) -> None:
             if not self._is_user_allowed(interaction.user.id):
@@ -333,7 +365,7 @@ class DiscordBotClient(commands.Bot):
             await interaction.response.send_message(msg)
 
 
-def setup_discord_interactive(engine: BotEngine) -> bool:
+def setup_discord_interactive(engine: BotEngineProtocol) -> bool:
     """Interactively guides the user through setting up Discord bot credentials and saves them to settings.yaml."""
     lang = get_language()
     doc_path = "docs/DISCORD_SETUP.it.md" if lang == "it" else "docs/DISCORD_SETUP.md"
@@ -401,7 +433,7 @@ def setup_discord_interactive(engine: BotEngine) -> bool:
         return True
 
 
-def run_discord_bot(engine: BotEngine) -> None:
+def run_discord_bot(engine: BotEngineProtocol) -> None:
     """Starts the Discord bot client with token from settings."""
     token = (engine.config.get("discord", {}).get("token") or "").strip()
     if not token or token.startswith("YOUR_DISCORD"):

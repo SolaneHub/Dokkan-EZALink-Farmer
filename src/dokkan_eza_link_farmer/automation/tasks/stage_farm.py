@@ -5,9 +5,9 @@ import numpy as np
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision import VisionProtocol
 from dokkan_eza_link_farmer.core.i18n import t
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 
 class StageFarmTask(BaseTask):
@@ -25,8 +25,8 @@ class StageFarmTask(BaseTask):
 
     def __init__(
         self,
-        adb: ADBClient,
-        vision: Vision,
+        adb: ADBProtocol,
+        vision: VisionProtocol,
         config: dict[str, Any],
         runs: int | None = None,
         use_boost: bool | None = None,
@@ -146,7 +146,19 @@ class StageFarmTask(BaseTask):
                 continue
 
             h, w = screen.shape[:2]
-            state, meta = self.detector.detect(screen)
+            state, meta = self.detector.detect(
+                screen,
+                expected_states=(
+                    GameState.BATTLE_SCREEN,
+                    GameState.MAP_SCREEN,
+                    GameState.RESULTS_SCREEN,
+                    GameState.TEAM_CONFIRM,
+                    GameState.STAGE_SELECT,
+                    GameState.FRIEND_SELECT,
+                    GameState.KO_SCREEN,
+                ),
+                prev_state=self.current_state,
+            )
             self.current_state = state
 
             # Check for character box full safety

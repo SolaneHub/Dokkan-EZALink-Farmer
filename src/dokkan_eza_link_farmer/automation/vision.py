@@ -1,27 +1,181 @@
+import contextlib
+import logging
 import os
-from typing import Any, ClassVar
+from collections.abc import Callable, Generator
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import cv2
 import numpy as np
 
 from dokkan_eza_link_farmer.core.system_tools import get_resource_path
 
+logger = logging.getLogger(__name__)
+
+SHARED_OCR_CACHE: dict[str, Any] = {}
+_ocr_cache = SHARED_OCR_CACHE
+
+
+def get_shared_ocr() -> Any:
+    """Returns a single shared, lazy RapidOCR engine instance across the application."""
+    if SHARED_OCR_CACHE.get("instance") is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+
+            SHARED_OCR_CACHE["instance"] = RapidOCR()
+            logger.info("RapidOCR engine initialized successfully.")
+        except Exception:
+            logger.exception("Failed to initialize RapidOCR engine")
+    return SHARED_OCR_CACHE.get("instance")
+
+
+@runtime_checkable
+class VisionProtocol(Protocol):
+    """Structural protocol for Vision implementations and lightweight test fakes."""
+
+    def frame_context(self, screen: np.ndarray) -> Any: ...
+
+    def find_template(
+        self,
+        screen: np.ndarray,
+        template_name: str,
+        threshold: float | None = None,
+        scales: list[float] | None = None,
+    ) -> tuple[int, int, float] | None: ...
+
+    def find_ok_button(
+        self, screen: np.ndarray, threshold: float = 0.80
+    ) -> tuple[int, int, float] | None: ...
+
+    def find_attempt_again_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_any_template(
+        self,
+        screen: np.ndarray,
+        template_names: list[str],
+        threshold: float | None = None,
+    ) -> tuple[str, int, int, float] | None: ...
+
+    def has_auto_controls(self, screen: np.ndarray) -> bool: ...
+
+    def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def load_template(self, template_name: str) -> np.ndarray | None: ...
+
+    def find_all_templates(
+        self,
+        screen: np.ndarray,
+        template_name: str,
+        threshold: float = 0.78,
+        min_distance: int = 80,
+    ) -> list[tuple[int, int, float]]: ...
+
+    def find_banner_on_screen(
+        self,
+        screen: np.ndarray | None,
+        banner_img: np.ndarray | None,
+        threshold: float = 0.72,
+        scales: list[float] | None = None,
+    ) -> tuple[int, int, float] | None: ...
+
+    def is_filter_dialog_open(self, screen: np.ndarray) -> bool: ...
+
+    def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]: ...
+
+    def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]: ...
+
+    def find_stage_saiyan_training(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_deck_remove_all(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_yellow_sort_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def is_filter_released_selected(self, screen: np.ndarray) -> bool: ...
+
+    def is_filter_ur_selected(self, screen: np.ndarray) -> bool: ...
+
+    def is_filter_lr_selected(self, screen: np.ndarray) -> bool: ...
+
+    def get_filter_ur_coords(self, screen: np.ndarray) -> tuple[int, int]: ...
+
+    def get_filter_lr_coords(self, screen: np.ndarray) -> tuple[int, int]: ...
+
+    def find_quest_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_badge_area_39(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_badge_area_35(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_stage_area39_3(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_stage_area35_1(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def find_chapter_6(self, screen: np.ndarray) -> tuple[int, int] | None: ...
+
+    def get_top_box_card_coords(
+        self, screen: np.ndarray, count: int = 6
+    ) -> list[tuple[int, int]]: ...
+
+    def find_first_unselected_card(self, screen: np.ndarray) -> tuple[int, int]: ...
+
 
 class Vision:
     """Handles Computer Vision, template matching, and UI element detection for Dokkan."""
 
+    @staticmethod
+    def load_banner_template(banner_path: str) -> np.ndarray | None:
+        """Loads a banner image from disk as a BGR numpy array."""
+        if not os.path.exists(banner_path):
+            return None
+        img = cv2.imread(banner_path, cv2.IMREAD_UNCHANGED)
+        if img is None:
+            return None
+        if len(img.shape) == 3 and img.shape[2] == 4:
+            return img[:, :, :3]
+        return img
+
     def __init__(
-        self, template_dir: str = "templates/glb", default_threshold: float = 0.78
+        self,
+        template_dir: str = "templates/glb",
+        default_threshold: float = 0.78,
+        template_loader: Callable[[str], np.ndarray | None] | None = None,
     ) -> None:
         self.template_dir = (
             template_dir if os.path.isabs(template_dir) else get_resource_path(template_dir)
         )
         self.default_threshold = default_threshold
+        self._template_loader = template_loader
         self._template_cache: dict[str, np.ndarray | None] = {}
         self._template_small_cache: dict[str, np.ndarray | None] = {}
         self._template_map: dict[str, str] = {}
+        self._active_frame_id: int | None = None
+        self._active_frame_half: np.ndarray | None = None
         os.makedirs(self.template_dir, exist_ok=True)
         self.refresh_template_index()
+
+    @contextlib.contextmanager
+    def frame_context(self, screen: np.ndarray) -> Generator[np.ndarray | None, None, None]:
+        """Precomputes the 0.5x downscaled frame once for all template matches on this screen."""
+        prev_id = self._active_frame_id
+        prev_half = self._active_frame_half
+        s_h, s_w = screen.shape[:2]
+        frame_id = id(screen)
+        if prev_id == frame_id and prev_half is not None:
+            yield prev_half
+            return
+        half: np.ndarray | None = None
+        if s_h >= 240 and s_w >= 400:
+            contiguous = screen if screen.flags.c_contiguous else np.ascontiguousarray(screen)
+            resized = cv2.resize(contiguous, (s_w // 2, s_h // 2), interpolation=cv2.INTER_LINEAR)
+            half = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY) if resized.ndim == 3 else resized
+        self._active_frame_id = frame_id
+        self._active_frame_half = half
+        try:
+            yield half
+        finally:
+            self._active_frame_id = prev_id
+            self._active_frame_half = prev_half
 
     def refresh_template_index(self) -> None:
         """Scans the template directory recursively and maps template names to file paths."""
@@ -60,6 +214,14 @@ class Vision:
                 categories[cat] = img_files
         return categories
 
+    def register_template(self, template_name: str, image: np.ndarray | None) -> None:
+        """Registers an in-memory template image by name, bypassing disk lookup."""
+        norm_key = template_name.replace("\\", "/")
+        self._template_cache[template_name] = image
+        self._template_cache[norm_key] = image
+        self._template_small_cache.pop(template_name, None)
+        self._template_small_cache.pop(norm_key, None)
+
     def load_template(self, template_name: str) -> np.ndarray | None:
         """Loads and caches a template image from disk, supporting nested category subfolders."""
         # Check cache first
@@ -69,6 +231,12 @@ class Vision:
         norm_key = template_name.replace("\\", "/")
         if norm_key in self._template_cache:
             return self._template_cache[norm_key]
+
+        if self._template_loader is not None:
+            img = self._template_loader(template_name)
+            self._template_cache[template_name] = img
+            self._template_cache[norm_key] = img
+            return img
 
         # Look up in indexed mapping
         path = self._template_map.get(norm_key)
@@ -208,11 +376,16 @@ class Vision:
 
         curr_h, curr_w = search_img.shape[:2]
 
-        # 0. Fast downscaled pyramid candidate check on large frames (< 15ms)
+        # 0. Fast downscaled grayscale pyramid candidate check on large frames (< 5ms)
         if curr_h >= 240 and curr_w >= 400 and t_w >= 30 and t_h >= 30:
             if clean_name not in self._template_small_cache:
-                self._template_small_cache[clean_name] = cv2.resize(
+                resized_t = cv2.resize(
                     template, (t_w // 2, t_h // 2), interpolation=cv2.INTER_LINEAR
+                )
+                self._template_small_cache[clean_name] = (
+                    cv2.cvtColor(resized_t, cv2.COLOR_BGR2GRAY)
+                    if resized_t.ndim == 3
+                    else resized_t
                 )
             tmpl_s = self._template_small_cache[clean_name]
             if (
@@ -220,52 +393,77 @@ class Vision:
                 and tmpl_s.shape[0] <= curr_h // 2
                 and tmpl_s.shape[1] <= curr_w // 2
             ):
-                img_s = cv2.resize(
-                    search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
+                cached_half = (
+                    self._active_frame_half if self._active_frame_id == id(screen) else None
                 )
-                res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
-                _, max_s, _, loc_s = cv2.minMaxLoc(res_s)
-                if max_s >= thresh - 0.20:
-                    cand_x = loc_s[0] * 2
-                    cand_y = loc_s[1] * 2
-                    pad = 16
-                    sub_x1 = max(0, cand_x - pad)
-                    sub_y1 = max(0, cand_y - pad)
-                    sub_x2 = min(curr_w, cand_x + t_w + pad)
-                    sub_y2 = min(curr_h, cand_y + t_h + pad)
-                    patch = search_img[sub_y1:sub_y2, sub_x1:sub_x2]
-                    if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
-                        res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
-                        _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
-                        if max_val >= thresh:
-                            center_x = sub_x1 + max_loc[0] + t_w // 2
-                            center_y = sub_y1 + y_offset + max_loc[1] + t_h // 2
-                            return (int(center_x), int(center_y), float(max_val))
-                elif y_offset > 0 and s_h >= 240 and s_w >= 400:
-                    img_s_full = cv2.resize(
-                        screen, (s_w // 2, s_h // 2), interpolation=cv2.INTER_LINEAR
+                if cached_half is not None:
+                    if y_offset > 0:
+                        y1_h = y_offset // 2
+                        y2_h = (y_offset + curr_h) // 2
+                        img_s = cached_half[y1_h:y2_h, :]
+                    else:
+                        img_s = cached_half
+                else:
+                    resized_img = cv2.resize(
+                        search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
                     )
-                    res_s_full = cv2.matchTemplate(img_s_full, tmpl_s, cv2.TM_CCOEFF_NORMED)
-                    _, max_s_full, _, loc_s_full = cv2.minMaxLoc(res_s_full)
-                    if max_s_full >= thresh - 0.20:
-                        cand_x = loc_s_full[0] * 2
-                        cand_y = loc_s_full[1] * 2
+                    img_s = (
+                        cv2.cvtColor(resized_img, cv2.COLOR_BGR2GRAY)
+                        if resized_img.ndim == 3
+                        else resized_img
+                    )
+                if img_s.shape[0] >= tmpl_s.shape[0] and img_s.shape[1] >= tmpl_s.shape[1]:
+                    res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                    _, max_s, _, loc_s = cv2.minMaxLoc(res_s)
+                    if max_s >= thresh - 0.20:
+                        cand_x = loc_s[0] * 2
+                        cand_y = loc_s[1] * 2
                         pad = 16
                         sub_x1 = max(0, cand_x - pad)
                         sub_y1 = max(0, cand_y - pad)
-                        sub_x2 = min(s_w, cand_x + t_w + pad)
-                        sub_y2 = min(s_h, cand_y + t_h + pad)
-                        patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
+                        sub_x2 = min(curr_w, cand_x + t_w + pad)
+                        sub_y2 = min(curr_h, cand_y + t_h + pad)
+                        patch = search_img[sub_y1:sub_y2, sub_x1:sub_x2]
                         if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
                             res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
                             _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
                             if max_val >= thresh:
                                 center_x = sub_x1 + max_loc[0] + t_w // 2
-                                center_y = sub_y1 + max_loc[1] + t_h // 2
+                                center_y = sub_y1 + y_offset + max_loc[1] + t_h // 2
                                 return (int(center_x), int(center_y), float(max_val))
-                    return None
-                else:
-                    return None
+                    elif y_offset > 0 and s_h >= 240 and s_w >= 400:
+                        if cached_half is not None:
+                            img_s_full = cached_half
+                        else:
+                            resized_full = cv2.resize(
+                                screen, (s_w // 2, s_h // 2), interpolation=cv2.INTER_LINEAR
+                            )
+                            img_s_full = (
+                                cv2.cvtColor(resized_full, cv2.COLOR_BGR2GRAY)
+                                if resized_full.ndim == 3
+                                else resized_full
+                            )
+                        res_s_full = cv2.matchTemplate(img_s_full, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                        _, max_s_full, _, loc_s_full = cv2.minMaxLoc(res_s_full)
+                        if max_s_full >= thresh - 0.20:
+                            cand_x = loc_s_full[0] * 2
+                            cand_y = loc_s_full[1] * 2
+                            pad = 16
+                            sub_x1 = max(0, cand_x - pad)
+                            sub_y1 = max(0, cand_y - pad)
+                            sub_x2 = min(s_w, cand_x + t_w + pad)
+                            sub_y2 = min(s_h, cand_y + t_h + pad)
+                            patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
+                            if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
+                                res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
+                                _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
+                                if max_val >= thresh:
+                                    center_x = sub_x1 + max_loc[0] + t_w // 2
+                                    center_y = sub_y1 + max_loc[1] + t_h // 2
+                                    return (int(center_x), int(center_y), float(max_val))
+                        return None
+                    else:
+                        return None
 
         # 1. Check 1.0 scale first for instant matching on native resolution
         if t_w <= curr_w and t_h <= curr_h:

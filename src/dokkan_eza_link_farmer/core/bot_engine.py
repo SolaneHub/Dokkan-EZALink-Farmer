@@ -4,16 +4,17 @@ import contextlib
 import os
 import sys
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import cv2
 import yaml
 
-from dokkan_eza_link_farmer.ai import AIConfig, DokkanAIClient, TeamBuilder
+from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
-from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
 from dokkan_eza_link_farmer.automation.tasks.eza_farm import EZAFarmTask
 from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
@@ -29,23 +30,147 @@ if TYPE_CHECKING:
     import numpy as np
 
 
+@runtime_checkable
+class BotEngineProtocol(Protocol):
+    """Structural protocol for BotEngine consumed by CLI, wizards, Discord bot, and test fakes."""
+
+    config: dict[str, Any]
+    adb: Any
+    dokkandb: Any
+    team_builder: Any
+    ai_config: AIConfig
+    ai_client: DokkanAIClient
+
+    def save_config(self) -> None: ...
+
+    def register_log_callback(self, cb: Callable[[str], None]) -> None: ...
+
+    def register_run_callback(self, cb: Callable[[int, int], None]) -> None: ...
+
+    def connect(self, serial: str | None = None) -> str: ...
+
+    def list_devices(self) -> list[dict[str, Any]]: ...
+
+    def diagnose_environment(self) -> dict[str, Any]: ...
+
+    def start_scrcpy(self) -> bool: ...
+
+    def stop_scrcpy(self) -> None: ...
+
+    def get_screenshot(self) -> np.ndarray: ...
+
+    def save_screenshot_to_file(self, output_path: str) -> str: ...
+
+    def inspect_current_state(self) -> GameState: ...
+
+    def is_task_running(self) -> bool: ...
+
+    def get_status_summary(self) -> dict[str, Any]: ...
+
+    def start_eza_farm(
+        self, target_level: int = 999, target_eza: dict[str, Any] | None = None
+    ) -> bool: ...
+
+    def start_link_level_farm(
+        self,
+        runs: int | None = None,
+        target_event: dict[str, Any] | None = None,
+        use_boost: bool | None = None,
+        use_meat: bool | None = None,
+        filter_ur: bool = False,
+        filter_lr: bool = False,
+        target_stage: str | None = None,
+        stage_name: str | None = None,
+    ) -> bool: ...
+
+    def start_stage_farm(
+        self,
+        runs: int | None = None,
+        use_boost: bool | None = None,
+        use_meat: bool | None = None,
+        preferred_difficulty: str | None = None,
+    ) -> bool: ...
+
+    def start_box_scanner(
+        self,
+        output_file: str | None = None,
+        max_cards_to_scan: int | None = None,
+        log_file: str | None = None,
+        fresh_scan: bool = False,
+    ) -> bool: ...
+
+    def start_ai_endgame(
+        self,
+        stage_identifier: int | str | Any = 10101,
+        max_attempts: int | None = None,
+        dry_run: bool = False,
+        force_solve: bool = False,
+        mission_batch: Any | None = None,
+        enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
+        mission_batches: list[Any] | None = None,
+        auto_bundle_missions: bool = False,
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
+    ) -> bool: ...
+
+    def run_ai_endgame_sync(
+        self,
+        stage_identifier: int | str | Any = 10101,
+        max_attempts: int | None = None,
+        dry_run: bool = False,
+        force_solve: bool = False,
+        mission_batch: Any | None = None,
+        enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
+        mission_batches: list[Any] | None = None,
+        auto_bundle_missions: bool = False,
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
+    ) -> Any: ...
+
+    def stop_task(self) -> None: ...
+
+    def pause_task(self) -> None: ...
+
+    def resume_task(self) -> None: ...
+
+
 class EndgameRunnerTask(BaseTask):
     """Automation task wrapper executing an EndgameRunner instance in background."""
 
     def __init__(self, runner: Any, engine: BotEngine) -> None:
         super().__init__(engine.adb, engine.vision, engine.config, engine.emit_log, engine.emit_run)
         self.runner = runner
+        self.runs_target = getattr(runner, "max_attempts", 0)
 
     def run(self) -> None:
         self.is_running = True
         try:
             self.runner.run()
         finally:
+            self.runs_completed = getattr(self.runner, "current_attempt", self.runs_completed)
             self.is_running = False
 
     def stop(self) -> None:
         self.runner.stop()
         super().stop()
+
+    def pause(self) -> None:
+        if hasattr(self.runner, "pause"):
+            self.runner.pause()
+        super().pause()
+
+    def resume(self) -> None:
+        if hasattr(self.runner, "resume"):
+            self.runner.resume()
+        super().resume()
 
 
 class BotEngine:
@@ -70,9 +195,7 @@ class BotEngine:
         self.dokkandb = DokkanDBClient()
 
         # Initialize AI components (Qwen / DeepSeek-R1)
-        self.ai_config = AIConfig.from_dict(
-            self.config.get("ai_teambuilder") or self.config.get("ai")
-        )
+        self.ai_config = AIConfig.from_dict(self.config.get("ai"))
         self.ai_client = DokkanAIClient(self.ai_config)
         self.team_builder = TeamBuilder(dokkandb=self.dokkandb, ai_client=self.ai_client)
 
@@ -260,40 +383,6 @@ class BotEngine:
         self._start_task_thread()
         return True
 
-    def start_challenge_farm(
-        self,
-        target_event: dict[str, Any],
-        stage_num: int = 1,
-        stage_id: int | None = None,
-        stage_name: str | None = None,
-        max_retries_per_batch: int = 5,
-        preferred_difficulty: str | None = None,
-        difficulty: int | None = None,
-    ) -> bool:
-        """Starts autonomous Challenge & Mission solver task."""
-        if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
-            return False
-
-        self.current_task = ChallengeTask(
-            self.adb,
-            self.vision,
-            self.config,
-            dokkandb=self.dokkandb,
-            ai_client=self.ai_client,
-            target_event=target_event,
-            stage_num=stage_num,
-            stage_id=stage_id,
-            stage_name=stage_name,
-            max_retries_per_batch=max_retries_per_batch,
-            preferred_difficulty=preferred_difficulty,
-            difficulty=difficulty,
-            on_status=self.emit_log,
-            on_run_complete=self.emit_run,
-        )
-        self._start_task_thread()
-        return True
-
     def start_box_scanner(
         self,
         output_file: str | None = None,
@@ -325,42 +414,43 @@ class BotEngine:
         self._start_task_thread()
         return True
 
-    def start_ai_endgame(
+    def _create_endgame_runner(
         self,
         stage_identifier: int | str | Any = 10101,
         max_attempts: int | None = None,
         dry_run: bool = False,
         force_solve: bool = False,
         mission_batch: Any | None = None,
+        mission_batches: list[Any] | None = None,
+        auto_bundle_missions: bool = False,
         enable_telemetry: bool = False,
         use_ai_advisor: bool = False,
         generate_tactics: bool = False,
-    ) -> bool:
-        """Starts autonomous AI Endgame Trial & Error runner task in background."""
-        if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
-            return False
-
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
+    ) -> Any:
         from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
         from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
-        from dokkan_eza_link_farmer.ai.models import BossStage
 
-        try:
-            target_stage = (
-                stage_identifier
-                if isinstance(stage_identifier, BossStage)
-                else resolve_stage_input(stage_identifier, dokkandb=self.dokkandb)
+        diff_arg = difficulty if difficulty is not None else preferred_difficulty
+        target_stage = (
+            stage_identifier
+            if isinstance(stage_identifier, BossStage)
+            else resolve_stage_input(
+                stage_identifier,
+                dokkandb=self.dokkandb,
+                difficulty=diff_arg,
             )
-        except Exception as e:
-            self.emit_log(f"Stage '{stage_identifier}' not found in cache or DokkanDB: {e}")
-            return False
-
+        )
         attempts = (
             max_attempts
-            or self.config.get("ai_teambuilder", {}).get("max_attempts")
+            or self.config.get("ai", {}).get("max_attempts")
             or getattr(self.ai_config, "max_attempts", 10)
         )
-        runner = EndgameRunner(
+        return EndgameRunner(
             adb=self.adb,
             vision=self.vision,
             detector=self.detector,
@@ -372,12 +462,62 @@ class BotEngine:
             dry_run=dry_run,
             force_solve=force_solve,
             mission_batch=mission_batch,
+            mission_batches=mission_batches,
+            auto_bundle_missions=auto_bundle_missions,
             enable_telemetry=enable_telemetry,
             use_ai_advisor=use_ai_advisor,
             generate_tactics=generate_tactics,
+            target_event=target_event,
+            stage_num=stage_num,
+            preferred_difficulty=preferred_difficulty,
+            difficulty=difficulty,
+            config=self.config,
             on_status=self.emit_log,
             on_run_complete=self.emit_run,
         )
+
+    def start_ai_endgame(
+        self,
+        stage_identifier: int | str | Any = 10101,
+        max_attempts: int | None = None,
+        dry_run: bool = False,
+        force_solve: bool = False,
+        mission_batch: Any | None = None,
+        enable_telemetry: bool = False,
+        use_ai_advisor: bool = False,
+        generate_tactics: bool = False,
+        mission_batches: list[Any] | None = None,
+        auto_bundle_missions: bool = False,
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
+    ) -> bool:
+        """Starts autonomous AI Endgame & Challenge Trial & Error runner task in background."""
+        if self.is_task_running():
+            self.emit_log(t("tasks.task_already_running"))
+            return False
+
+        try:
+            runner = self._create_endgame_runner(
+                stage_identifier=stage_identifier,
+                max_attempts=max_attempts,
+                dry_run=dry_run,
+                force_solve=force_solve,
+                mission_batch=mission_batch,
+                mission_batches=mission_batches,
+                auto_bundle_missions=auto_bundle_missions,
+                enable_telemetry=enable_telemetry,
+                use_ai_advisor=use_ai_advisor,
+                generate_tactics=generate_tactics,
+                target_event=target_event,
+                stage_num=stage_num,
+                preferred_difficulty=preferred_difficulty,
+                difficulty=difficulty,
+            )
+        except Exception as e:
+            self.emit_log(f"Stage '{stage_identifier}' not found in cache or DokkanDB: {e}")
+            return False
 
         self.current_task = EndgameRunnerTask(runner, self)
         self._start_task_thread()
@@ -396,39 +536,29 @@ class BotEngine:
         enable_telemetry: bool = False,
         use_ai_advisor: bool = False,
         generate_tactics: bool = False,
+        mission_batches: list[Any] | None = None,
+        auto_bundle_missions: bool = False,
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
     ) -> Any:
-        """Runs AI Endgame Trial & Error synchronously (for direct CLI execution)."""
-        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
-        from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
-        from dokkan_eza_link_farmer.ai.models import BossStage
-
-        target_stage = (
-            stage_identifier
-            if isinstance(stage_identifier, BossStage)
-            else resolve_stage_input(stage_identifier, dokkandb=self.dokkandb)
-        )
-        attempts = (
-            max_attempts
-            or self.config.get("ai_teambuilder", {}).get("max_attempts")
-            or getattr(self.ai_config, "max_attempts", 10)
-        )
-        runner = EndgameRunner(
-            adb=self.adb,
-            vision=self.vision,
-            detector=self.detector,
-            dokkandb=self.dokkandb,
-            ai_client=self.ai_client,
-            team_builder=self.team_builder,
-            boss_stage=target_stage,
-            max_attempts=attempts,
+        """Runs AI Endgame & Challenge Trial & Error synchronously (for direct CLI execution)."""
+        runner = self._create_endgame_runner(
+            stage_identifier=stage_identifier,
+            max_attempts=max_attempts,
             dry_run=dry_run,
             force_solve=force_solve,
             mission_batch=mission_batch,
+            mission_batches=mission_batches,
+            auto_bundle_missions=auto_bundle_missions,
             enable_telemetry=enable_telemetry,
             use_ai_advisor=use_ai_advisor,
             generate_tactics=generate_tactics,
-            on_status=self.emit_log,
-            on_run_complete=self.emit_run,
+            target_event=target_event,
+            stage_num=stage_num,
+            preferred_difficulty=preferred_difficulty,
+            difficulty=difficulty,
         )
         return runner.run()
 

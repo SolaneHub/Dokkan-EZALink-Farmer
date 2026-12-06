@@ -106,16 +106,13 @@ def register_card(
             {
                 "id": cid,
                 "name": cname,
-                "title": csub,
                 "subname": csub,
                 "rarity": rarity,
                 "element": elem,
-                "rainbow": is_rainbow,
                 "is_rainbow": is_rainbow,
                 "is_eza": is_eza,
                 "is_seza": is_seza,
                 "potential_percent": potential_percent,
-                "hidden_potential": potential_percent,
                 "canonical_id": get_canonical_card_id(cid),
                 "is_art_variant": is_art_variant(cid),
                 "copies": 1,
@@ -170,13 +167,7 @@ def register_card(
             snapped_pct = snap_potential_percentage(int(raw_potential))
             if snapped_pct > ctx.scanned_cards[cid].get("potential_percent", 0):
                 ctx.scanned_cards[cid]["potential_percent"] = snapped_pct
-                ctx.scanned_cards[cid]["hidden_potential"] = snapped_pct
-                if snapped_pct == 100:
-                    ctx.scanned_cards[cid]["rainbow"] = True
-                    ctx.scanned_cards[cid]["is_rainbow"] = True
-                else:
-                    ctx.scanned_cards[cid]["rainbow"] = is_rainbow
-                    ctx.scanned_cards[cid]["is_rainbow"] = is_rainbow
+                ctx.scanned_cards[cid]["is_rainbow"] = snapped_pct == 100 or bool(is_rainbow)
         ctx.last_registered_card_id = cid
         ctx.recently_scanned_positions[cid] = (cy, cx)
         log(

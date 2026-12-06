@@ -266,20 +266,24 @@ class CatalogMatcher:
             return None
 
         for norm_sub, cands in self._subname_index.items():
-            card = cands[0] if isinstance(cands, list) and cands else cands  # type: ignore[index]
+            if not cands:
+                continue
+            card = cands[0]
             if norm_query in norm_sub or norm_sub in norm_query:
-                return card  # type: ignore[return-value]
+                return card
 
-        best_card = None
+        best_card: dict[str, Any] | None = None
         best_score = 0.0
         for norm_sub, cands in self._subname_index.items():
-            card = cands[0] if isinstance(cands, list) and cands else cands  # type: ignore[index]
+            if not cands:
+                continue
+            card = cands[0]
             score = difflib.SequenceMatcher(None, norm_query, norm_sub).ratio()
             if score > best_score and score >= 0.68:
                 best_score = score
                 best_card = card
 
-        return best_card  # type: ignore[return-value]
+        return best_card
 
     _normalize_title = staticmethod(normalize_title)
     _index_single_card = index_single_card

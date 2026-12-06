@@ -230,7 +230,7 @@ class AgedMeatPlanner:
 def get_ocr_engine() -> Any:
     """Safely fetches the shared RapidOCR instance without failing if unavailable."""
     try:
-        from dokkan_eza_link_farmer.automation.tasks.box_scanner import get_shared_ocr
+        from dokkan_eza_link_farmer.automation.vision import get_shared_ocr
 
         return get_shared_ocr()
     except Exception:

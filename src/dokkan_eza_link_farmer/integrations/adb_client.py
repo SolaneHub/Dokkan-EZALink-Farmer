@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import cv2
 import numpy as np
@@ -20,6 +20,46 @@ from dokkan_eza_link_farmer.core.system_tools import AppPaths, ToolLocator
 from dokkan_eza_link_farmer.core.updater import sanitize_process_env
 
 logger = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class ADBProtocol(Protocol):
+    """Structural protocol for ADBClient implementations and in-memory test fakes."""
+
+    @property
+    def serial(self) -> str | None: ...
+
+    def is_connected(self) -> bool: ...
+
+    def get_screen_size(self, force_refresh: bool = False) -> tuple[int, int]: ...
+
+    def screencap(self) -> np.ndarray: ...
+
+    def tap(self, x: int, y: int, delay_after: float = 0.5) -> None: ...
+
+    def tap_fast(self, x: int, y: int, delay_after: float = 0.0) -> None: ...
+
+    def tap_burst(self, coords: list[tuple[int, int]], interval_ms: int = 60) -> None: ...
+
+    def tap_ratio(self, rx: float, ry: float, delay_after: float = 0.5) -> None: ...
+
+    def swipe(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int = 300,
+        delay_after: float = 0.5,
+    ) -> None: ...
+
+    def key_back(self) -> None: ...
+
+    def key_home(self) -> None: ...
+
+    def is_app_running(self, package_name: str) -> bool: ...
+
+    def launch_app(self, package_name: str) -> None: ...
 
 
 class ADBClient:
@@ -75,13 +115,16 @@ class ADBClient:
         }
     )
 
-    def _build_cmd(self, args: list[str]) -> list[str]:
+    def build_cmd(self, args: list[str]) -> list[str]:
         cmd = [self.adb_path]
         is_global = bool(args and args[0] in self.GLOBAL_ADB_COMMANDS)
         if self.serial and not is_global:
             cmd.extend(["-s", self.serial])
         cmd.extend(args)
         return cmd
+
+    def _build_cmd(self, args: list[str]) -> list[str]:
+        return self.build_cmd(args)
 
     def run_cmd(self, args: list[str], timeout: int = 15) -> str:
         """Executes an adb command and returns stdout."""
@@ -150,6 +193,10 @@ class ADBClient:
                 json.dump(updated[:5], f, indent=2)
         except Exception as e:
             logger.debug(f"Could not save wireless cache: {e}")
+
+    @staticmethod
+    def parse_mdns_services_output(out: str) -> list[str]:
+        return ADBClient._parse_mdns_services_output(out)
 
     @staticmethod
     def _parse_mdns_services_output(out: str) -> list[str]:

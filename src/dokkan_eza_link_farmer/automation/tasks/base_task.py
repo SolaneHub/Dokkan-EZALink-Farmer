@@ -12,9 +12,9 @@ from dokkan_eza_link_farmer.automation.stamina_meat import (
     inspect_restore_sta_screen,
     parse_confirm_sta_requirements,
 )
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision import VisionProtocol
 from dokkan_eza_link_farmer.core.i18n import t
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 
 class BaseTask:
@@ -22,8 +22,8 @@ class BaseTask:
 
     def __init__(
         self,
-        adb: ADBClient,
-        vision: Vision,
+        adb: ADBProtocol,
+        vision: VisionProtocol,
         config: dict[str, Any],
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
@@ -55,6 +55,27 @@ class BaseTask:
         self._last_sta_current: int | None = None
         self._last_sta_max: int | None = None
 
+    @property
+    def last_sta_required(self) -> int | None:
+        return self._last_sta_required
+
+    @last_sta_required.setter
+    def last_sta_required(self, value: int | None) -> None:
+        self._last_sta_required = value
+
+    @property
+    def last_sta_current(self) -> int | None:
+        return self._last_sta_current
+
+    @property
+    def last_sta_max(self) -> int | None:
+        return self._last_sta_max
+
+    def record_stage_sta_from_row(
+        self, screen: np.ndarray, row_y: int, screen_w: int, screen_h: int
+    ) -> None:
+        self._record_stage_sta_from_row(screen, row_y, screen_w, screen_h)
+
     def _record_stage_sta_from_row(
         self, screen: np.ndarray, row_y: int, screen_w: int, screen_h: int
     ) -> None:
@@ -64,13 +85,13 @@ class BaseTask:
         try:
             import re
 
-            from dokkan_eza_link_farmer.automation.stamina_meat import get_ocr_engine
+            from dokkan_eza_link_farmer.automation.vision import get_shared_ocr
 
             y1 = max(0, row_y - int(screen_h * 0.025))
             y2 = min(screen_h, row_y + int(screen_h * 0.025))
             x1 = int(screen_w * 0.65)
             strip = screen[y1:y2, x1:]
-            ocr_engine = get_ocr_engine()
+            ocr_engine = get_shared_ocr()
             if ocr_engine is None:
                 return
             res, _ = ocr_engine(strip)
@@ -755,7 +776,16 @@ class BaseTask:
                 continue
 
             h, w = screen.shape[:2]
-            state, meta = self.detector.detect(screen)
+            state, meta = self.detector.detect(
+                screen,
+                expected_states=(
+                    GameState.Z_BATTLE_LIST,
+                    GameState.EVENT_SELECT,
+                    GameState.MODE_SELECT,
+                    GameState.HOME_SCREEN,
+                ),
+                prev_state=self.current_state,
+            )
 
             if state == GameState.Z_BATTLE_LIST:
                 self.log(t("tasks.nav.zbattle_list_reached"))

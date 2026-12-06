@@ -6,9 +6,9 @@ import numpy as np
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision import VisionProtocol
 from dokkan_eza_link_farmer.core.i18n import t
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 
 class EZAFarmTask(BaseTask):
@@ -26,8 +26,8 @@ class EZAFarmTask(BaseTask):
 
     def __init__(
         self,
-        adb: ADBClient,
-        vision: Vision,
+        adb: ADBProtocol,
+        vision: VisionProtocol,
         config: dict[str, Any],
         target_level: int = 999,
         target_eza: dict[str, Any] | None = None,
@@ -261,7 +261,18 @@ class EZAFarmTask(BaseTask):
                 continue
 
             h, w = screen.shape[:2]
-            state, meta = self.detector.detect(screen)
+            state, meta = self.detector.detect(
+                screen,
+                expected_states=(
+                    GameState.BATTLE_SCREEN,
+                    GameState.RESULTS_SCREEN,
+                    GameState.EZA_SELECT,
+                    GameState.TEAM_CONFIRM,
+                    GameState.FRIEND_SELECT,
+                    GameState.KO_SCREEN,
+                ),
+                prev_state=self.current_state,
+            )
             self.current_state = state
 
             # 1. EZA Level Select Screen (Challenge Button / Next Level)

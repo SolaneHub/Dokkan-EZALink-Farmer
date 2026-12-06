@@ -6,9 +6,9 @@ import numpy as np
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision import VisionProtocol
 from dokkan_eza_link_farmer.core.i18n import t
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 
@@ -30,8 +30,8 @@ class LinkLevelFarmTask(BaseTask):
 
     def __init__(
         self,
-        adb: ADBClient,
-        vision: Vision,
+        adb: ADBProtocol,
+        vision: VisionProtocol,
         config: dict[str, Any],
         runs: int | None = None,
         target_event: dict[str, Any] | None = None,
@@ -785,7 +785,19 @@ class LinkLevelFarmTask(BaseTask):
                 continue
 
             h, w = screen.shape[:2]
-            state, meta = self.detector.detect(screen)
+            state, meta = self.detector.detect(
+                screen,
+                expected_states=(
+                    GameState.MAP_SCREEN,
+                    GameState.BATTLE_SCREEN,
+                    GameState.RESULTS_SCREEN,
+                    GameState.TEAM_CONFIRM,
+                    GameState.STAGE_SELECT,
+                    GameState.FRIEND_SELECT,
+                    GameState.KO_SCREEN,
+                ),
+                prev_state=self.current_state,
+            )
             self.current_state = state
 
             # 1. Navigation from Home / Mode Select
@@ -827,6 +839,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
+                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -861,6 +874,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
+                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -880,6 +894,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
+                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -914,6 +929,7 @@ class LinkLevelFarmTask(BaseTask):
                     if self.rebuild_team_every_run:
                         self.rebuild_team_from_box(w, h, meta)
                         self._team_prepared_for_run = True
+                        self._needs_team_link_check = False
                         continue
                     if self.auto_swap and (
                         not self.box_filter_initialized or self._needs_team_link_check
@@ -990,6 +1006,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
+                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)
@@ -1023,6 +1040,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     self._needs_team_link_check = True
+                    self._team_prepared_for_run = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
                     self.log(
                         t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display)

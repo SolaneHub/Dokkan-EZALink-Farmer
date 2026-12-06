@@ -5,8 +5,6 @@ Provides core lifecycle management, configuration persistence, single-instance m
 system diagnostics, internationalization, and cryptographic updates.
 """
 
-from typing import TYPE_CHECKING, Any
-
 from dokkan_eza_link_farmer.core.i18n import (
     get_available_languages,
     get_language,
@@ -29,12 +27,8 @@ from dokkan_eza_link_farmer.core.updater import (
     verify_sha256,
 )
 
-if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.core.bot_engine import BotEngine
-
 __all__ = [
     "AppPaths",
-    "BotEngine",
     "SingleInstanceMutex",
     "ToolLocator",
     "check_for_updates",
@@ -50,12 +44,3 @@ __all__ = [
     "t",
     "verify_sha256",
 ]
-
-
-def __getattr__(name: str) -> Any:
-    """Lazy imports to prevent circular initialization cycles when importing submodules."""
-    if name == "BotEngine":
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
-
-        return BotEngine
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -1,20 +1,17 @@
+schema_version: 3
 ai:
   api_key: ollama
   base_url: http://localhost:11434/v1
-  enabled: true
+  confidence_threshold: 0.72
+  enabled: false
   keep_alive: 30s
+  max_attempts: 10
   model_family: granite
   model_name: granite4:micro-h
   num_ctx: 8192
   provider: ollama
   temperature: 0.3
   think: false
-ai_teambuilder:
-  confidence_threshold: 0.72
-  enabled: true
-  max_attempts: 10
-  ollama_model: granite4:micro-h
-  ollama_url: http://localhost:11434
   timeout_seconds: 120
 bot:
   auto_restart_app: true
