@@ -419,24 +419,6 @@ class TestAppPaths:
         assert (tmp_path / "cache").is_dir()
         assert (tmp_path / "cache" / "thumbs").is_dir()
 
-    def test_support_catalog_respects_env_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import json
-
-        from dokkan_eza_link_farmer.ai.support_catalog import fetch_all_support_memories
-
-        home_dir = tmp_path / "env_home"
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(home_dir))
-
-        env_cache_file = home_dir / "cache" / "dokkandb_support_memories.json"
-        env_cache_file.parent.mkdir(parents=True, exist_ok=True)
-        env_cache_file.write_text(json.dumps([{"id": 1, "name": "EnvMemory"}]), encoding="utf-8")
-
-        data = fetch_all_support_memories()
-        assert len(data) == 1
-        assert data[0]["name"] == "EnvMemory"
-
     def test_bot_engine_save_screenshot_delegates_to_vision(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -123,11 +123,7 @@ def test_ai_layer_does_not_import_http_clients() -> None:
     """Verify ai/ never imports HTTP client libraries (requests, urllib.request, httpx, aiohttp)."""
     ai_dir = SRC_DIR / "ai"
     forbidden_roots = ("requests", "urllib.request", "httpx", "aiohttp")
-    # Legacy support_catalog.py is outside the current refactor perimeter.
-    legacy_exempt = {"support_catalog.py"}
     for py_file in ai_dir.rglob("*.py"):
-        if py_file.name in legacy_exempt:
-            continue
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -137,6 +133,20 @@ def test_ai_layer_does_not_import_http_clients() -> None:
         ]
         rel = py_file.relative_to(SRC_DIR)
         assert not forbidden, f"{rel} imports forbidden HTTP client modules: {forbidden}"
+
+
+def test_automation_tasks_do_not_import_cv2() -> None:
+    """Verify automation/tasks/*.py never imports cv2 directly."""
+    tasks_dir = SRC_DIR / "automation" / "tasks"
+    # Legacy eza_farm.py is outside the current refactor perimeter.
+    legacy_exempt = {"eza_farm.py"}
+    for py_file in tasks_dir.glob("*.py"):
+        if py_file.name in legacy_exempt:
+            continue
+        imported = _extract_imported_modules(py_file)
+        forbidden = [mod for mod in imported if mod == "cv2" or mod.startswith("cv2.")]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports forbidden cv2 module: {forbidden}"
 
 
 def test_ui_layer_does_not_import_low_level_internals() -> None:
@@ -255,3 +265,35 @@ def test_settings_yaml_contract() -> None:
     removed_sections = {"ai", "discord"}
     present_removed = sorted(removed_sections & data.keys())
     assert not present_removed, f"settings.yaml contains removed sections: {present_removed}"
+
+
+_DEFAULT_MAX_LOC = 1000
+_LEGACY_LOC_CEILINGS: dict[str, int] = {
+    "ai/card_models.py": 1233,
+    "ai/endgame/runner.py": 1119,
+    "ai/endgame/telemetry.py": 1066,
+    "ai/synergy.py": 1034,
+    "automation/tasks/link_level_farm.py": 1080,
+    "automation/vision.py": 1231,
+    "integrations/dokkandb_client.py": 1097,
+}
+
+
+def test_no_unbounded_god_modules() -> None:
+    """Enforce a 1000-LOC cap on src/dokkan_eza_link_farmer modules with legacy ceilings."""
+    py_files = sorted(SRC_DIR.rglob("*.py"))
+    assert py_files, "No python files found in src/dokkan_eza_link_farmer"
+
+    seen_rel_paths: set[str] = set()
+    violations: list[str] = []
+    for py_file in py_files:
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        seen_rel_paths.add(rel)
+        loc = len(py_file.read_text(encoding="utf-8").splitlines())
+        ceiling = _LEGACY_LOC_CEILINGS.get(rel, _DEFAULT_MAX_LOC)
+        if loc > ceiling:
+            violations.append(f"{rel}: {loc} LOC > ceiling {ceiling}")
+
+    assert not violations, "Unbounded god-module LOC violations:\n" + "\n".join(violations)
+    stale_entries = sorted(set(_LEGACY_LOC_CEILINGS) - seen_rel_paths)
+    assert not stale_entries, f"Stale entries in _LEGACY_LOC_CEILINGS: {stale_entries}"

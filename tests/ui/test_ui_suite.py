@@ -808,9 +808,31 @@ class TestUITerminalCLI:
         monkeypatch.setattr(DokkanSyncer, "sync_box_details", failing_sync)
         cli.handle_enrich_box(["--force"])
 
-    def test_declarative_cli_flags_zero_interaction(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_declarative_cli_flags_zero_interaction(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
+        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+
+        monkeypatch.setattr(
+            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            lambda: str(tmp_path),
+        )
+
         engine = FakeBotEngine()
+        engine.dokkandb.challenge_events = [
+            {"id": 601, "name": "Broly"},
+            {"id": 101, "name": "Red Zone 101"},
+        ]
+        engine.dokkandb.event_details = {
+            "quests": [
+                {"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 60101}]},
+                {"quest_id": 2, "quest_name": "Stage 2", "stages": [{"stage_id": 60102}]},
+            ]
+        }
+        engine.dokkandb.stage_boss_info = {"phases": []}
+        engine.dokkandb.event_missions = []
+        engine.dokkandb.challenge_missions = []
 
         # 1. Direct --eza 999 flag
         cli_eza = TerminalCLI(engine, args=["--eza", "999"])
@@ -837,70 +859,63 @@ class TestUITerminalCLI:
 
         # 4. Direct --challenge flag with event and stage
         engine.reset()
-        chal_calls: list[tuple[Any, Any, Any]] = []
-
-        def fake_chal(eng: Any, con: Any, args: Any = None) -> None:
-            chal_calls.append((eng, con, args))
-
-        monkeypatch.setattr(wizards, "handle_challenge_interactive", fake_chal)
         cli_chal = TerminalCLI(engine, args=["--challenge", "broly", "1"])
         cli_chal.run()
-        assert chal_calls == [(engine, cli_chal.console, ["broly", "1", "-y"])]
+        chal_calls = engine.calls_for("start_ai_endgame")
+        assert len(chal_calls) == 1
+        assert chal_calls[0]["stage_num"] == 1
+        assert chal_calls[0]["target_event"]["id"] == 601
+        assert chal_calls[0]["stage_identifier"].stage_id == 60101
 
         # 5. Direct --ai-run flag with --stage does not conflict with stage farming
         engine.reset()
-        endgame_calls: list[dict[str, Any]] = []
-
-        def fake_endgame(_self: Any, *args: Any, **kwargs: Any) -> None:
-            endgame_calls.append({"args": args, "kwargs": kwargs})
-
-        monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", fake_endgame)
         cli_ai = TerminalCLI(engine, args=["--ai-run", "--stage", "10101", "--dry-run"])
         cli_ai.run()
-        assert endgame_calls[-1] == {
-            "args": (),
-            "kwargs": {
-                "target_stage": "10101",
-                "dry_run": True,
-                "force_solve": False,
-                "max_attempts": None,
-            },
-        }
+        endgame_calls = engine.calls_for("run_ai_endgame_sync")
+        assert len(endgame_calls) == 1
+        assert endgame_calls[0]["stage_identifier"].event_id == 10101
+        assert endgame_calls[0]["stage_identifier"].stage_id == 60101
+        assert endgame_calls[0]["dry_run"] is True
+        assert endgame_calls[0]["force_solve"] is False
+        assert endgame_calls[0]["max_attempts"] is None
         assert engine.calls_for("start_stage_farm") == []
 
         # 6. Direct --enrich-box flag
         engine.reset()
-        enrich_calls: list[Any] = []
+        sync_calls: list[dict[str, Any]] = []
 
-        def fake_enrich(_self: Any, args: Any = None) -> None:
-            enrich_calls.append(args)
+        def fake_sync(
+            _self: DokkanSyncer,
+            *,
+            box_file: str | None = None,
+            force: bool = False,
+            save_to_file: bool = True,
+        ) -> list[int]:
+            sync_calls.append({"box_file": box_file, "force": force, "save_to_file": save_to_file})
+            return [101]
 
-        monkeypatch.setattr(TerminalCLI, "handle_enrich_box", fake_enrich)
+        monkeypatch.setattr(DokkanSyncer, "sync_box_details", fake_sync)
         cli_enrich = TerminalCLI(engine, args=["--enrich-box"])
         cli_enrich.run()
-        assert enrich_calls == [["--enrich-box"]]
+        assert sync_calls == [{"box_file": None, "force": False, "save_to_file": True}]
 
         # 7. Direct --challenge=broly 1 with = syntax
         engine.reset()
-        chal_calls.clear()
         cli_chal = TerminalCLI(engine, args=["--challenge=broly", "1"])
         cli_chal.run()
-        assert chal_calls == [(engine, cli_chal.console, ["broly", "1", "-y"])]
+        chal_calls = engine.calls_for("start_ai_endgame")
+        assert len(chal_calls) == 1
+        assert chal_calls[0]["stage_num"] == 1
+        assert chal_calls[0]["stage_identifier"].stage_id == 60101
 
         # 8. Direct --ai-run with intervening flag (--dry-run) before positional stage
         engine.reset()
-        endgame_calls.clear()
         cli_ai2 = TerminalCLI(engine, args=["--ai-run", "--dry-run", "10101"])
         cli_ai2.run()
-        assert endgame_calls[-1] == {
-            "args": (),
-            "kwargs": {
-                "target_stage": "10101",
-                "dry_run": True,
-                "force_solve": False,
-                "max_attempts": None,
-            },
-        }
+        endgame_calls = engine.calls_for("run_ai_endgame_sync")
+        assert len(endgame_calls) == 1
+        assert endgame_calls[0]["stage_identifier"].event_id == 10101
+        assert endgame_calls[0]["dry_run"] is True
 
         # 9. Direct --eza with auto and target level
         engine.reset()
@@ -924,41 +939,46 @@ class TestUITerminalCLI:
 
         # 12. Direct --challenge with --stage flag bypasses stage farm
         engine.reset()
-        chal_calls.clear()
         cli_chal2 = TerminalCLI(engine, args=["--challenge", "broly", "--stage", "1"])
         cli_chal2.run()
-        assert chal_calls == [(engine, cli_chal2.console, ["broly", "--stage", "1", "-y"])]
+        chal_calls = engine.calls_for("start_ai_endgame")
+        assert len(chal_calls) == 1
+        assert chal_calls[0]["stage_num"] == 1
         assert engine.calls_for("start_stage_farm") == []
 
         # 13. Direct --challenge=broly --stage=2 with = syntax
         engine.reset()
-        chal_calls.clear()
         cli_chal3 = TerminalCLI(engine, args=["--challenge=broly", "--stage=2"])
         cli_chal3.run()
-        assert chal_calls == [(engine, cli_chal3.console, ["broly", "--stage=2", "-y"])]
+        chal_calls = engine.calls_for("start_ai_endgame")
+        assert len(chal_calls) == 1
+        assert chal_calls[0]["stage_num"] == 2
+        assert chal_calls[0]["stage_identifier"].stage_id == 60102
         assert engine.calls_for("start_stage_farm") == []
 
-        # 14. Standalone --challenge without args does not pass -y
+        # 14. Standalone --challenge without args opens interactive selector
         engine.reset()
-        chal_calls.clear()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
         cli_chal4 = TerminalCLI(engine, args=["--challenge"])
         cli_chal4.run()
-        assert chal_calls == [(engine, cli_chal4.console, [])]
+        assert engine.calls_for("start_ai_endgame") == []
 
         # 15. Direct --ai run --stage 10101
         engine.reset()
-        endgame_calls.clear()
         cli_ai_stage = TerminalCLI(engine, args=["--ai", "run", "--stage", "10101"])
         cli_ai_stage.run()
-        assert endgame_calls[-1] == {"args": ("10101",), "kwargs": {}}
+        endgame_calls = engine.calls_for("run_ai_endgame_sync")
+        assert len(endgame_calls) == 1
+        assert endgame_calls[0]["stage_identifier"].event_id == 10101
         assert engine.calls_for("start_stage_farm") == []
 
         # 16. Direct --ai run 10101 positional
         engine.reset()
-        endgame_calls.clear()
         cli_ai_pos = TerminalCLI(engine, args=["--ai", "run", "10101"])
         cli_ai_pos.run()
-        assert endgame_calls[-1] == {"args": ("10101",), "kwargs": {}}
+        endgame_calls = engine.calls_for("run_ai_endgame_sync")
+        assert len(endgame_calls) == 1
+        assert endgame_calls[0]["stage_identifier"].event_id == 10101
 
     def test_handle_challenge_interactive_declarative_stage_and_event_id(self) -> None:
         """Verifies handle_challenge_interactive executes zero-interaction runs for event IDs and stage flags."""
@@ -1109,11 +1129,14 @@ class TestUITerminalCLI:
         assert engine.calls_for("stop_task") == [{}]
 
     def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.ai import boss_catalog
         from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
 
+        monkeypatch.setattr(
+            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            lambda: str(tmp_path),
+        )
         console, buf = _create_test_console()
         engine = FakeBotEngine()
         lead = DokkanCard(
@@ -1152,6 +1175,22 @@ class TestUITerminalCLI:
             stage_name="Pure Saiyans Edition Stage 6",
             phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
         )
+        engine.dokkandb.stage_boss_info = {
+            "event_id": 1737,
+            "stage_id": 17370765,
+            "event_name": "Ultimate Red Zone",
+            "stage_name": "Pure Saiyans Edition Stage 6",
+            "difficulty": 5,
+            "phases": [
+                {
+                    "phase_index": 1,
+                    "atk": 500_000,
+                    "bosses": [{"name": "Boss", "element": 24, "type_name": "Extreme PHY"}],
+                }
+            ],
+        }
+        engine.dokkandb.event_missions = []
+        engine.dokkandb.challenge_missions = []
         friend = copy.copy(lead)
         friend.is_friend_leader = True
         mock_rec = TeamRecommendation(
@@ -1178,29 +1217,13 @@ class TestUITerminalCLI:
         )
         engine.team_builder.result = (mock_rec, [])
 
-        resolve_calls: list[tuple[str, Any]] = []
-        prompt_calls: list[Any] = []
-
-        def fake_resolve(val: str, dokkandb: Any = None) -> BossStage:
-            resolve_calls.append((val, dokkandb))
-            return stage
-
-        def fake_prompt(*a: Any, **kw: Any) -> None:
-            prompt_calls.append((a, kw))
-
-        monkeypatch.setattr(boss_catalog, "resolve_stage_input", fake_resolve)
-        monkeypatch.setattr(wizards, "prompt_stage_missions", fake_prompt)
-
         wizards.handle_ai_interactive(
             engine,
             console,
             args=["--stage", "https://www.dokkandb.com/events/challenge/1737/17370765"],
         )
-        assert resolve_calls == [
-            ("https://www.dokkandb.com/events/challenge/1737/17370765", engine.dokkandb)
-        ]
-        assert prompt_calls == []
         assert len(engine.team_builder.calls) == 1
+        assert engine.team_builder.calls[0]["boss_stage"].stage_id == 17370765
 
         engine.team_builder.calls.clear()
         wizards.handle_ai_interactive(
@@ -1209,6 +1232,7 @@ class TestUITerminalCLI:
             args=["build", "1737/17370765"],
         )
         assert len(engine.team_builder.calls) == 1
+        assert engine.team_builder.calls[0]["boss_stage"].stage_id == 17370765
         out = buf.getvalue()
         assert "1 link" in out
         assert "(1 Ki)" in out
@@ -1275,14 +1299,63 @@ class TestUITerminalCLI:
         assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
         assert len(rich_table.rows) == 7
 
-    def test_cli_team_declarative_flags_and_ai_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_cli_team_declarative_flags_and_ai_run(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            lambda: str(tmp_path),
+        )
         engine = FakeBotEngine()
-        ai_calls: list[Any] = []
+        lead = DokkanCard(id=101, name="Goku", element=10, category_ids=[17])
+        pool = [lead] + [
+            DokkanCard(id=102 + i, name=f"Partner {i}", element=10 + (i % 5), category_ids=[17])
+            for i in range(6)
+        ]
+        engine.team_builder.user_box = pool
+        friend = copy.copy(lead)
+        friend.is_friend_leader = True
+        engine.team_builder.result = (
+            TeamRecommendation(
+                leader=lead,
+                friend_leader=friend,
+                rotation_a=RotationPair(
+                    slot1=lead,
+                    slot2=pool[1],
+                    shared_links=[],
+                    shared_ki_links=[],
+                    synergy_score=5.0,
+                ),
+                rotation_b=RotationPair(
+                    slot1=pool[2],
+                    slot2=pool[3],
+                    shared_links=[],
+                    shared_ki_links=[],
+                    synergy_score=5.0,
+                ),
+                floaters=[pool[4], pool[5], friend],
+                all_cards=pool[:6],
+                tactical_analysis="OK",
+            ),
+            [],
+        )
+        engine.dokkandb.stage_boss_info = {
+            "event_id": 1737,
+            "stage_id": 17370765,
+            "event_name": "Ultimate Red Zone",
+            "stage_name": "Stage 6",
+            "difficulty": 5,
+            "phases": [
+                {
+                    "phase_index": 1,
+                    "atk": 500_000,
+                    "bosses": [{"name": "Boss", "element": 24, "type_name": "Extreme PHY"}],
+                }
+            ],
+        }
+        engine.dokkandb.event_missions = []
+        engine.dokkandb.challenge_missions = []
 
-        def fake_ai(_eng: Any, _con: Any, args: Any = None, **_kwargs: Any) -> None:
-            ai_calls.append(args)
-
-        monkeypatch.setattr(wizards, "handle_ai_interactive", fake_ai)
         cli_team = TerminalCLI(
             engine,
             args=[
@@ -1292,31 +1365,22 @@ class TestUITerminalCLI:
             ],
         )
         cli_team.run()
-        assert len(ai_calls) == 1
-        passed_args = ai_calls[0]
-        assert "--stage" in passed_args
-        assert "https://www.dokkandb.com/events/challenge/1737/17370765" in passed_args
+        assert len(engine.team_builder.calls) == 1
+        assert engine.team_builder.calls[0]["boss_stage"].stage_id == 17370765
         assert engine.calls_for("start_stage_farm") == []
 
-        endgame_calls: list[dict[str, Any]] = []
-
-        def fake_endgame(_self: Any, **kwargs: Any) -> None:
-            endgame_calls.append(kwargs)
-
-        monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", fake_endgame)
+        engine.reset()
         cli_run = TerminalCLI(
             engine,
             args=["--ai-run", "--stage", "1737/17370765", "--dry-run"],
         )
         cli_run.run()
-        assert endgame_calls == [
-            {
-                "target_stage": "1737/17370765",
-                "dry_run": True,
-                "force_solve": False,
-                "max_attempts": None,
-            }
-        ]
+        endgame_calls = engine.calls_for("run_ai_endgame_sync")
+        assert len(endgame_calls) == 1
+        assert endgame_calls[0]["stage_identifier"].stage_id == 17370765
+        assert endgame_calls[0]["dry_run"] is True
+        assert endgame_calls[0]["force_solve"] is False
+        assert endgame_calls[0]["max_attempts"] is None
 
 
 def test_ai_build_team_for_stage_bis_and_lazy_modes(

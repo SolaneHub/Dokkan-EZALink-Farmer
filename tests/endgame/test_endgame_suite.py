@@ -1202,7 +1202,9 @@ class TestEndgameRunnerEdgeCases:
             )
             return ("victory", snap, [])
 
+        adb = FakeADBClient()
         runner = EndgameRunner(
+            adb=adb,
             user_box_path=box_path,
             memory_path=memory_path,
             dokkandb=fake_dokkandb,
@@ -1212,16 +1214,14 @@ class TestEndgameRunnerEdgeCases:
             battle_simulator=instant_win_sim,
         )
 
-        with patch(
-            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True
-        ):
-            res = runner.run(broly_stage)
+        res = runner.run(broly_stage)
 
         assert res.success is True
         assert res.attempts == 1
         assert len(res.winning_team) == 6
         assert res.stage is not None
         assert res.stage.stage_id == 10101
+        assert adb.tap_history == []
 
     def test_endgame_runner_friend_leader_immunity(
         self,
@@ -1798,7 +1798,6 @@ class TestDeterministicModeAndTacticalNotes:
         with (
             patch("requests.get", side_effect=AssertionError("HTTP GET forbidden")),
             patch("requests.post", side_effect=AssertionError("HTTP POST forbidden")),
-            patch("dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True),
         ):
             tb = TeamBuilder()
             rec, _shortlist = tb.select_best_team_for_boss(
@@ -1809,7 +1808,9 @@ class TestDeterministicModeAndTacticalNotes:
             assert "Piano Tattico Deterministico" in rec.tactical_analysis
             assert rec.ai_reasoning is None
 
+            adb = FakeADBClient()
             runner = EndgameRunner(
+                adb=adb,
                 user_box_path=box_path,
                 memory_path=memory_path,
                 boss_stage=stage,
@@ -1820,6 +1821,7 @@ class TestDeterministicModeAndTacticalNotes:
             )
             res = runner.run(stage)
             assert res.success is True
+            assert adb.tap_history == []
             assert runner.last_recommendation is not None
             assert "Piano Tattico Deterministico" in runner.last_recommendation.tactical_analysis
 

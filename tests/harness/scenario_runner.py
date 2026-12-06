@@ -148,6 +148,10 @@ class FakeVision:
     def load_template(self, template_name: str) -> np.ndarray | None:
         return self._fallback.load_template(template_name)
 
+    def load_image(self, path: str) -> np.ndarray | None:
+        _ = path
+        return None
+
     def find_all_templates(
         self,
         screen: np.ndarray,

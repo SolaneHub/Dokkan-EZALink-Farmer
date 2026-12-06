@@ -37,6 +37,12 @@ def test_ownership_store_atomic_persistence_and_mutual_exclusion(tmp_path: Path)
     store.mark_missing([102, 103])
     store.save()
 
+    import json
+
+    raw_saved = json.loads(store_path.read_text(encoding="utf-8"))
+    assert raw_saved["schema_version"] == 3
+    assert "version" not in raw_saved
+
     reloaded = OwnershipStore(store_path)
     assert reloaded.is_owned(101)
     assert not reloaded.is_owned(102)

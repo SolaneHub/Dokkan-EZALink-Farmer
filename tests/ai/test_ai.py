@@ -149,7 +149,7 @@ class TestDokkanAI:
         ]
         mem = get_recommended_support_memory(movie_heroes_team)
         assert mem is not None
-        assert "Permanente" in mem["duration"]
+        assert "Permanent" in mem["duration"]
         assert mem["name"] in ("Kakarot", "Super Hero Fading Away")
 
         # Team with Majin Buu Saga
@@ -164,7 +164,7 @@ class TestDokkanAI:
         mem_buu = get_recommended_support_memory(buu_team)
         assert mem_buu is not None
         assert mem_buu["name"] == "Buu's Slumber"
-        assert "Permanente" in mem_buu["duration"]
+        assert "Permanent" in mem_buu["duration"]
 
     def test_tactical_form_timeline_standby_exchange_switch(self) -> None:
         # 1. Standby card

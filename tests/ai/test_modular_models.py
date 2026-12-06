@@ -478,7 +478,7 @@ class TestSchemaSerializationImmutability:
         assert loaded_card.name == "Pickle Goku"
 
     def test_pyinstaller_hidden_imports(self) -> None:
-        """Verifies build_exe.py has hidden-import declarations for modular submodules."""
+        """Verifies build_exe.py uses --collect-submodules dokkan_eza_link_farmer."""
         import ast
         from pathlib import Path
 
@@ -487,34 +487,20 @@ class TestSchemaSerializationImmutability:
         assert build_file.exists(), "build_exe.py must exist"
         tree = ast.parse(build_file.read_text(encoding="utf-8"))
 
-        hidden_imports: list[str] = []
+        collect_submodules: list[str] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.List):
                 for i, elt in enumerate(node.elts):
                     if (
                         isinstance(elt, ast.Constant)
-                        and elt.value == "--hidden-import"
+                        and elt.value == "--collect-submodules"
                         and i + 1 < len(node.elts)
                     ):
                         next_elt = node.elts[i + 1]
                         if isinstance(next_elt, ast.Constant):
-                            hidden_imports.append(str(next_elt.value))
+                            collect_submodules.append(str(next_elt.value))
 
-        assert "dokkan_eza_link_farmer.ai.boss_models" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.card_models" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.models" not in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.synergy" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.solver" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.solver_scoring" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.skill_parser" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.passive_text_rules" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.category_catalog" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai._coerce" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.syncer" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.formatters" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.boss_catalog" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.support_catalog" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.endgame" in hidden_imports
+        assert "dokkan_eza_link_farmer" in collect_submodules
 
         from dokkan_eza_link_farmer.ai import boss_catalog
 
