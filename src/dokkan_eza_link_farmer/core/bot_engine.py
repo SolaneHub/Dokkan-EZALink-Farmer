@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import copy
+import logging
 import os
 import sys
 import threading
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-import cv2
 import yaml
 
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
@@ -18,7 +19,12 @@ from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFar
 from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
 from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.core.i18n import set_language, t
-from dokkan_eza_link_farmer.core.system_tools import ToolLocator, get_config_path
+from dokkan_eza_link_farmer.core.system_tools import (
+    ToolLocator,
+    atomic_write_yaml,
+    get_config_path,
+    get_resource_path,
+)
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
@@ -26,6 +32,19 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def _deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merges ``override`` onto a copy of ``base``."""
+    merged: dict[str, Any] = copy.deepcopy(base)
+    for key, value in override.items():
+        if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
+            merged[key] = _deep_merge_dicts(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
 
 
 @runtime_checkable
@@ -196,14 +215,45 @@ class BotEngine:
         self.run_callbacks: list[Callable[[int, int], None]] = []
 
     def load_config(self) -> dict[str, Any]:
-        """Loads configuration from YAML file."""
+        """Loads configuration from YAML, deep-merging onto packaged defaults."""
+        defaults: dict[str, Any] = {}
+        default_path = get_resource_path("config/settings.yaml")
+        if os.path.exists(default_path):
+            try:
+                with open(default_path, encoding="utf-8") as f:
+                    loaded_defaults = yaml.safe_load(f)
+                if isinstance(loaded_defaults, dict):
+                    defaults = loaded_defaults
+            except (yaml.YAMLError, OSError) as exc:
+                logger.warning("Failed to load default settings from %s: %s", default_path, exc)
+
+        user_cfg: dict[str, Any] = {}
         if os.path.exists(self.config_path):
-            with open(self.config_path, encoding="utf-8") as f:
-                return yaml.safe_load(f) or {}
-        return {}
+            try:
+                with open(self.config_path, encoding="utf-8") as f:
+                    loaded_user = yaml.safe_load(f)
+                if isinstance(loaded_user, dict):
+                    user_cfg = loaded_user
+                elif loaded_user is not None:
+                    logger.warning(
+                        "Invalid config format in %s (expected mapping); using defaults.",
+                        self.config_path,
+                    )
+            except (yaml.YAMLError, OSError) as exc:
+                logger.warning(
+                    "Failed to parse config %s (%s); falling back to defaults.",
+                    self.config_path,
+                    exc,
+                )
+
+        merged = _deep_merge_dicts(defaults, user_cfg)
+        expected_version = defaults.get("schema_version", 3)
+        if merged.get("schema_version") != expected_version:
+            merged["schema_version"] = expected_version
+        return merged
 
     def save_config(self) -> None:
-        """Saves current configuration to YAML file, ensuring directory exists."""
+        """Saves current configuration to YAML file atomically."""
         target_path = self.config_path
         meipass = getattr(sys, "_MEIPASS", None)
         if getattr(sys, "frozen", False) and meipass and str(meipass) in target_path:
@@ -211,9 +261,7 @@ class BotEngine:
             target_path = os.path.join(exe_dir, "config", "settings.yaml")
             self.config_path = target_path
 
-        os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
-        with open(target_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(self.config, f)
+        atomic_write_yaml(target_path, self.config)
 
     def register_log_callback(self, cb: Callable[[str], None]) -> None:
         """Registers a callback for text log messages."""
@@ -283,8 +331,7 @@ class BotEngine:
     def save_screenshot_to_file(self, output_path: str) -> str:
         """Saves current screenshot to specified file path."""
         img = self.get_screenshot()
-        cv2.imwrite(output_path, img)
-        return output_path
+        return self.vision.save_frame(img, output_path)
 
     def inspect_current_state(self) -> GameState:
         """Takes screenshot and identifies current GameState."""

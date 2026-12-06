@@ -124,6 +124,15 @@ class Vision:
     """Handles Computer Vision, template matching, and UI element detection for Dokkan."""
 
     @staticmethod
+    def save_frame(image: np.ndarray, output_path: str) -> str:
+        """Saves an image frame (BGR numpy array) to disk at output_path."""
+        parent = os.path.dirname(os.path.abspath(output_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        cv2.imwrite(output_path, image)
+        return output_path
+
+    @staticmethod
     def load_banner_template(banner_path: str) -> np.ndarray | None:
         """Loads a banner image from disk as a BGR numpy array."""
         if not os.path.exists(banner_path):

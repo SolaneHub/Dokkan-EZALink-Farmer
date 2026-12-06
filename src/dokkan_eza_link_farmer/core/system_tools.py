@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
-from typing import Any, Self
+import tempfile
+from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any, Self
+
+import yaml
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+logger = logging.getLogger(__name__)
 
 
 def get_resource_path(relative_path: str) -> str:
@@ -166,8 +177,10 @@ class SingleInstanceMutex:
                     self.is_locked = False
                     return False
                 self.is_locked = True
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(
+                    f"Win32 mutex acquisition failed for {self.app_id}; falling back to file lock: {e}"
+                )
             else:
                 return True
 
@@ -414,10 +427,10 @@ class ToolLocator:
                             candidate = os.path.join(folder, exe_name)
                             if os.path.isfile(candidate):
                                 return os.path.abspath(candidate)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except OSError as e:
+                    logger.debug(f"Registry PATH lookup failed for {sub_key} ({exe_name}): {e}")
+        except (ImportError, OSError) as e:
+            logger.debug(f"Windows Registry scan unavailable for {exe_name}: {e}")
         return None
 
     @classmethod
@@ -462,8 +475,8 @@ class ToolLocator:
         for pat in patterns:
             try:
                 hits = glob.glob(pat, recursive=True)
-            except Exception:  # noqa: S112
-                # Skip malformed or inaccessible glob patterns.
+            except OSError as e:
+                logger.debug(f"Skipping inaccessible glob pattern {pat!r}: {e}")
                 continue
             matches.extend(hit for hit in hits if os.path.isfile(hit) and not hit.endswith(".lnk"))
 
@@ -563,3 +576,47 @@ def sanitize_process_env() -> dict[str, str]:
     for key in keys_to_clean:
         env.pop(key, None)
     return env
+
+
+def _atomic_write_text(
+    path: str | os.PathLike[str],
+    writer: Callable[[IO[str]], None],
+) -> None:
+    """Atomically writes text to ``path`` using a same-directory temporary file."""
+    target = Path(path)
+    parent = target.parent if str(target.parent) else Path(".")
+    parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = tmp_file.name
+            writer(tmp_file)
+        os.replace(tmp_path, target)
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+        raise
+
+
+def atomic_write_json(path: str | os.PathLike[str], payload: Any) -> None:
+    """Atomically serializes ``payload`` as UTF-8 JSON to ``path``."""
+    _atomic_write_text(
+        path,
+        lambda f: json.dump(payload, f, ensure_ascii=False, indent=2),
+    )
+
+
+def atomic_write_yaml(path: str | os.PathLike[str], payload: Any) -> None:
+    """Atomically serializes ``payload`` as UTF-8 YAML to ``path``."""
+    _atomic_write_text(
+        path,
+        lambda f: yaml.safe_dump(payload, f, allow_unicode=True),
+    )
