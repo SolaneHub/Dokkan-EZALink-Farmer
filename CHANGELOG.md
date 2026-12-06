@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.6.0] - 2026-12-06
+
+### Python 3.12+ Runtime & Code Modernization
+- **Python 3.12+ Floor (`.python-version`, `pyproject.toml`, `uv.lock`)**: Raised minimum supported Python version to `>=3.12` and aligned Ruff/Pyright targets.
+- **Modern Stdlib & Version Module (`_version.py`, `ai/`, `automation/`, `core/`, `integrations/`)**: Extracted `__version__` into `src/dokkan_eza_link_farmer/_version.py` and adopted `enum.StrEnum`, `datetime.UTC`, and `typing.Self`.
+
+### Verification Matrix, Packaging & Release Pipeline
+- **4-Tier Verification Matrix (`tools/run_matrix.py`)**: Replaced legacy `scripts/quality_gate.py` and `scripts/test_runner.py` with a unified `fast`/`pr`/`release`/`soak` verification runner and unit coverage (`tests/unit/test_run_matrix.py`).
+- **Root Packaging & Release Automation (`build_exe.py`, `.github/scripts/`, `.github/workflows/`)**: Restored root `build_exe.py`, moved `self_improve_scanner.py` under `tools/`, removed legacy `scripts/`, `main.py`, and `data/dokkan_tactical_dictionary.json`, and updated CI/Release workflows (`actions/checkout@v7`, `setup-uv@v10.3.0`, `softprops/action-gh-release@v3`, custom SHA-256 and VirusTotal helpers).
+- **CI Invariant & Parity Tests (`tests/ci/`)**: Added automated checks for architectural layer boundaries, version parity, release notes/checksums, and VirusTotal scanning.
+
+### Repository Hygiene & Documentation
+- **Line Endings & DevEx (`.gitattributes`, `.prettierrc.json`, `.vscode/settings.json`, `AGENTS.md`)**: Enforced LF line endings across the repository, added `AGENTS.md`, and standardized editor/formatting configs.
+- **Updated Guides (`ARCHITECTURE.md`, `README.md`, `docs/`)**: Aligned all CLI, Discord, and build instructions to `python -m dokkan_eza_link_farmer`, `build_exe.py`, and Python 3.12+.
+
 ## [v2.5.0] - 2026-12-06
 
 ### Modular AI Subsystems & Typed Protocols
