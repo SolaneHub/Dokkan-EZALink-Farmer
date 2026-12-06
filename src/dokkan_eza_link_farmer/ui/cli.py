@@ -307,7 +307,7 @@ class TerminalCLI:
     def handle_box_scan_interactive(
         self, args: list[str] | None = None, log_file: str | None = None
     ) -> None:
-        """Interactive OCR Character Box Scanner to autonomously build config/box.json."""
+        """Interactive OCR Character Box Scanner to autonomously build user_box.json."""
         wizards.handle_box_scan_interactive(self.engine, self.console, args, log_file=log_file)
 
     def handle_ai_endgame_run(
@@ -362,7 +362,7 @@ class TerminalCLI:
         briefing.render_endgame_result(res, console=self.console)
 
     def handle_enrich_box(self, args: list[str] | None = None) -> None:
-        """Enriches user box (from AppPaths or config/box.json) with DokkanDB deep data."""
+        """Enriches user box (from AppPaths user_box.json) with DokkanDB deep data."""
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
 
         args = args or []

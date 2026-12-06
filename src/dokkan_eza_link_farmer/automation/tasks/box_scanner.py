@@ -53,7 +53,7 @@ class BoxScannerTask(BaseTask):
     """
     Autonomously scans the player's personal in-game Character Box via ADB,
     extracts card titles using OCR and template matching against DokkanDB catalog,
-    and builds config/box.json with swipe_page and grid_slot coordinates.
+    and builds user_box.json with swipe_page and grid_slot coordinates.
     """
 
     COL_RATIOS: ClassVar[list[float]] = [0.102, 0.301, 0.500, 0.699, 0.898]

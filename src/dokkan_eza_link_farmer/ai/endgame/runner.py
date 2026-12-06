@@ -16,7 +16,6 @@ Coordinates the 4-step live gameplay and trial-and-error state machine:
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import threading
 import time
@@ -298,8 +297,11 @@ class EndgameRunner:
     # =========================================================================
 
     def load_user_box(self) -> list[DokkanCard]:
-        """Loads cards from schema v3 user_box.json / config/box.json."""
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
+        """Loads cards from schema v3 user_box.json."""
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import (
+            load_user_box_data,
+            resolve_box_path,
+        )
 
         resolved = resolve_box_path(str(self.user_box_path) if self.user_box_path else None)
         resolved_path: Path | None = (
@@ -310,16 +312,8 @@ class EndgameRunner:
 
         if resolved_path:
             try:
-                with open(resolved_path, encoding="utf-8") as f:
-                    content = json.load(f)
-                if not isinstance(content, dict) or content.get("schema_version") != 3:
-                    logger.warning(
-                        "Ignoring user box %s: expected schema_version == 3",
-                        resolved_path,
-                    )
-                    items: list[Any] = []
-                else:
-                    items = content.get("cards", [])
+                content = load_user_box_data(str(resolved_path))
+                items = content.get("cards", [])
 
                 needs_enrichment = any(
                     isinstance(it, dict)
@@ -554,7 +548,9 @@ class EndgameRunner:
         with contextlib.suppress(Exception):
             banner_path = self.dokkandb.download_banner(target_event)
             if banner_path:
-                self._target_banner_img = self.dokkandb.load_banner_template(banner_path)
+                from dokkan_eza_link_farmer.automation.vision import Vision
+
+                self._target_banner_img = Vision.load_banner_template(banner_path)
 
     def navigate_to_challenge_banner(self, w: int, h: int) -> bool:
         """Searches for the target Challenge banner in the Challenge tab by scanning and scrolling."""

@@ -11,11 +11,10 @@ from dokkan_eza_link_farmer.automation.scanner.banner_extractor import (
     stitch_marquee_text,
 )
 from dokkan_eza_link_farmer.automation.scanner.box_storage import (
-    CANONICAL_BOX_PATH,
     load_existing_box,
+    load_user_box_data,
     resolve_box_path,
     save_box,
-    sync_box_cache,
 )
 from dokkan_eza_link_farmer.automation.scanner.card_registry import register_card
 from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
@@ -50,7 +49,6 @@ from dokkan_eza_link_farmer.automation.scanner.swipe_controller import (
 )
 
 __all__ = [
-    "CANONICAL_BOX_PATH",
     "BannerExtractor",
     "CatalogMatcher",
     "DetailEvaluator",
@@ -69,6 +67,7 @@ __all__ = [
     "is_card_details_screen",
     "is_right_arrow_visible",
     "load_existing_box",
+    "load_user_box_data",
     "match_card_by_text",
     "match_card_candidate",
     "normalize_title",
@@ -82,6 +81,5 @@ __all__ = [
     "scan_detail_screen",
     "scroll_to_top",
     "stitch_marquee_text",
-    "sync_box_cache",
     "verify_and_enforce_filters",
 ]

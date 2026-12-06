@@ -112,7 +112,7 @@ cli:
 
   scan_box:
     title: "📦 Autonomous Character Box Scanner (OCR)"
-    desc: "Scans your owned in-game cards, recognizes names & titles, and creates config/box.json."
+    desc: "Scans your owned in-game cards, recognizes names & titles, and creates user_box.json."
     device_not_connected: "Device not connected. Attempting auto-connection..."
     connected: "✓ Connected to {serial}!"
     connect_error: "Cannot connect to device: {error}"

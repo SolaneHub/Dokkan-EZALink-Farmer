@@ -12,13 +12,14 @@ from rich.console import Console
 
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.automation.scanner.box_storage import load_and_migrate_box
+from dokkan_eza_link_farmer.automation.scanner.box_storage import load_user_box_data
 from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
 
 
-def test_load_and_migrate_legacy_box_creates_backup_and_preserves_cards(tmp_path: Path) -> None:
+def test_load_user_box_data_accepts_schema_v3(tmp_path: Path) -> None:
     box_file = tmp_path / "user_box.json"
-    legacy_payload = {
+    v3_payload = {
+        "schema_version": 3,
         "updated_at": "2026-10-29T15:06:01+00:00",
         "total_cards": 1,
         "unique_cards": 1,
@@ -32,29 +33,31 @@ def test_load_and_migrate_legacy_box_creates_backup_and_preserves_cards(tmp_path
             }
         ],
     }
-    box_file.write_text(json.dumps(legacy_payload), encoding="utf-8")
+    box_file.write_text(json.dumps(v3_payload), encoding="utf-8")
 
-    migrated = load_and_migrate_box(str(box_file))
+    loaded = load_user_box_data(str(box_file))
 
-    assert migrated["schema_version"] == 3
-    assert len(migrated["cards"]) == 1
-    assert migrated["cards"][0]["id"] == 1013391
-    assert migrated["cards"][0]["potential_percent"] == 100
-    assert migrated["cards"][0]["is_eza"] is True
-
-    backups = list(tmp_path.glob("user_box.json.v0.*.bak"))
-    assert len(backups) == 1
-
-    reloaded = json.loads(box_file.read_text(encoding="utf-8"))
-    assert reloaded["schema_version"] == 3
+    assert loaded["schema_version"] == 3
+    assert len(loaded["cards"]) == 1
+    assert loaded["cards"][0]["id"] == 1013391
+    assert loaded["cards"][0]["potential_percent"] == 100
+    assert loaded["cards"][0]["is_eza"] is True
 
 
-def test_load_and_migrate_box_raises_on_corrupted_json(tmp_path: Path) -> None:
+def test_load_user_box_data_rejects_non_v3_schema(tmp_path: Path) -> None:
+    box_file = tmp_path / "user_box.json"
+    box_file.write_text(json.dumps({"schema_version": 2, "cards": []}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="expected schema_version == 3"):
+        load_user_box_data(str(box_file))
+
+
+def test_load_user_box_data_raises_on_corrupted_json(tmp_path: Path) -> None:
     box_file = tmp_path / "user_box.json"
     box_file.write_text("{not valid json", encoding="utf-8")
 
     with pytest.raises(ValueError, match="Corrupted JSON"):
-        load_and_migrate_box(str(box_file))
+        load_user_box_data(str(box_file))
 
 
 def test_team_builder_load_user_box_fails_fast_on_empty_box(tmp_path: Path) -> None:

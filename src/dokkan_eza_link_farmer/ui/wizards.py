@@ -894,7 +894,7 @@ def handle_box_scan_interactive(
     args: list[str] | None = None,
     log_file: str | None = None,
 ) -> None:
-    """Interactive OCR Character Box Scanner to autonomously build config/box.json."""
+    """Interactive OCR Character Box Scanner to autonomously build user_box.json."""
     with _ui_boundary(console, cancel_msg=t("cli.scan_box.cancelled")):
         console.print(f"\n[bold cyan]{t('cli.scan_box.title')}[/bold cyan]")
         console.print(f"[dim]{t('cli.scan_box.desc')}[/dim]\n")

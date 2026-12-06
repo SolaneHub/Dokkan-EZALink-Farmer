@@ -112,7 +112,7 @@ cli:
 
   scan_box:
     title: "📦 Scanner Autonomo del Box Personale (OCR)"
-    desc: "Scansiona le carte possedute in-game, riconosce nomi e titoli e genera config/box.json."
+    desc: "Scansiona le carte possedute in-game, riconosce nomi e titoli e genera user_box.json."
     device_not_connected: "Dispositivo non connesso. Tentativo di connessione automatica in corso..."
     connected: "✓ Connesso a {serial}!"
     connect_error: "Impossibile connettersi al dispositivo: {error}"

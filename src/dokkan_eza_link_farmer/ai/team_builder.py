@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -530,18 +531,31 @@ class TeamBuilder:
     ) -> list[DokkanCard]:
         del dokkandb
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import (
-            load_and_migrate_box,
-            resolve_box_path,
-        )
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
-        box_path = resolve_box_path(box_path)
+        box_path = box_path or AppPaths.get_user_box_path()
         if not os.path.exists(box_path):
             raise FileNotFoundError(
                 f"Box file {box_path} not found. Run a box scan first or check your box path."
             )
 
-        data = load_and_migrate_box(box_path)
+        with open(box_path, encoding="utf-8") as f:
+            try:
+                data = json.load(f)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Corrupted JSON in box file {box_path}: {exc}") from exc
+
+        if not isinstance(data, dict):
+            raise TypeError(
+                f"Corrupted box file {box_path}: expected JSON object, got {type(data).__name__}."
+            )
+        if data.get("schema_version") != 3:
+            raise ValueError(
+                f"Unsupported box schema in {box_path}: "
+                f"expected schema_version == 3, got {data.get('schema_version')!r}."
+            )
+        if not isinstance(data.get("cards"), list):
+            raise TypeError(f"Corrupted box file {box_path}: 'cards' must be a list.")
 
         card_dicts = data.get("cards", [])
         syncer = DokkanSyncer()

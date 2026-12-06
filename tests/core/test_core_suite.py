@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import sys
 import unittest.mock
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 from tests.harness.fake_dokkandb import (
     FakeDokkanDBClient,
     fake_dokkandb_requests_get,
@@ -106,9 +106,11 @@ class TestFakeDokkanDBHarness:
         assert "Guards" in card_1001.get("passive_skill_description", "")
 
     def test_search_and_linking_partners(self, fake_dokkandb: FakeDokkanDBClient) -> None:
+        from dokkan_eza_link_farmer.ai.syncer import find_best_linking_partners
+
         goku_cards = fake_dokkandb.search_cards("Goku")
         assert len(goku_cards) > 0
-        partners = fake_dokkandb.get_best_linking_partners(1001)
+        partners = find_best_linking_partners(fake_dokkandb, 1001)
         assert isinstance(partners, list)
 
     def test_http_request_interceptor(self) -> None:
@@ -201,15 +203,6 @@ class TestSystemTools:
 
 class TestAppPaths:
     """Verifies AppPaths single source of truth, fallbacks, and env overrides."""
-
-    @pytest.fixture(autouse=True)
-    def clean_canonical_box(self) -> Iterator[None]:
-        canonical = Path("config/box.json")
-        if canonical.exists():
-            canonical.unlink()
-        yield
-        if canonical.exists():
-            canonical.unlink()
 
     def test_default_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("DOKKAN_FARMER_HOME", raising=False)
@@ -305,26 +298,6 @@ class TestAppPaths:
 
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
-
-    def test_sync_box_cache_runtime_override(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import (
-            CANONICAL_BOX_PATH,
-            sync_box_cache,
-        )
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        os.makedirs("config", exist_ok=True)
-        canonical_file = Path(CANONICAL_BOX_PATH)
-        canonical_file.write_text('{"schema_version": 3, "cards": []}', encoding="utf-8")
-        try:
-            sync_box_cache(CANONICAL_BOX_PATH)
-            target = tmp_path / "user_box.json"
-            assert target.exists()
-        finally:
-            if canonical_file.exists():
-                canonical_file.unlink()
 
     def test_episodic_memory_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

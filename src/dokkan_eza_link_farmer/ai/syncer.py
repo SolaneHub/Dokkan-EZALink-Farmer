@@ -447,11 +447,8 @@ class DokkanSyncer:
         """
         box_path = user_box_file or self.user_box_file
         if not os.path.exists(box_path):
-            if os.path.exists("config/box.json"):
-                box_path = "config/box.json"
-            else:
-                logger.warning(f"User box file {box_path} does not exist.")
-                return []
+            logger.warning(f"User box file {box_path} does not exist.")
+            return []
 
         try:
             with open(box_path, encoding="utf-8") as f:
@@ -527,16 +524,11 @@ class DokkanSyncer:
         save_to_file: bool = True,
     ) -> list[DokkanCard]:
         """
-        Enriches all cards in box_file (defaulting to config/box.json or user_box.json)
+        Enriches all cards in box_file (defaulting to AppPaths.get_user_box_path())
         with category_ids, LeaderSkillSpec, and passive tactical tags from DokkanDB,
         persisting full models back to disk cache.
         """
-        target_path = box_file
-        if not target_path:
-            if os.path.exists("config/box.json"):
-                target_path = "config/box.json"
-            else:
-                target_path = self.user_box_file
+        target_path = box_file or self.user_box_file
 
         cards = self.sync_user_box_details(
             user_box_file=target_path,
@@ -590,28 +582,22 @@ class DokkanSyncer:
 
 
 def load_user_box_card_ids() -> list[int]:
-    """Loads player-owned card IDs from schema v3 user_box.json / config/box.json if available."""
-    candidate_paths = [
-        AppPaths.get_user_box_path(),
-        "config/box.json",
-        "config/my_box.json",
-        "box.json",
-    ]
-    for p in candidate_paths:
-        if os.path.exists(p):
-            try:
-                with open(p, encoding="utf-8") as f:
-                    data = json.load(f)
-                if not isinstance(data, dict) or data.get("schema_version") != 3:
-                    continue
-                cards = data.get("cards")
-                if not isinstance(cards, list):
-                    continue
-                ids = [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
-                if ids:
-                    return ids
-            except Exception as e:
-                logger.warning(f"Error reading user box file {p}: {e}")
+    """Loads player-owned card IDs from schema v3 user_box.json if available."""
+    box_path = AppPaths.get_user_box_path()
+    if os.path.exists(box_path):
+        try:
+            with open(box_path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or data.get("schema_version") != 3:
+                return []
+            cards = data.get("cards")
+            if not isinstance(cards, list):
+                return []
+            ids = [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
+            if ids:
+                return ids
+        except (OSError, ValueError, TypeError) as e:
+            logger.warning(f"Error reading user box file {box_path}: {e}")
     return []
 
 
