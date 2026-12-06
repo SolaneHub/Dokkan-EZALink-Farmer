@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import requests
@@ -147,7 +147,7 @@ class DokkanDBClient:
         if not data:
             return []
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         results: list[dict[str, Any]] = []
         for raw_item in data:
             raw_obj: Any = raw_item
@@ -164,12 +164,12 @@ class DokkanDBClient:
                 et_str = item.get("end_at")
                 if st_str and et_str:
                     try:
-                        st = datetime.fromisoformat(st_str.replace("Z", "+00:00"))
-                        et = datetime.fromisoformat(et_str.replace("Z", "+00:00"))
+                        st = datetime.fromisoformat(st_str)
+                        et = datetime.fromisoformat(et_str)
                         if st.tzinfo is None:
-                            st = st.replace(tzinfo=timezone.utc)
+                            st = st.replace(tzinfo=UTC)
                         if et.tzinfo is None:
-                            et = et.replace(tzinfo=timezone.utc)
+                            et = et.replace(tzinfo=UTC)
                         if st <= now <= et:
                             is_open = True
                     except Exception:
@@ -269,7 +269,7 @@ class DokkanDBClient:
         - In Search of Greater Power! God-Level Intensive Training (Whis)
         """
         all_events = self.get_events(region=region)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         target_keywords = [
             "chamber of spirit and time",
@@ -293,12 +293,12 @@ class DokkanDBClient:
                 et_str = ev.get("end_at")
                 if st_str and et_str:
                     try:
-                        st = datetime.fromisoformat(st_str.replace("Z", "+00:00"))
-                        et = datetime.fromisoformat(et_str.replace("Z", "+00:00"))
+                        st = datetime.fromisoformat(st_str)
+                        et = datetime.fromisoformat(et_str)
                         if st.tzinfo is None:
-                            st = st.replace(tzinfo=timezone.utc)
+                            st = st.replace(tzinfo=UTC)
                         if et.tzinfo is None:
-                            et = et.replace(tzinfo=timezone.utc)
+                            et = et.replace(tzinfo=UTC)
                         if st <= now <= et:
                             is_open = True
                     except Exception:
@@ -410,7 +410,7 @@ class DokkanDBClient:
             logger.debug(f"Could not resolve area-tabs for challenge: {e}")
 
         all_events = self.get_events(region=region, force_refresh=force_refresh)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         results: list[dict[str, Any]] = []
 
         for ev in all_events:
@@ -432,12 +432,12 @@ class DokkanDBClient:
             et_str = ev.get("end_at")
             if st_str and et_str:
                 try:
-                    st = datetime.fromisoformat(st_str.replace("Z", "+00:00"))
-                    et = datetime.fromisoformat(et_str.replace("Z", "+00:00"))
+                    st = datetime.fromisoformat(st_str)
+                    et = datetime.fromisoformat(et_str)
                     if st.tzinfo is None:
-                        st = st.replace(tzinfo=timezone.utc)
+                        st = st.replace(tzinfo=UTC)
                     if et.tzinfo is None:
-                        et = et.replace(tzinfo=timezone.utc)
+                        et = et.replace(tzinfo=UTC)
                     if st <= now <= et:
                         is_open = True
                     elif et < now and active_status not in ("normal", "portal"):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.art_variants import (
@@ -118,7 +118,7 @@ def register_card(
                 "copies": 1,
                 "swipe_page": swipe_page,
                 "grid_slot": grid_slot,
-                "scanned_at": datetime.now(timezone.utc).isoformat(),
+                "scanned_at": datetime.now(UTC).isoformat(),
             }
         )
         card_record.setdefault("leader_skill", "")

@@ -7,7 +7,7 @@ name = "dokkan-eza-link-farmer"
 version = "2.5.0"
 description = "Specialized endgame automation for DBZ Dokkan Battle - Extreme Z-Battle (EZA 999 Zeni), Link Leveling, Character Box Scanner & AI Team Builder"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [
     { name = "SolaneHub" }
@@ -22,8 +22,6 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Games/Entertainment",
@@ -50,6 +48,9 @@ dev = [
     "pyright>=1.1.0",
 ]
 
+[tool.uv]
+link-mode = "copy"
+
 [project.scripts]
 Launch-Dokkan-EZALink = "dokkan_eza_link_farmer.__main__:main"
 dokkan-eza-link = "dokkan_eza_link_farmer.__main__:main"
@@ -60,6 +61,7 @@ packages = ["src/dokkan_eza_link_farmer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", ".github/scripts"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -67,13 +69,15 @@ addopts = "-v --strict-markers -m 'not slow'"
 markers = [
     "slow: marks end-to-end multi-cycle vision/OCR tests (pre-release matrix)",
     "fast: purely logical in-memory tests",
+    "ci: architectural invariants, version parity, and release tooling checks",
     "real_time: marks tests that must run with real CPU wall-clock time",
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 100
 src = ["src"]
+extend-include = [".github/scripts/**", "tools/**"]
 exclude = [
     ".git",
     "__pycache__",
@@ -105,7 +109,6 @@ ignore = [
     "D400",    # Trailing period in docstring summary
     "D401",    # Imperative mood in docstring summary
     "D415",    # Terminal punctuation in docstring summary
-    "PYI034",  # Requires Python 3.11+ typing.Self (project targets >=3.10)
     # Noisy or domain-inappropriate rules
     "CPY001",  # Missing copyright notice
     "PLR2004", # Magic value comparisons (resolution/coordinates/STA constants)
@@ -130,23 +133,23 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001"]
-"scripts/**" = ["SLF001", "INP001", "S103", "S605"]
-"tools/**" = ["S101", "INP001", "S103", "S311"]
-"main.py" = ["INP001"]
+"tools/**" = ["S101", "INP001", "S103", "S311", "S605"]
+".github/scripts/**" = ["S101", "INP001", "S310", "PERF203"]
+"build_exe.py" = ["INP001", "S103"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dokkan_eza_link_farmer"]
 
 [tool.pyright]
-include = ["src", "main.py", "scripts", "tools", "tests"]
-extraPaths = ["src"]
+include = ["src", "build_exe.py", "tools", "tests", ".github/scripts"]
+extraPaths = [".", "src", ".github/scripts"]
 exclude = [
     "**/__pycache__",
     "build",
     "dist",
     ".venv",
 ]
-pythonVersion = "3.10"
+pythonVersion = "3.12"
 pythonPlatform = "All"
 venvPath = "."
 venv = ".venv"

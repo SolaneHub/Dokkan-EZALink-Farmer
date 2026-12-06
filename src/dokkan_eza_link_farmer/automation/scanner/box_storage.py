@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from dokkan_eza_link_farmer.ai.art_variants import (
@@ -152,7 +152,7 @@ def save_box(
     total_instances = sum(int(c.get("copies", 1)) for c in scanned_cards.values())
     payload = {
         "schema_version": 3,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
         "total_cards": total_instances,
         "unique_cards": len(scanned_cards),
         "cards": card_list,

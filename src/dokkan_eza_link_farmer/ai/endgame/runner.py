@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class EndgameStageOutcome(str, Enum):
+class EndgameStageOutcome(StrEnum):
     """Outcome of a single combat run."""
 
     VICTORY = "victory"
@@ -69,7 +69,7 @@ class EndgameStageOutcome(str, Enum):
     ABORTED = "aborted"
 
 
-class EndgameRunnerState(str, Enum):
+class EndgameRunnerState(StrEnum):
     """Internal state machine states for EndgameRunner."""
 
     IDLE = "IDLE"

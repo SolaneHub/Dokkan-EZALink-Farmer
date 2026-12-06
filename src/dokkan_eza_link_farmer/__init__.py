@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from dokkan_eza_link_farmer._version import __version__
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
@@ -20,7 +21,6 @@ from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
-__version__ = "2.5.0"
 __author__ = "SolaneHub"
 
 

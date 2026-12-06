@@ -12,7 +12,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class AIModelFamily(str, Enum):
+class AIModelFamily(StrEnum):
     """Supported AI model architectures."""
 
     QWEN = "qwen"
@@ -56,7 +56,7 @@ class AIModelFamily(str, Enum):
         return cls.QWEN
 
 
-class SupportedAIModel(str, Enum):
+class SupportedAIModel(StrEnum):
     """Officially supported models for local AI inference (Apple Silicon / 8GB VRAM)."""
 
     LLAMA_3_2_3B = "llama3.2:3b"

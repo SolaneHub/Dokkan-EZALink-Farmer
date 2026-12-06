@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
-from typing import Any
+from typing import Any, Self
 
 
 def get_resource_path(relative_path: str) -> str:
@@ -207,7 +207,7 @@ class SingleInstanceMutex:
             self._lock_file = None
         self.is_locked = False
 
-    def __enter__(self) -> SingleInstanceMutex:
+    def __enter__(self) -> Self:
         self.acquire()
         return self
 

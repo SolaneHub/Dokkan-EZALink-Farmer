@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from dokkan_eza_link_farmer.ai.art_variants import (
@@ -300,7 +300,7 @@ class BoxScannerTask(BaseTask):
     def run(self) -> None:
         """Main automated scanning loop using OCR detail evaluation and swipe progression."""
         self._setup_file_logger()
-        start_time = datetime.now(timezone.utc)
+        start_time = datetime.now(UTC)
         logger.info("=" * 70)
         logger.info(
             f"=== Dokkan Box Scanner Session Started: {start_time.strftime('%Y-%m-%d %H:%M:%S UTC')} ==="
@@ -440,7 +440,7 @@ class BoxScannerTask(BaseTask):
             self.log(f"❌ Box scan interrupted by error: {exc}")
             raise
         finally:
-            end_time = datetime.now(timezone.utc)
+            end_time = datetime.now(UTC)
             duration = end_time - start_time
             total_cards = (
                 sum(int(c.get("copies", 1)) for c in self.scanned_cards.values())
