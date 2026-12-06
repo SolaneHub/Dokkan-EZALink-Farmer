@@ -6,20 +6,18 @@ from __future__ import annotations
 
 import pytest
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     DokkanCard,
+    LeaderSkillSpec,
     PassiveTags,
 )
 from dokkan_eza_link_farmer.ai.formatters import (
     format_team_summary_table,
     generate_deterministic_tactical_guide,
 )
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    LeaderSkillSpec,
-)
+from dokkan_eza_link_farmer.ai.passive_parser import parse_defense_mechanics
 from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
 )
@@ -169,7 +167,7 @@ def test_ss3_goku_pre_attack_only_parsing_and_slot1_disqualification(
     lethal_endgame_stage: BossStage,
 ) -> None:
     """Verifies SS3 Goku's pre-attack DR is parsed with Ki 18 threshold and disqualified from Slot 1."""
-    def_mech = ss3_goku_golden_fist.parse_defense_mechanics()
+    def_mech = parse_defense_mechanics(ss3_goku_golden_fist)
     assert def_mech["has_pre_attack_only_dr"] is True
     assert def_mech["pre_attack_dr"] == 50
     assert ss3_goku_golden_fist.pre_attack_dr_percent == 50

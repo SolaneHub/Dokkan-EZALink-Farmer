@@ -1,5 +1,6 @@
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
-from dokkan_eza_link_farmer.ai.models import BossPhase, BossStage, DokkanCard
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.synergy import evaluate_rotation_pair, optimize_rotations_for_team
 

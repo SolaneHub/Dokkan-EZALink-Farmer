@@ -28,7 +28,7 @@ class TestScenarioFarmingIntegration:
         config = runner.create_default_config()
 
         task = EZAFarmTask(
-            adb=runner.adb,  # type: ignore[arg-type]
+            adb=runner.adb,
             vision=runner.vision,
             config=config,
             target_level=3,
@@ -71,7 +71,7 @@ class TestScenarioFarmingIntegration:
         config = runner.create_default_config()
 
         task = EZAFarmTask(
-            adb=runner.adb,  # type: ignore[arg-type]
+            adb=runner.adb,
             vision=runner.vision,
             config=config,
             target_level=999,
@@ -114,7 +114,7 @@ class TestScenarioFarmingIntegration:
         config = runner.create_default_config()
 
         task = LinkLevelFarmTask(
-            adb=runner.adb,  # type: ignore[arg-type]
+            adb=runner.adb,
             vision=runner.vision,
             config=config,
             runs=2,
@@ -159,7 +159,7 @@ class TestScenarioFarmingIntegration:
         config = runner.create_default_config()
 
         task = LinkLevelFarmTask(
-            adb=runner.adb,  # type: ignore[arg-type]
+            adb=runner.adb,
             vision=runner.vision,
             config=config,
             runs=None,  # Infinite until limit reached
@@ -203,7 +203,7 @@ class TestScenarioFarmingIntegration:
         config["link_leveling"]["stamina_refill_mode"] = "none"
 
         task = LinkLevelFarmTask(
-            adb=runner.adb,  # type: ignore[arg-type]
+            adb=runner.adb,
             vision=runner.vision,
             config=config,
             runs=None,

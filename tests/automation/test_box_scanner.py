@@ -7,59 +7,72 @@ Tests:
 4. DokkanSyncer caching, chunk processing, and lazy box detail syncing completely in-memory.
 """
 
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import json
 import os
 import tempfile
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import fake_dokkandb_requests_get
+from tests.harness.scenario_runner import FakeVision
 
 from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.automation.tasks.box_scanner import (
-    BoxScannerTask,
-    _normalize_title,
+from dokkan_eza_link_farmer.automation.scanner.card_registry import register_card
+from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
+    CatalogMatcher,
+    normalize_title,
 )
+from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import detect_rainbow_star
+from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
+
+
+def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
+    return [], 0.0
 
 
 class TestTitleNormalizationAndTextMatching:
     """Validates title normalization and OCR prefix stripping."""
 
     def test_normalize_title(self) -> None:
-        assert _normalize_title("Risky Covering Fire") == "riskycoveringfire"
-        assert _normalize_title("Time's Guidance!") == "timesguidance"
-        assert _normalize_title("Power-Taken  From Others") == "powertakenfromothers"
-        assert _normalize_title("Super Saiyan Goku (Angel)") == "supersaiyangokuangel"
+        assert normalize_title("Risky Covering Fire") == "riskycoveringfire"
+        assert normalize_title("Time's Guidance!") == "timesguidance"
+        assert normalize_title("Power-Taken  From Others") == "powertakenfromothers"
+        assert normalize_title("Super Saiyan Goku (Angel)") == "supersaiyangokuangel"
 
     def test_growth_prefix_cleanup(self) -> None:
-        scanner = BoxScannerTask(adb=MagicMock(), vision=MagicMock(), config={})
-        scanner._subname_index = {
-            _normalize_title("Inescapable Justice"): {
-                "id": 1020011,
-                "name": "Toppo",
-                "subname": "Inescapable Justice",
-            },
-            _normalize_title("Courage to Confront Evil"): {
-                "id": 1029621,
-                "name": "Videl",
-                "subname": "Courage to Confront Evil",
-            },
+        matcher = CatalogMatcher()
+        matcher.subname_index = {
+            normalize_title("Inescapable Justice"): [
+                {
+                    "id": 1020011,
+                    "name": "Toppo",
+                    "subname": "Inescapable Justice",
+                }
+            ],
+            normalize_title("Courage to Confront Evil"): [
+                {
+                    "id": 1029621,
+                    "name": "Videl",
+                    "subname": "Courage to Confront Evil",
+                }
+            ],
         }
 
         # Stripping Growth variants
-        m1 = scanner._match_card_by_text("Growth Inescapable Justice")
+        m1 = matcher.match_card_by_text("Growth Inescapable Justice")
         assert m1 is not None
         assert m1["id"] == 1020011
 
-        m2 = scanner._match_card_by_text("owth - Courage to Confront Evil")
+        m2 = matcher.match_card_by_text("owth - Courage to Confront Evil")
         assert m2 is not None
         assert m2["id"] == 1029621
 
-        m3 = scanner._match_card_by_text("wth. Inescapable Justice")
+        m3 = matcher.match_card_by_text("wth. Inescapable Justice")
         assert m3 is not None
         assert m3["id"] == 1020011
 
@@ -68,44 +81,50 @@ class TestRainbowStarDetection:
     """Validates HSV sparkling facet mask detection for rainbow 100% potential."""
 
     def test_rainbow_star_detection(self) -> None:
-        scanner = BoxScannerTask(adb=MagicMock(), vision=MagicMock(), config={})
-
         # Blank non-rainbow crop
         black_crop = np.zeros((200, 200, 3), dtype=np.uint8)
-        assert scanner._detect_rainbow_star(black_crop) is False
+        assert detect_rainbow_star(black_crop) is False
 
         # Cyan facets placed in bottom-right star corner (y: 100..160, x: 130..190)
         rainbow_crop = np.zeros((200, 200, 3), dtype=np.uint8)
         rainbow_crop[100:160, 130:190] = [255, 255, 0]  # Cyan in BGR
-        assert scanner._detect_rainbow_star(rainbow_crop) is True
+        assert detect_rainbow_star(rainbow_crop) is True
 
 
 class TestCardDeduplicationAndAntiCollision:
     """Validates duplicate card registration and distance-based anti-collision."""
 
     def test_overlap_duplicate_protection(self) -> None:
-        scanner = BoxScannerTask(adb=MagicMock(), vision=MagicMock(), config={})
-        scanner._recently_scanned_positions = {}
+        scanner = BoxScannerTask(
+            adb=FakeADBClient(),
+            vision=FakeVision(),
+            config={},
+            ocr_engine=_empty_ocr,
+        )
+        scanner.session_ctx.recently_scanned_positions.clear()
         scanner.scanned_cards = {}
 
         cand = {"card_id": 1020281, "name": "Tien", "subname": "Risky Covering Fire", "rarity": 4}
         crop = np.zeros((100, 100, 3), dtype=np.uint8)
 
         # Initial scan at row cy=858
-        scanner._register_card(cand, score=0.92, crop=crop, cy=858.0, cx=325)
+        register_card(scanner.session_ctx, cand, score=0.92, crop=crop, cy=858.0, cx=325)
         assert scanner.scanned_cards[1020281]["copies"] == 1
 
         # Re-scan at overlapping row cy=870 (distance < 180px) -> copies remain 1
-        scanner._register_card(cand, score=0.91, crop=crop, cy=870.0, cx=325)
+        register_card(scanner.session_ctx, cand, score=0.91, crop=crop, cy=870.0, cx=325)
         assert scanner.scanned_cards[1020281]["copies"] == 1
 
         # Scan distinct separate copy at bottom row cy=1626 (distance > 180px) -> copies = 2
-        scanner._register_card(cand, score=0.89, crop=crop, cy=1626.0, cx=325)
+        register_card(scanner.session_ctx, cand, score=0.89, crop=crop, cy=1626.0, cx=325)
         assert scanner.scanned_cards[1020281]["copies"] == 2
 
     def test_anti_collision_dupe_mandatory_adjacency(self) -> None:
         scanner = BoxScannerTask(
-            adb=MagicMock(), vision=MagicMock(), config={"pure_grid_mode": False}
+            adb=FakeADBClient(),
+            vision=FakeVision(),
+            config={"pure_grid_mode": False},
+            ocr_engine=_empty_ocr,
         )
         crop = np.zeros((100, 100, 3), dtype=np.uint8)
 
@@ -113,29 +132,43 @@ class TestCardDeduplicationAndAntiCollision:
         card_b = {"card_id": 2002, "name": "Vegeta B", "rarity": 4}
 
         # Slot 1 registers Card A (New)
-        assert scanner._register_card(card_a, score=0.90, crop=crop, cy=600.0, cx=110) is True
+        assert (
+            register_card(scanner.session_ctx, card_a, score=0.90, crop=crop, cy=600.0, cx=110)
+            is True
+        )
         assert scanner.scanned_cards[1001]["copies"] == 1
 
         # Slot 2 adjacent registers Card A (Dupe)
-        assert scanner._register_card(card_a, score=0.88, crop=crop, cy=600.0, cx=325) is True
+        assert (
+            register_card(scanner.session_ctx, card_a, score=0.88, crop=crop, cy=600.0, cx=325)
+            is True
+        )
         assert scanner.scanned_cards[1001]["copies"] == 2
 
         # Slot 3 is Card B (New)
-        assert scanner._register_card(card_b, score=0.91, crop=crop, cy=600.0, cx=540) is True
+        assert (
+            register_card(scanner.session_ctx, card_b, score=0.91, crop=crop, cy=600.0, cx=540)
+            is True
+        )
         assert scanner.scanned_cards[2002]["copies"] == 1
 
         # Slot 4 non-adjacent duplicate of Card A is rejected
-        assert scanner._register_card(card_a, score=0.89, crop=crop, cy=600.0, cx=755) is False
+        assert (
+            register_card(scanner.session_ctx, card_a, score=0.89, crop=crop, cy=600.0, cx=755)
+            is False
+        )
         assert scanner.scanned_cards[1001]["copies"] == 2
 
     def test_wrap_around_cycle_detection_stops_scan(self) -> None:
+        adb = FakeADBClient(screen_size=(1080, 1920))
+        adb.set_current_frame(np.zeros((1920, 1080, 3), dtype=np.uint8))
         scanner = BoxScannerTask(
-            adb=MagicMock(), vision=MagicMock(), config={"pure_grid_mode": False}, fresh_scan=True
+            adb=adb,
+            vision=FakeVision(),
+            config={"pure_grid_mode": False},
+            fresh_scan=True,
+            ocr_engine=_empty_ocr,
         )
-        scanner.adb.get_screen_size = MagicMock(return_value=(1080, 1920))
-        scanner.adb.screencap = MagicMock(return_value=np.zeros((1920, 1080, 3), dtype=np.uint8))
-        scanner._ocr = MagicMock()
-        scanner._ocr.return_value = ([], 0.0)
 
         # Mock scan_detail_screen to return 20 distinct cards, then loop back to card 1000
         cards_sequence = [
@@ -160,7 +193,7 @@ class TestCardDeduplicationAndAntiCollision:
                 "dokkan_eza_link_farmer.automation.tasks.box_scanner.advance_to_next_card",
                 return_value=(np.zeros((1920, 1080, 3), dtype=np.uint8), True),
             ),
-            patch.object(scanner, "_is_card_details_screen", return_value=True),
+            patch.object(scanner, "is_card_details_screen", return_value=True),
             patch(
                 "dokkan_eza_link_farmer.automation.tasks.box_scanner.ensure_detail_page_3",
                 return_value=np.zeros((1920, 1080, 3), dtype=np.uint8),
@@ -191,7 +224,13 @@ class TestDokkanSyncerInMemory:
                 # Lazy details fetching for box
                 box_file = os.path.join(tmpdir, "user_box.json")
                 with open(box_file, "w", encoding="utf-8") as f:
-                    json.dump({"cards": [{"id": 1001, "is_rainbow": True, "is_eza": True}]}, f)
+                    json.dump(
+                        {
+                            "schema_version": 3,
+                            "cards": [{"id": 1001, "is_rainbow": True, "is_eza": True}],
+                        },
+                        f,
+                    )
 
                 cards = syncer.sync_user_box_details(user_box_file=box_file, concurrency=1)
                 assert len(cards) == 1
@@ -327,6 +366,7 @@ class TestFreshScanFlag:
     def test_box_scanner_fresh_scan_discards_existing_box(self) -> None:
         with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as tf:
             payload = {
+                "schema_version": 3,
                 "total_cards": 2,
                 "unique_cards": 2,
                 "cards": [
@@ -340,22 +380,24 @@ class TestFreshScanFlag:
         try:
             # 1. Normal incremental scan: loads existing box
             scanner_incr = BoxScannerTask(
-                adb=MagicMock(),
-                vision=MagicMock(),
+                adb=FakeADBClient(),
+                vision=FakeVision(),
                 config={},
                 output_file=tf_path,
                 fresh_scan=False,
+                ocr_engine=_empty_ocr,
             )
             assert 1001 in scanner_incr.scanned_cards
             assert len(scanner_incr.scanned_cards) == 2
 
             # 2. Fresh scan: discards existing box, starts from 0
             scanner_fresh = BoxScannerTask(
-                adb=MagicMock(),
-                vision=MagicMock(),
+                adb=FakeADBClient(),
+                vision=FakeVision(),
                 config={},
                 output_file=tf_path,
                 fresh_scan=True,
+                ocr_engine=_empty_ocr,
             )
             assert len(scanner_fresh.scanned_cards) == 0
             assert scanner_fresh.fresh_scan is True
@@ -371,16 +413,25 @@ class TestFreshScanFlag:
         from dokkan_eza_link_farmer.ui.wizards import handle_box_scan_interactive
 
         for flag in ("--fresh", "--clean", "--reset", "-f", "--from-scratch"):
-            engine = MagicMock()
-            engine.adb.is_connected.return_value = True
-            engine.dokkandb.get_user_box_card_ids.return_value = [1001, 1002]
+            recorded: list[dict[str, Any]] = []
+
+            def _record_scan(rec: list[dict[str, Any]] = recorded, **kw: Any) -> bool:
+                rec.append(kw)
+                return True
+
+            engine = SimpleNamespace(
+                adb=SimpleNamespace(is_connected=lambda: True),
+                dokkandb=SimpleNamespace(get_user_box_card_ids=lambda: [1001, 1002]),
+                start_box_scanner=_record_scan,
+            )
             console = Console(file=StringIO())
 
-            handle_box_scan_interactive(engine, console, args=["scan-box", flag, "20"])
-            assert engine.start_box_scanner.called
-            call_kw = engine.start_box_scanner.call_args[1]
-            assert call_kw.get("fresh_scan") is True
-            assert call_kw.get("max_cards_to_scan") == 20
+            from typing import cast
+
+            handle_box_scan_interactive(cast("Any", engine), console, args=["scan-box", flag, "20"])
+            assert len(recorded) == 1
+            assert recorded[0].get("fresh_scan") is True
+            assert recorded[0].get("max_cards_to_scan") == 20
 
 
 class TestDynamicResolutionScaling:

@@ -1,4 +1,3 @@
-# pyright: reportPrivateUsage=false
 """Unified test suite for Combat Telemetry, Endgame Runner, and Subsystem Isolation.
 
 Consolidates:
@@ -19,16 +18,27 @@ import ast
 import inspect
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from dokkan_eza_link_farmer import ai
 from dokkan_eza_link_farmer.ai.boss_catalog import (
     get_boss_stage,
     list_boss_stages,
     resolve_stage_input,
+)
+from dokkan_eza_link_farmer.ai.boss_models import (
+    BossEnemy,
+    BossPhase,
+    BossStage,
+)
+from dokkan_eza_link_farmer.ai.card_models import (
+    CardForm,
+    DokkanCard,
+    LeaderSkillSpec,
+    PassiveTags,
+    SATags,
 )
 from dokkan_eza_link_farmer.ai.endgame import (
     CombatRingBuffer,
@@ -47,20 +57,9 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     is_debug_telemetry_enabled,
     set_debug_telemetry,
 )
-from dokkan_eza_link_farmer.ai.models import (
-    BossEnemy,
-    BossPhase,
-    BossStage,
-    CardForm,
-    DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-    SATags,
-)
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.automation.tasks import (
     box_scanner,
-    challenge_task,
     eza_farm,
     link_level_farm,
     stage_farm,
@@ -848,6 +847,7 @@ class TestEpisodicMemoryDecisionTree:
         mem1.save()
 
         mem2 = EpisodicMemory(cache_path=cache_file)
+        assert mem2.schema_version == 3
         s_data = mem2.get_stage_data(1001)
         assert s_data["stage_id"] == 1001
         assert s_data["current_leader_id"] == 1012901
@@ -929,7 +929,7 @@ def test_box_and_stage(
 
     cards = [c1_lead, c2_tank, c3_dps, c4_sup, c5_weak, c6_fill, c7_sub, c8_sub2]
 
-    box_data = {"cards": [c.to_dict() for c in cards]}
+    box_data = {"schema_version": 3, "cards": [c.to_dict() for c in cards]}
     box_path.write_text(json.dumps(box_data, indent=2), encoding="utf-8")
 
     stage = BossStage(
@@ -1344,13 +1344,13 @@ class TestEndgameRunnerEdgeCases:
         from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
         test_box = tmp_path / "user_box.json"
-        test_payload = {"cards": [{"id": 1099991, "name": "Test Card"}]}
+        test_payload = {"schema_version": 3, "cards": [{"id": 1099991, "name": "Test Card"}]}
         test_box.write_text(json.dumps(test_payload), encoding="utf-8")
 
         db = DokkanDBClient(cache_dir=str(tmp_path))
         with patch(
-            "dokkan_eza_link_farmer.integrations.dokkandb_client.DEFAULT_USER_BOX_PATH",
-            str(test_box),
+            "dokkan_eza_link_farmer.integrations.dokkandb_client.AppPaths.get_user_box_path",
+            return_value=str(test_box),
         ):
             box_ids = db.get_user_box_card_ids()
             assert 1099991 in box_ids
@@ -1418,7 +1418,7 @@ class TestSubsystemIsolation:
 
     def test_farming_tasks_zero_endgame_imports(self) -> None:
         """Verifies through AST analysis that farming tasks have zero imports of telemetry or endgame."""
-        for mod in (eza_farm, stage_farm, link_level_farm, box_scanner, challenge_task):
+        for mod in (eza_farm, stage_farm, link_level_farm, box_scanner):
             source = inspect.getsource(mod)
             tree = ast.parse(source)
             for node in ast.walk(tree):
@@ -1430,47 +1430,6 @@ class TestSubsystemIsolation:
                     mod_name = node.module or ""
                     assert "telemetry" not in mod_name
                     assert "endgame" not in mod_name
-
-    def test_lazy_export_interface_on_ai_package(self) -> None:
-        """Verifies that accessing endgame exports on dokkan_eza_link_farmer.ai works via __getattr__."""
-        runner_cls = ai.EndgameRunner
-        assert runner_cls is EndgameRunner
-
-        ring_cls = ai.CombatRingBuffer
-        assert ring_cls is CombatRingBuffer
-
-        apply_fn = ai.apply_team_in_game
-        assert callable(apply_fn)
-
-        assert ai.endgame is not None
-
-        ai_dir = dir(ai)
-        for sym in ai._LAZY_ENDGAME_EXPORTS:
-            assert sym in ai_dir, f"Expected {sym} to be present in dir(ai)"
-            val = getattr(ai, sym)
-            assert val is not None, f"Expected {sym} to resolve to non-None value"
-
-        with pytest.raises(AttributeError):
-            _ = ai.NonExistentAIComponent
-
-    def test_concurrent_lazy_export_access(self) -> None:
-        """Verifies thread-safe concurrent access to lazy exports on dokkan_eza_link_farmer.ai."""
-        import concurrent.futures
-
-        def load_symbol(sym_name: str) -> Any:
-            return getattr(ai, sym_name)
-
-        symbols = [
-            "EndgameRunner",
-            "CombatRingBuffer",
-            "endgame",
-            "apply_team_in_game",
-        ]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-            futures = [executor.submit(load_symbol, s) for s in symbols * 5]
-            for f in concurrent.futures.as_completed(futures):
-                res = f.result()
-                assert res is not None
 
     def test_canonical_endgame_modules(self) -> None:
         """Verifies that endgame package and its canonical modules remain operational."""
@@ -1486,6 +1445,96 @@ class TestSubsystemIsolation:
         assert endgame.telemetry.CombatRingBuffer is CombatRingBuffer
         assert "runner" in endgame.__all__
         assert "telemetry" in endgame.__all__
+
+    def test_ai_package_contains_zero_rich_imports(self) -> None:
+        """Verifies via AST that no module in dokkan_eza_link_farmer.ai imports rich."""
+        ai_dir = Path(__file__).resolve().parents[2] / "src" / "dokkan_eza_link_farmer" / "ai"
+        for py_file in ai_dir.rglob("*.py"):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert not alias.name.startswith("rich"), f"{py_file} imports {alias.name}"
+                elif isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    assert not mod.startswith("rich"), f"{py_file} imports from {mod}"
+
+    def test_single_orchestrator_no_duplicate_challenge_farm(self) -> None:
+        """Verifies BotEngine exposes unified start_ai_endgame/run_ai_endgame_sync without legacy duplicate orchestrators."""
+        assert not hasattr(BotEngine, "start_challenge_farm")
+
+    def test_endgame_runner_multi_batch_missions_and_banner_navigation(
+        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+    ) -> None:
+        """Verifies multi-MissionBatch execution and Challenge banner navigation in EndgameRunner."""
+        import numpy as np
+
+        from dokkan_eza_link_farmer.ai.mission_solver import ChallengeMission, MissionBatch
+
+        _cards, stage, box_path, memory_path = test_box_and_stage
+        m1 = ChallengeMission(id=1, name="Pure Saiyans", description="6 Pure Saiyans")
+        m2 = ChallengeMission(id=2, name="Rainbow", description="All 5 Types")
+        batch1 = MissionBatch(missions=[m1])
+        batch2 = MissionBatch(missions=[m2])
+
+        seen_batches: list[str] = []
+
+        def sim_win(
+            _attempt: int, team: list[DokkanCard], _st: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
+            seen_batches.append(runner.mission_batch.summary if runner.mission_batch else "")
+            snap = TurnSnapshot(
+                turn_number=2,
+                boss_phase_index=1,
+                boss_element=24,
+                boss_element_name="Extreme PHY",
+                boss_hp_percent=0.0,
+                player_hp_percent=100.0,
+                active_rotation=team[:3],
+            )
+            return ("victory", snap, [])
+
+        runner = EndgameRunner(
+            user_box_path=box_path,
+            memory_path=memory_path,
+            boss_stage=stage,
+            max_attempts=2,
+            dry_run=True,
+            mission_batches=[batch1, batch2],
+            battle_simulator=sim_win,
+        )
+
+        with patch(
+            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game", return_value=True
+        ):
+            res = runner.run(stage)
+
+        assert res.success is True
+        assert res.cleared_batches == 2
+        assert res.total_batches == 2
+        assert res.cleared_missions == 2
+        assert m1.is_completed is True
+        assert m2.is_completed is True
+        assert len(seen_batches) == 2
+
+        # Also test Challenge banner scanning & tap
+        mock_adb = MagicMock()
+        mock_adb.screencap.return_value = np.zeros((1920, 1080, 3), dtype=np.uint8)
+        mock_vision = MagicMock()
+        mock_vision.find_banner_on_screen.side_effect = [None, (540, 800, 0.92)]
+        nav_runner = EndgameRunner(
+            adb=mock_adb,
+            vision=mock_vision,
+            dokkandb=MagicMock(),
+            target_event={"id": 1779, "name": "Alternate Art Clash"},
+        )
+        nav_runner.target_banner_img = np.zeros((100, 300, 3), dtype=np.uint8)
+        with patch.object(nav_runner, "wait_check"):
+            found = nav_runner.navigate_to_challenge_banner(1080, 1920)
+        assert found is True
+        assert nav_runner.banner_selected is True
+        mock_adb.swipe.assert_called_once()
+        mock_adb.tap.assert_called_once_with(540, 800, delay_after=2.5)
 
     def test_start_ai_endgame_run_contract_and_alias(self) -> None:
         """Verifies start_ai_endgame_run public contract and on-demand initialization."""
@@ -1544,13 +1593,222 @@ class TestDiscordBotIsolation:
         mock_engine = MagicMock()
         mock_engine.config = {"discord": {"allowed_user_ids": []}}
 
-        bot = DiscordBotClient(mock_engine)
-        bot._main_channel = MagicMock()
-        bot._loop = MagicMock()
-        bot._loop.is_running.side_effect = RuntimeError("Event loop is closed")
+        bot = DiscordBotClient(mock_engine, main_channel=MagicMock())
+        loop_mock = MagicMock()
+        loop_mock.is_running.side_effect = RuntimeError("Event loop is closed")
+        bot.event_loop = loop_mock
 
-        bot._on_bot_log("Test Victory Completed!")
-        bot._on_bot_run(5, 10)
+        bot.on_bot_log("Test Victory Completed!")
+        bot.on_bot_run(5, 10)
+
+
+class _FakeDiscordResponse:
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+        self.deferred = False
+
+    async def send_message(self, content: str | None = None, **kwargs: Any) -> None:
+        self.messages.append({"content": content, **kwargs})
+
+    async def defer(self) -> None:
+        self.deferred = True
+
+
+class _FakeDiscordFollowup:
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+
+    async def send(self, content: str | None = None, **kwargs: Any) -> None:
+        self.messages.append({"content": content, **kwargs})
+
+
+class _FakeDiscordChannel:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send(self, content: str) -> None:
+        self.sent.append(content)
+
+
+class _FakeDiscordInteraction:
+    def __init__(self, user_id: int, channel: Any = None) -> None:
+        self.user = type("FakeUser", (), {"id": user_id})()
+        self.channel = channel
+        self.response = _FakeDiscordResponse()
+        self.followup = _FakeDiscordFollowup()
+
+
+class _FakeDiscordBotEngine:
+    def __init__(self, allowed_user_ids: list[int] | None = None) -> None:
+        self.config: dict[str, Any] = {
+            "discord": {"allowed_user_ids": list(allowed_user_ids or [])}
+        }
+        self.log_callbacks: list[Any] = []
+        self.run_callbacks: list[Any] = []
+        self.actions: list[tuple[str, dict[str, Any]]] = []
+        self.conflict = False
+        self.status_calls = 0
+
+    def register_log_callback(self, cb: Any) -> None:
+        self.log_callbacks.append(cb)
+
+    def register_run_callback(self, cb: Any) -> None:
+        self.run_callbacks.append(cb)
+
+    def get_status_summary(self) -> dict[str, Any]:
+        self.status_calls += 1
+        return {
+            "device_serial": "emulator-5554",
+            "task_running": True,
+            "task_type": "LinkLevelFarmTask",
+            "runs_target": 30,
+            "runs_completed": 5,
+            "current_state": "BATTLE_SCREEN",
+        }
+
+    def get_screenshot(self) -> Any:
+        import numpy as np
+
+        return np.zeros((64, 64, 3), dtype=np.uint8)
+
+    def start_eza_farm(self, target_level: int = 999) -> bool:
+        self.actions.append(("start_eza_farm", {"target_level": target_level}))
+        return not self.conflict
+
+    def start_link_level_farm(self, **kwargs: Any) -> bool:
+        self.actions.append(("start_link_level_farm", kwargs))
+        return not self.conflict
+
+    def start_stage_farm(self, **kwargs: Any) -> bool:
+        self.actions.append(("start_stage_farm", kwargs))
+        return not self.conflict
+
+    def stop_task(self) -> None:
+        self.actions.append(("stop_task", {}))
+
+    def pause_task(self) -> None:
+        self.actions.append(("pause_task", {}))
+
+    def resume_task(self) -> None:
+        self.actions.append(("resume_task", {}))
+
+
+class TestDiscordBotClientBehavioral:
+    """Offline behavioral tests for DiscordBotClient commands, auth, and notifications."""
+
+    def test_allowed_user_ids_and_unauthorized_status_rejected(self) -> None:
+        import asyncio
+
+        pytest.importorskip("discord")
+        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
+
+        engine = _FakeDiscordBotEngine(allowed_user_ids=[111, 222])
+        bot = DiscordBotClient(cast("Any", engine), sync_commands=False)
+
+        assert bot.is_user_allowed(111) is True
+        assert bot.is_user_allowed(999) is False
+
+        async def _run() -> None:
+            await bot.setup_hook()
+            cmd_status: Any = bot.tree.get_command("status")
+            assert cmd_status is not None
+            interaction = _FakeDiscordInteraction(user_id=999)
+            await cmd_status.callback(interaction)
+            assert len(interaction.response.messages) == 1
+            assert interaction.response.messages[0].get("ephemeral") is True
+            assert engine.status_calls == 0
+
+        asyncio.run(_run())
+
+    def test_status_eza_stop_and_screenshot_commands(self) -> None:
+        import asyncio
+
+        pytest.importorskip("discord")
+        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
+
+        engine = _FakeDiscordBotEngine(allowed_user_ids=[111])
+        bot = DiscordBotClient(cast("Any", engine), sync_commands=False)
+
+        async def _run() -> None:
+            await bot.setup_hook()
+
+            # /status
+            status_cmd: Any = bot.tree.get_command("status")
+            assert status_cmd is not None
+            status_ix = _FakeDiscordInteraction(user_id=111)
+            await status_cmd.callback(status_ix)
+            assert engine.status_calls == 1
+            embed = status_ix.response.messages[0]["embed"]
+            field_values = [f.value for f in embed.fields]
+            assert "emulator-5554" in field_values
+            assert "5 / 30" in field_values
+
+            # /eza (success & conflict)
+            eza_cmd: Any = bot.tree.get_command("eza")
+            assert eza_cmd is not None
+            eza_ix = _FakeDiscordInteraction(user_id=111)
+            await eza_cmd.callback(eza_ix, target_level=120)
+            assert engine.actions[-1] == ("start_eza_farm", {"target_level": 120})
+
+            engine.conflict = True
+            eza_conflict_ix = _FakeDiscordInteraction(user_id=111)
+            await eza_cmd.callback(eza_conflict_ix, target_level=200)
+            assert len(eza_conflict_ix.response.messages) == 1
+
+            # /stop
+            stop_cmd: Any = bot.tree.get_command("stop")
+            assert stop_cmd is not None
+            stop_ix = _FakeDiscordInteraction(user_id=111)
+            await stop_cmd.callback(stop_ix)
+            assert engine.actions[-1] == ("stop_task", {})
+
+            # /screenshot
+            shot_cmd: Any = bot.tree.get_command("screenshot")
+            assert shot_cmd is not None
+            shot_ix = _FakeDiscordInteraction(user_id=111)
+            await shot_cmd.callback(shot_ix)
+            assert shot_ix.response.deferred is True
+            assert len(shot_ix.followup.messages) == 1
+            assert shot_ix.followup.messages[0]["file"].filename == "dokkan_screen.png"
+
+        asyncio.run(_run())
+
+    def test_log_and_run_callbacks_relay_notifications_to_main_channel(self) -> None:
+        import asyncio
+
+        pytest.importorskip("discord")
+        from dokkan_eza_link_farmer.integrations.discord_bot import DiscordBotClient
+
+        channel = _FakeDiscordChannel()
+        engine = _FakeDiscordBotEngine()
+        bot = DiscordBotClient(
+            cast("Any", engine),
+            sync_commands=False,
+            main_channel=channel,
+        )
+
+        async def _yield_loop() -> None:
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[None] = loop.create_future()
+            loop.call_soon(fut.set_result, None)
+            await fut
+
+        async def _run() -> None:
+            await bot.setup_hook()
+            assert len(engine.log_callbacks) == 1
+            assert len(engine.run_callbacks) == 1
+
+            engine.log_callbacks[0]("Stage victory completed!")
+            engine.run_callbacks[0](3, 10)
+            for _ in range(10):
+                if len(channel.sent) >= 2:
+                    break
+                await _yield_loop()
+
+            assert any("Stage victory completed!" in m for m in channel.sent)
+            assert any("3/10" in m for m in channel.sent)
+
+        asyncio.run(_run())
 
 
 # ==============================================================================
@@ -1691,7 +1949,7 @@ class TestDeterministicModeAndTacticalNotes:
         self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
     ) -> None:
         from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-        from dokkan_eza_link_farmer.ai.models import AIConfig
+        from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
         from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
         _cards, stage, box_path, memory_path = test_box_and_stage
@@ -1744,7 +2002,7 @@ class TestDeterministicModeAndTacticalNotes:
 
     def test_deterministic_tactical_notes_include_gimmicks_timers_and_matchup(self) -> None:
         from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
-        from dokkan_eza_link_farmer.ai.models import RotationPair
+        from dokkan_eza_link_farmer.ai.synergy import RotationPair
 
         lead = DokkanCard(
             id=1,

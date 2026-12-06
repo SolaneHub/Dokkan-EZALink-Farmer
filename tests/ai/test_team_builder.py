@@ -22,22 +22,25 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.models import (
-    AIConfig,
-    BossPhase,
-    BossStage,
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
+from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     DokkanCard,
-    FailureReport,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.team_builder import (
-    CandidateEvaluation,
-    TeamBuilder,
+from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+from dokkan_eza_link_farmer.ai.llm_advisor import (
+    AIConfig,
+    FailureReport,
+    build_advisor_payload,
+    consult_ollama_advisor,
 )
+from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation
+from dokkan_eza_link_farmer.ai.synergy import select_best_friend_leader
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -331,7 +334,7 @@ class TestAdvisorPayloadStructure:
             top_k=5,
         )
 
-        payload = TeamBuilder.build_advisor_payload(
+        payload = build_advisor_payload(
             boss_stage=sample_boss_stage,
             current_team=current_team,
             top_candidates=candidates,
@@ -404,7 +407,7 @@ class TestAdvisorPayloadStructure:
             reason="Took 620,000 Super Attack damage in Slot 3 against STR Phase",
         )
 
-        payload = TeamBuilder.build_advisor_payload(
+        payload = build_advisor_payload(
             boss_stage=sample_boss_stage,
             current_team=current_team,
             top_candidates=candidates,
@@ -427,7 +430,6 @@ class TestGracefulDegradation:
     def test_server_offline_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -446,7 +448,7 @@ class TestGracefulDegradation:
         mock_client = MagicMock(spec=DokkanAIClient)
         mock_client.is_available.return_value = False
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -460,7 +462,6 @@ class TestGracefulDegradation:
     def test_timeout_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -482,7 +483,7 @@ class TestGracefulDegradation:
             "HTTP request to Ollama timed out (> 75s)"
         )
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -495,7 +496,6 @@ class TestGracefulDegradation:
     def test_timeout_error_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -515,7 +515,7 @@ class TestGracefulDegradation:
         mock_client.is_available.return_value = True
         mock_client.chat_completion.side_effect = TimeoutError("Connection timed out after 75s")
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -528,7 +528,6 @@ class TestGracefulDegradation:
     def test_hallucinated_id_outside_shortlist_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -554,7 +553,7 @@ class TestGracefulDegradation:
             "Chain of Thought",
         )
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -567,7 +566,6 @@ class TestGracefulDegradation:
     def test_valid_json_response_selects_advisor_candidate(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -595,7 +593,7 @@ class TestGracefulDegradation:
             "CoT: Valutazione schivate",
         )
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -609,7 +607,6 @@ class TestGracefulDegradation:
     def test_malformed_json_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -633,7 +630,7 @@ class TestGracefulDegradation:
             None,
         )
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -646,7 +643,6 @@ class TestGracefulDegradation:
     def test_ai_advisor_disabled_in_config_fallback_to_candidate_1(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -665,7 +661,7 @@ class TestGracefulDegradation:
         mock_client = MagicMock(spec=DokkanAIClient)
         mock_client.config = AIConfig(enabled=False)
 
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -729,7 +725,7 @@ class TestFullTeamRecommendationIntegration:
             1
             for c in team_rec.all_cards
             if (c.base_form and c.base_form.passive_tags and c.base_form.passive_tags.slot1_viable)
-            or c.is_slot1_tank
+            or is_slot1_viable(c, sample_boss_stage)
         )
         assert slot1_count >= 2
 
@@ -773,6 +769,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
     def test_load_user_box_parses_serialized_cards(self, tmp_path: Path) -> None:
         box_file = tmp_path / "test_user_box.json"
         card_data = {
+            "schema_version": 3,
             "cards": [
                 {
                     "id": 1030431,
@@ -789,7 +786,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
                         "extra_boost_pct": 50,
                     },
                 }
-            ]
+            ],
         }
         box_file.write_text(json.dumps(card_data), encoding="utf-8")
 
@@ -802,7 +799,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert card.leader_spec.extra_boost_pct == 50
 
     def test_format_team_summary_table_removes_embedded_newlines(self) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import format_team_summary_table
+        from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
 
         card_with_newline = DokkanCard(
             id=1022381,
@@ -836,7 +833,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert "&\n" not in table
 
     def test_resolve_category_name_fallback_to_global_catalog(self) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import _resolve_category_name
+        from dokkan_eza_link_farmer.ai.formatters import _resolve_category_name
 
         # Card has category ID 95 but empty categories list
         card = DokkanCard(id=9999, name="Blank Cats", category_ids=[95], categories=[])
@@ -849,7 +846,12 @@ class TestTeamBuilderUserBoxAndTableFormatting:
     def test_dokkan_card_type_colors_and_rich_formatting(self) -> None:
         from rich.text import Text
 
-        from dokkan_eza_link_farmer.ai.team_builder import render_team_summary_table_rich
+        from dokkan_eza_link_farmer.ui.formatters import (
+            dokkan_colored_name,
+            element_color,
+            render_team_summary_table_rich,
+            rich_formatted_name,
+        )
 
         agl_card = DokkanCard(id=1, name="Goku", element=10, element_name="Super AGL")
         teq_card = DokkanCard(id=2, name="Vegeta", element=11, element_name="Super TEQ")
@@ -858,16 +860,16 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         phy_card = DokkanCard(id=5, name="Gogeta", element=14, element_name="Super PHY")
         extra_card = DokkanCard(id=6, name="Piccolo", element=11, element_name="Super TEQ")
 
-        assert agl_card.element_color == "bold cyan"
-        assert teq_card.element_color == "bold green"
-        assert int_card.element_color == "bold magenta"
-        assert str_card.element_color == "bold red"
-        assert phy_card.element_color == "bold yellow"
+        assert element_color(agl_card.element, agl_card.element_name) == "bold cyan"
+        assert element_color(teq_card.element, teq_card.element_name) == "bold green"
+        assert element_color(int_card.element, int_card.element_name) == "bold magenta"
+        assert element_color(str_card.element, str_card.element_name) == "bold red"
+        assert element_color(phy_card.element, phy_card.element_name) == "bold yellow"
 
         assert agl_card.type_tag == "AGL"
-        assert "[bold cyan]" in agl_card.dokkan_colored_name
+        assert "[bold cyan]" in dokkan_colored_name(agl_card)
 
-        rich_txt = agl_card.rich_formatted_name()
+        rich_txt = rich_formatted_name(agl_card)
         assert isinstance(rich_txt, Text)
         assert rich_txt.style == "bold cyan"
         assert "[Super AGL] Goku" in rich_txt.plain
@@ -880,7 +882,6 @@ class TestTeamBuilderUserBoxAndTableFormatting:
     def test_consult_ollama_advisor_reasoning_fallback_and_markdown(
         self, candidate_pool_sample: list[DokkanCard], sample_boss_stage: BossStage
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -904,7 +905,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
             f'```json\n{{"selected_card_id": {cands[1].card.id}, "confidence": 0.9, "reasoning": "Best guard"}}\n```',
             "Thought process here",
         )
-        chosen, reason = tb.consult_ollama_advisor(
+        chosen, reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -918,7 +919,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
             "",
             f'I think the best card is: {{"selected_card_id": {cands[1].card.id}, "confidence": 0.85, "reasoning": "Extracted from reasoning"}}',
         )
-        chosen2, reason2 = tb.consult_ollama_advisor(
+        chosen2, reason2 = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=sample_boss_stage,
@@ -978,7 +979,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
             top_k=5,
         )
 
-        payload = TeamBuilder.build_advisor_payload(
+        payload = build_advisor_payload(
             boss_stage=sample_boss_stage,
             current_team=candidate_pool_sample[:5],
             top_candidates=candidates,
@@ -1073,7 +1074,6 @@ class TestFriendLeaderAndRotationConsistency:
     """Tests for friend leader selection hierarchy, fallback and rotation consistency."""
 
     def test_identical_card_highest_priority(self, sample_leader_200: DokkanCard) -> None:
-        tb = TeamBuilder()
         identical_friend = DokkanCard(
             id=sample_leader_200.id,
             name=sample_leader_200.name,
@@ -1102,14 +1102,13 @@ class TestFriendLeaderAndRotationConsistency:
         ]
 
         # Put another_cand first to ensure priority is by id match, not pool position
-        selected = tb.select_best_friend_leader(team, [another_cand, identical_friend])
+        selected = select_best_friend_leader(team, [another_cand, identical_friend])
         assert selected.id == sample_leader_200.id
         assert getattr(selected, "is_friend_leader", False) is True
 
     def test_fallback_to_exact_copy_of_leader_when_pool_incompatible_or_empty(
         self, sample_leader_200: DokkanCard
     ) -> None:
-        tb = TeamBuilder()
         incompatible_cand = DokkanCard(
             id=8888,
             name="Incompatible Unit",
@@ -1130,19 +1129,18 @@ class TestFriendLeaderAndRotationConsistency:
         ]
 
         # 1. Incompatible pool -> fallback to copy of leader
-        friend_incompat = tb.select_best_friend_leader(team, [incompatible_cand])
+        friend_incompat = select_best_friend_leader(team, [incompatible_cand])
         assert friend_incompat.id == sample_leader_200.id
         assert getattr(friend_incompat, "is_friend_leader", False) is True
 
         # 2. Empty candidate pool -> fallback to copy of leader
-        friend_empty = tb.select_best_friend_leader(team, [])
+        friend_empty = select_best_friend_leader(team, [])
         assert friend_empty.id == sample_leader_200.id
         assert getattr(friend_empty, "is_friend_leader", False) is True
 
     def test_compatible_candidate_selection_when_covering_five_members(
         self, sample_leader_200: DokkanCard
     ) -> None:
-        tb = TeamBuilder()
         compatible_cand = DokkanCard(
             id=7777,
             name="Compatible Different Unit",
@@ -1162,7 +1160,7 @@ class TestFriendLeaderAndRotationConsistency:
             for i in range(5)
         ]
 
-        selected = tb.select_best_friend_leader(team, [compatible_cand])
+        selected = select_best_friend_leader(team, [compatible_cand])
         assert selected.id == 7777
         assert getattr(selected, "is_friend_leader", False) is True
 
@@ -1265,7 +1263,7 @@ class TestMultiEnemyAdvisorAndBriefing:
 
     @pytest.fixture
     def multi_enemy_boss_stage(self) -> BossStage:
-        from dokkan_eza_link_farmer.ai.models import BossEnemy
+        from dokkan_eza_link_farmer.ai.boss_models import BossEnemy
 
         minions = [
             BossEnemy(
@@ -1357,7 +1355,6 @@ class TestMultiEnemyAdvisorAndBriefing:
         candidate_pool_sample: list[DokkanCard],
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -1366,7 +1363,7 @@ class TestMultiEnemyAdvisorAndBriefing:
                 base_slot1_viable=True,
             )
         ]
-        payload = tb.build_advisor_payload(
+        payload = build_advisor_payload(
             boss_stage=multi_enemy_boss_stage,
             current_team=candidate_pool_sample[:5],
             top_candidates=cands,
@@ -1398,7 +1395,6 @@ class TestMultiEnemyAdvisorAndBriefing:
         candidate_pool_sample: list[DokkanCard],
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        tb = TeamBuilder()
         cands = [
             CandidateEvaluation(
                 card=candidate_pool_sample[1],
@@ -1414,7 +1410,7 @@ class TestMultiEnemyAdvisorAndBriefing:
             "Thought",
         )
 
-        _chosen, _reason = tb.consult_ollama_advisor(
+        _chosen, _reason = consult_ollama_advisor(
             top_candidates=cands,
             current_team=candidate_pool_sample[:5],
             boss_stage=multi_enemy_boss_stage,
@@ -1448,7 +1444,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         self,
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import format_stage_tactical_briefing
+        from dokkan_eza_link_farmer.ai.formatters import format_stage_tactical_briefing
 
         # Italian briefing
         briefing_it = format_stage_tactical_briefing(multi_enemy_boss_stage, language="it")
@@ -1470,18 +1466,23 @@ class TestMultiEnemyAdvisorAndBriefing:
         self,
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import render_stage_intel_rich
+        from rich.table import Table
+        from rich.text import Text
+
+        from dokkan_eza_link_farmer.ui.briefing import render_stage_intel_rich
 
         panel = render_stage_intel_rich(multi_enemy_boss_stage)
         assert panel is not None
         # Extract table from panel
         table = panel.renderable
+        assert isinstance(table, Table)
         rows = list(table.rows)
         assert len(rows) == 2
 
         # Check column 1 (Boss Nemico / Boss Enemy) for phase 1
-        p1_boss_text = table.columns[1]._cells[0]
-        plain_text = p1_boss_text.plain if hasattr(p1_boss_text, "plain") else str(p1_boss_text)
+        cells: list[Any] = getattr(table.columns[1], "_cells", [])
+        p1_boss_text = cells[0]
+        plain_text = p1_boss_text.plain if isinstance(p1_boss_text, Text) else str(p1_boss_text)
         assert (
             "👥 5 Nemici (Rainbow (5 Enemies: All 5 Types))" in plain_text
             or "👥 5 Enemies (Rainbow (5 Enemies: All 5 Types))" in plain_text

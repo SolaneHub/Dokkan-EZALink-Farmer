@@ -1,36 +1,44 @@
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    evaluate_kit_power,
+    get_tactical_form_timeline,
+    is_covered_by_leader,
+    is_slot1_viable,
+)
+from dokkan_eza_link_farmer.ai.card_models import (
+    CardForm,
+    DokkanCard,
+    LeaderSkillSpec,
+    PassiveTags,
+)
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.llm_advisor import (
+    AIConfig,
+    AIModelFamily,
+    SupportedAIModel,
     build_advisor_messages,
     build_advisor_payload,
-    load_cards_tactical_matrix,
-    load_damage_simulation_benchmarks,
 )
 from dokkan_eza_link_farmer.ai.mission_solver import (
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.models import (
-    AIConfig,
-    AIModelFamily,
-    BossPhase,
-    BossStage,
-    CardForm,
-    DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-    SupportedAIModel,
-)
 from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation, DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.support_catalog import (
     get_recommended_support_items,
     get_recommended_support_memory,
+)
+from dokkan_eza_link_farmer.ai.synergy import (
+    calculate_link_synergy,
+    optimize_rotations_for_team,
+    rate_sub_unit,
+    select_best_friend_leader,
 )
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
@@ -129,7 +137,7 @@ class TestDokkanAI:
             passive_skill="Guards all attacks; reduces damage received by 50%",
             links=["Super Saiyan", "Fierce Battle"],
         )
-        assert tank_card.is_slot1_tank is True
+        assert is_slot1_viable(tank_card) is True
 
         glass_cannon = DokkanCard(
             id=2,
@@ -137,7 +145,7 @@ class TestDokkanAI:
             passive_skill="ATK +300% when performing a Super Attack",
             links=["Super Saiyan", "Prepared for Battle"],
         )
-        assert glass_cannon.is_slot1_tank is False
+        assert is_slot1_viable(glass_cannon) is False
 
     def test_qwen_think_tag_stripping(self) -> None:
         client = DokkanAIClient(AIConfig(model_family=AIModelFamily.QWEN, model_name="qwen3.5:4b"))
@@ -223,18 +231,16 @@ class TestDokkanAI:
             links=["Big Bad Bosses", "Shocking Speed"],
         )
 
-        score_saiyans, shared, shared_ki = TeamBuilder.calculate_link_synergy(card1, card2)
+        score_saiyans, shared, shared_ki = calculate_link_synergy(card1, card2)
         assert len(shared) == 3
         assert "Prepared for Battle" in shared_ki
         assert score_saiyans > 6.0
 
-        score_mismatch, shared_mismatch, _ = TeamBuilder.calculate_link_synergy(card1, card3)
+        score_mismatch, shared_mismatch, _ = calculate_link_synergy(card1, card3)
         assert len(shared_mismatch) == 0
         assert score_mismatch == 0.0
 
     def test_rotation_optimizer(self) -> None:
-        tb = TeamBuilder()
-
         # 6 cards: 2 defensive tanks and 4 attackers
         cards = [
             DokkanCard(
@@ -265,14 +271,14 @@ class TestDokkanAI:
             DokkanCard(id=6, name="Floater 2", links=["Prepared for Battle"]),
         ]
 
-        rot_a, rot_b, floaters = tb.optimize_rotations_for_team(cards)
+        rot_a, rot_b, floaters = optimize_rotations_for_team(cards)
         assert rot_a is not None
         assert rot_b is not None
         assert len(floaters) == 2
 
         # Verify that each rotation has its proper slot 1 defender
-        assert rot_a.slot1.is_slot1_tank or rot_a.slot2.is_slot1_tank
-        assert rot_b.slot1.is_slot1_tank or rot_b.slot2.is_slot1_tank
+        assert is_slot1_viable(rot_a.slot1) or is_slot1_viable(rot_a.slot2)
+        assert is_slot1_viable(rot_b.slot1) or is_slot1_viable(rot_b.slot2)
 
     def test_team_builder_algorithmic_fallback(self) -> None:
         tb = TeamBuilder()
@@ -342,7 +348,7 @@ class TestDokkanAI:
             standby_skill_condition="Can be activated when HP is 50% or less, or from 4th turn",
             standby_skill_effect="Stands by for 5 turns, charge count increases with Ki",
         )
-        timeline_sb = standby_card.get_tactical_form_timeline()
+        timeline_sb = get_tactical_form_timeline(standby_card)
         assert len(timeline_sb) >= 1
         assert timeline_sb[0]["type"] == "Standby Mode"
         assert "Turno 4" in timeline_sb[0]["timing"]
@@ -355,7 +361,7 @@ class TestDokkanAI:
             active_skill_condition="Can be activated from the 3rd turn",
             active_skill_effect="Exchange with Super Trunks",
         )
-        timeline_ex = exchange_card.get_tactical_form_timeline()
+        timeline_ex = get_tactical_form_timeline(exchange_card)
         assert len(timeline_ex) >= 1
         assert timeline_ex[0]["type"] == "Scambio (Exchange)"
 
@@ -367,7 +373,7 @@ class TestDokkanAI:
             active_skill_condition="Can switch back and forth each turn",
             active_skill_effect="Switches between offensive and defensive mode",
         )
-        timeline_sw = switch_card.get_tactical_form_timeline()
+        timeline_sw = get_tactical_form_timeline(switch_card)
         assert len(timeline_sw) >= 1
         assert timeline_sw[0]["type"] == "Scambio Reversibile (Switch)"
 
@@ -384,7 +390,7 @@ class TestDokkanAI:
                 )
             ],
         )
-        timeline_tr = trans_card.get_tactical_form_timeline()
+        timeline_tr = get_tactical_form_timeline(trans_card)
         assert len(timeline_tr) >= 1
         assert timeline_tr[0]["type"] == "Trasformazione"
         assert "Fase Finale" in timeline_tr[0]["timing"]
@@ -447,7 +453,7 @@ class TestDokkanAI:
                 links=["Prepared for Battle"],
             ),
         ]
-        selected_friend = tb.select_best_friend_leader(sub_cards, candidate_pool=[beast_friend])
+        selected_friend = select_best_friend_leader(sub_cards, candidate_pool=[beast_friend])
         assert selected_friend.id == beast_friend.id
 
         rec = tb.build_team_plan(sub_cards, candidate_pool=[beast_friend])
@@ -525,8 +531,8 @@ class TestDokkanAI:
         assert batches[0].requires_rainbow is True
         assert batches[0].required_categories[0][1] == "Dragon Ball Seekers"
 
-    def test_challenge_task_initialization_and_bundling(self) -> None:
-        from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
+    def test_endgame_runner_initialization_and_bundling(self) -> None:
+        from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
 
         mock_adb = MagicMock()
         mock_vision = MagicMock()
@@ -546,17 +552,16 @@ class TestDokkanAI:
             },
         ]
 
-        task = ChallengeTask(
+        runner = EndgameRunner(
             adb=mock_adb,
             vision=mock_vision,
-            config={},
             dokkandb=mock_dokkandb,
             ai_client=mock_ai_client,
             target_event={"name": "Ultimate Red Zone [Movie Bosses]"},
             stage_num=1,
         )
 
-        batches = task.load_and_bundle_missions()
+        batches = runner.load_and_bundle_missions()
         assert len(batches) == 1
         assert len(batches[0].missions) == 2
         assert batches[0].requires_rainbow is True
@@ -797,9 +802,9 @@ class TestDokkanAI:
         assert god_unit.has_stacking_def is True
         assert god_unit.has_revive is True
         assert god_unit.has_standby is True
-        assert god_unit.is_slot1_tank is True
+        assert is_slot1_viable(god_unit) is True
 
-        kit_score, breakdown = god_unit.evaluate_kit_power()
+        kit_score, breakdown = evaluate_kit_power(god_unit)
         assert kit_score >= 60.0
         assert "guard" in breakdown
         assert breakdown["guard"] == 15.0
@@ -819,7 +824,7 @@ class TestDokkanAI:
         assert support_unit.has_orb_changing is True
         assert support_unit.has_stacking_def is False  # Only 1 turn, not infinite
 
-        _kit_score_supp, supp_breakdown = support_unit.evaluate_kit_power()
+        _kit_score_supp, supp_breakdown = evaluate_kit_power(support_unit)
         assert "support" in supp_breakdown
         assert "orb_changing" in supp_breakdown
 
@@ -836,7 +841,7 @@ class TestDokkanAI:
             name="Orange Piccolo",
             categories=["Super Heroes", "Movie Heroes", "Namekians"],
         )
-        is_cov, pct, desc = full_200_unit.is_covered_by_leader(leader_200)
+        is_cov, pct, desc = is_covered_by_leader(full_200_unit, leader_200)
         assert is_cov is True
         assert pct == 200.0
         assert "200%" in desc
@@ -847,7 +852,7 @@ class TestDokkanAI:
             name="Future Trunks",
             categories=["Hybrid Saiyans", "Future Saga"],
         )
-        is_cov, pct, desc = sub_170_unit.is_covered_by_leader(leader_200)
+        is_cov, pct, desc = is_covered_by_leader(sub_170_unit, leader_200)
         assert is_cov is True
         assert pct == 170.0
         assert "170%" in desc
@@ -858,14 +863,12 @@ class TestDokkanAI:
             name="Broly",
             categories=["Pure Saiyans", "Planetary Destruction"],
         )
-        is_cov, pct, desc = uncovered_unit.is_covered_by_leader(leader_200)
+        is_cov, pct, desc = is_covered_by_leader(uncovered_unit, leader_200)
         assert is_cov is False
         assert pct == 0.0
 
     def test_three_level_priority_team_builder(self) -> None:
         """Verifies that TeamBuilder follows: 1) Leader Coverage, 2) Card Kit/Effects, 3) Link Skills."""
-        tb = TeamBuilder()
-
         leader = DokkanCard(
             id=3001,
             name="Leader Unit",
@@ -904,9 +907,9 @@ class TestDokkanAI:
             rarity=5,
         )
 
-        score_a = tb.rate_sub_unit(unit_a_god_kit, leader)
-        score_b = tb.rate_sub_unit(unit_b_glass, leader)
-        score_c = tb.rate_sub_unit(unit_c_uncovered, leader)
+        score_a = rate_sub_unit(unit_a_god_kit, leader)
+        score_b = rate_sub_unit(unit_b_glass, leader)
+        score_c = rate_sub_unit(unit_c_uncovered, leader)
 
         # Priority 1 Check: Uncovered unit C must be fatal / negative score
         assert score_c < 0.0
@@ -1021,7 +1024,8 @@ class TestDokkanAI:
         assert 3 not in all_s6_ids
 
     def test_cli_challenge_interactive_stage_selection(self) -> None:
-        """Verifies that CLI handle_challenge_interactive queries stages and starts ChallengeTask with correct stage."""
+        """Verifies that CLI handle_challenge_interactive queries stages and starts EndgameRunner with correct stage."""
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
         from dokkan_eza_link_farmer.core.bot_engine import BotEngine
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
@@ -1083,17 +1087,18 @@ class TestDokkanAI:
 
         # Test direct CLI args: challenge 795 3 -y
         cli.handle_challenge_interactive(args=["795", "3", "-y"])
-        engine.start_challenge_farm.assert_called_once_with(
-            target_event=mock_event,
-            stage_num=3,
-            stage_id=7950035,
-            stage_name="Vs. Gohan & Piccolo",
-            preferred_difficulty="super3",
-            difficulty=5,
-        )
+        engine.start_ai_endgame.assert_called_once()
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["target_event"] == mock_event
+        assert kw["stage_num"] == 3
+        assert kw["preferred_difficulty"] == "super3"
+        assert kw["difficulty"] == 5
+        assert isinstance(kw["stage_identifier"], BossStage)
+        assert kw["stage_identifier"].stage_id == 7950035
+        assert kw["stage_identifier"].stage_name == "Vs. Gohan & Piccolo"
 
     def test_cli_ai_interactive_challenge_event_selection(self) -> None:
-        from dokkan_eza_link_farmer.ai.models import BossStage
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
         engine = MagicMock()
@@ -1149,7 +1154,7 @@ class TestDokkanAI:
                     )
                 ),
             ]
-            boss_stage = cli._select_challenge_boss_stage()
+            boss_stage = cli.select_challenge_boss_stage()
 
             assert isinstance(boss_stage, BossStage)
             assert boss_stage.stage_id == 17280244
@@ -1170,7 +1175,8 @@ class TestDokkanAI:
         from rich.panel import Panel
         from rich.table import Table
 
-        from dokkan_eza_link_farmer.ai.models import DokkanCard, RotationPair, TeamRecommendation
+        from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
+        from dokkan_eza_link_farmer.ai.synergy import RotationPair
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
         engine = MagicMock()
@@ -1210,7 +1216,7 @@ class TestDokkanAI:
 
         printed_objects = []
         with patch.object(cli.console, "print", side_effect=printed_objects.append):
-            cli._render_team_presentation(rec)
+            cli.render_team_presentation(rec)
 
         # 1. Find the rotations table
         rot_tables = [
@@ -1233,7 +1239,7 @@ class TestDokkanAI:
         assert p_col.no_wrap is False
 
         # 2. Verify distinction between Leader and Friend in floaters
-        floater_cells = [str(cell) for cell in table.columns[2]._cells]
+        floater_cells = [str(cell) for cell in table.columns[2].cells]
         lead_floater = next((c for c in floater_cells if "Leader • Floater" in c), None)
         friend_floater = next((c for c in floater_cells if "Friend • Floater" in c), None)
         assert lead_floater is not None
@@ -1246,17 +1252,8 @@ class TestDokkanAI:
         assert isinstance(tactical_panel.renderable, Markdown)
 
     def test_llm_advisor_payload_slot1_constraints_and_benchmarks(self) -> None:
-        """Verifies candidate serialization from build_advisor_payload with Post-10th Anniversary tactical matrix & damage benchmarks."""
-        # 1. Verify cached loaders functionality
-        matrix = load_cards_tactical_matrix()
-        assert isinstance(matrix, dict)
-        assert "cards_by_id" in matrix or "cards" in matrix
-
-        benchmarks = load_damage_simulation_benchmarks()
-        assert isinstance(benchmarks, dict)
-        assert "benchmarks" in benchmarks
-
-        # 2. Setup stage and candidates
+        """Verifies candidate serialization from build_advisor_payload using structured models directly."""
+        # Setup stage and candidates
         stage = BossStage(
             stage_id=999,
             event_id=99,
@@ -1502,7 +1499,7 @@ class TestDokkanAI:
         assert "Super Vegito" in vegito_form.form_name
 
         # 3. Tactical timeline
-        timeline = card.get_tactical_form_timeline()
+        timeline = get_tactical_form_timeline(card)
         assert len(timeline) >= 2
         timeline_types = [t["type"] for t in timeline]
         assert any("Fusione" in tt or "Active" in tt for tt in timeline_types)

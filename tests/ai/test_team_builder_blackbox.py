@@ -14,14 +14,11 @@ from unittest.mock import MagicMock
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.models import (
-    AIConfig,
-    BossPhase,
-    BossStage,
-    DokkanCard,
-    TeamRecommendation,
-)
+from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
@@ -404,7 +401,7 @@ def test_team_builder_blackbox_pipeline(
     # 1. Write synthetic box to file simulating config/box.json
     box_file = tmp_path / "box.json"
     with open(box_file, "w", encoding="utf-8") as f:
-        json.dump({"cards": synthetic_box_15_cards}, f)
+        json.dump({"schema_version": 3, "cards": synthetic_box_15_cards}, f)
 
     # 2. Use in-memory harness FakeDokkanDBClient (no real HTTP requests)
     fake_dokkandb = FakeDokkanDBClient()
@@ -440,8 +437,8 @@ def test_team_builder_blackbox_pipeline(
     assert team_rec.leader.id in {card.id for card in team_rec.all_cards}
 
     # The friend leader must share leader category or identical lead mechanics
-    is_friend_covered, friend_boost, _ = team_rec.friend_leader.is_covered_by_leader(
-        team_rec.leader
+    is_friend_covered, friend_boost, _ = is_covered_by_leader(
+        team_rec.friend_leader, team_rec.leader
     )
     assert is_friend_covered is True
     assert friend_boost >= 150.0
@@ -455,14 +452,14 @@ def test_team_builder_blackbox_pipeline(
         rot_a_s1.has_guard
         or rot_a_s1.damage_reduction_percent > 0
         or rot_a_s1.has_damage_reduction
-        or rot_a_s1.is_slot1_tank
+        or is_slot1_viable(rot_a_s1)
     ), f"Rotation A Slot 1 unit {rot_a_s1.name} must have defensive aptitude"
 
     assert (
         rot_b_s1.has_guard
         or rot_b_s1.damage_reduction_percent > 0
         or rot_b_s1.has_damage_reduction
-        or rot_b_s1.is_slot1_tank
+        or is_slot1_viable(rot_b_s1)
     ), f"Rotation B Slot 1 unit {rot_b_s1.name} must have defensive aptitude"
 
     # Both rotations must have distinct cards (combat team structure: 2 pairs + 3 floaters = 7 units)
@@ -478,7 +475,7 @@ def test_team_builder_blackbox_pipeline(
 
     # Assertion C: All selected units receive coverage from the captain's leader skill
     for member in team_rec.all_cards:
-        covered, boost, _info = member.is_covered_by_leader(team_rec.leader)
+        covered, boost, _info = is_covered_by_leader(member, team_rec.leader)
         assert covered is True, f"Card {member.name} ({member.id}) is not covered by captain"
         assert boost >= 150.0, f"Card {member.name} has insufficient coverage ({boost}%)"
 
@@ -505,7 +502,7 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
     - Slot 1 of Rotation A and Rotation B strictly contain units with Guard or DR >= 60%.
     - The assigned team leader confers at least 170% boost to all 6 units.
     """
-    from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
+    from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
 
     boss = BossStage(
         stage_id=9901,
@@ -620,7 +617,7 @@ def test_blackbox_extreme_boss_lethal_phase_survival() -> None:
     # Invariant 3: Leader boost >= 170% for all 6 units
     assert team_rec.leader is not None
     for member in team_rec.all_cards:
-        covered, boost, _ = member.is_covered_by_leader(team_rec.leader)
+        covered, boost, _ = is_covered_by_leader(member, team_rec.leader)
         assert covered is True
         assert boost >= 170.0
 
@@ -634,8 +631,8 @@ def test_blackbox_box_constrained_mission_solver() -> None:
     - All multi-category mission quotas are fulfilled.
     - All team cards receive leader skill coverage.
     """
+    from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
     from dokkan_eza_link_farmer.ai.mission_solver import ChallengeMission, MissionBatch
-    from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
 
     lead_spec = LeaderSkillSpec(
         main_category_ids=[17, 18],
@@ -836,6 +833,6 @@ def test_blackbox_box_constrained_mission_solver() -> None:
 
     # Invariant 3: Leader coverage for all team members
     for member in team_rec.all_cards:
-        covered, boost, _ = member.is_covered_by_leader(team_rec.leader)
+        covered, boost, _ = is_covered_by_leader(member, team_rec.leader)
         assert covered is True
         assert boost >= 170.0

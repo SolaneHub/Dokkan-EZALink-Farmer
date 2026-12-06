@@ -7,17 +7,23 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from dokkan_eza_link_farmer.ai.card_heuristics import get_effective_potential_percent
-from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
-from dokkan_eza_link_farmer.ai.models import (
+from dokkan_eza_link_farmer.ai.boss_models import (
     BossEnemy,
     BossPhase,
     BossStage,
+)
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    evaluate_kit_power,
+    get_effective_potential_percent,
+    is_covered_by_leader,
+)
+from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
+from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
 from dokkan_eza_link_farmer.ai.passive_parser import (
     parse_defense_mechanics,
     parse_dodge_percentage_from_text,
@@ -133,9 +139,9 @@ class TestLeaderSpecAndSuicidalLeaderRegressions:
         wits_only = DokkanCard(id=102, name="Wits Only", category_ids=[58])
         wits_and_dbs = DokkanCard(id=103, name="Wits + DBS", category_ids=[58, 25])
 
-        assert demonic_and_dbs.is_covered_by_leader(glorio)[1] == 200.0
-        assert wits_only.is_covered_by_leader(glorio)[1] == 170.0
-        assert wits_and_dbs.is_covered_by_leader(glorio)[1] == 200.0
+        assert is_covered_by_leader(demonic_and_dbs, glorio)[1] == 200.0
+        assert is_covered_by_leader(wits_only, glorio)[1] == 170.0
+        assert is_covered_by_leader(wits_and_dbs, glorio)[1] == 200.0
 
     def test_non_stat_leader_does_not_default_to_170(self) -> None:
         spec = parse_leader_spec(
@@ -249,7 +255,7 @@ class TestPassiveParserHallucinationRegressions:
         assert mech_bw["is_dodge_permanent"] is False
         assert bw.is_dodge_permanent is False
         assert mech_bw["permanent_dr"] == 0
-        kit_bw, bd_bw = bw.evaluate_kit_power()
+        kit_bw, bd_bw = evaluate_kit_power(bw)
         assert "composite_god_tank_guard_dr" not in bd_bw
         assert kit_bw < 100.0
 
@@ -274,7 +280,7 @@ class TestPassiveParserHallucinationRegressions:
         assert mech["enemy_conditional_categories"] == []
         assert tags.has_guard is False
         assert tags.enemy_conditional_categories == []
-        kit, bd = saibaiman.evaluate_kit_power()
+        kit, bd = evaluate_kit_power(saibaiman)
         assert "guard" not in bd
         assert "composite_god_tank_guard_dr" not in bd
         assert kit < 50.0

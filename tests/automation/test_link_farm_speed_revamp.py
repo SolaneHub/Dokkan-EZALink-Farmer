@@ -1,7 +1,5 @@
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
-import os
 import time
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -10,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 from tests.harness.fake_adb import FakeADBClient
+from tests.harness.fake_vision_frames import paste_template_on_canvas
 
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
@@ -82,14 +81,16 @@ class TestVisionPyramidDownscaling:
     """Verifies fast pyramid template matching and template alignment."""
 
     def test_button_friend_refresh_detection_on_screen_before_start(self) -> None:
-        screen_path = "screen_before_start.png"
-        if not os.path.exists(screen_path):
-            pytest.skip("screen_before_start.png fixture not available")
-
-        img = cv2.imread(screen_path)
-        assert img is not None
         vision = Vision()
         detector = StateDetector(vision)
+
+        img = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(
+            img, "button_start", int(1080 * 0.75), int(2400 * 0.88), vision=vision
+        )
+        paste_template_on_canvas(
+            img, "button_friend_refresh", int(1080 * 0.85), int(2400 * 0.585), vision=vision
+        )
 
         state, meta = detector.detect(img)
         assert state == GameState.TEAM_CONFIRM
@@ -110,7 +111,7 @@ class TestVisionPyramidDownscaling:
         canvas_map = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl_map = np.full((60, 60, 3), 180, dtype=np.uint8)
         tmpl_map[10:50, 10:50] = 230
-        vision._template_cache["btn_auto_map_off"] = tmpl_map
+        vision.register_template("btn_auto_map_off", tmpl_map)
         canvas_map[200:260, 80:140] = tmpl_map
 
         state, meta = detector.detect(canvas_map)
@@ -123,7 +124,7 @@ class TestVisionPyramidDownscaling:
         canvas_battle = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl_battle = np.full((60, 60, 3), 120, dtype=np.uint8)
         tmpl_battle[10:50, 10:50] = 70
-        vision2._template_cache["btn_auto_battle_off"] = tmpl_battle
+        vision2.register_template("btn_auto_battle_off", tmpl_battle)
         canvas_battle[200:260, 80:140] = tmpl_battle
 
         state2, meta2 = detector2.detect(canvas_battle)
@@ -136,8 +137,7 @@ class TestVisionPyramidDownscaling:
         cv2.circle(tmpl, (40, 40), 30, (200, 200, 50), -1)
         screen[1800:1880, 700:780] = tmpl
 
-        vision = Vision()
-        vision.load_template = lambda _name: tmpl  # type: ignore[assignment]
+        vision = Vision(template_loader=lambda _name: tmpl)
 
         # Warm up
         _ = vision.find_template(screen, "button_start")
@@ -163,7 +163,7 @@ class TestFarmingBoostAndFriendReset:
         }
 
         task = StageFarmTask(
-            adb=fake_adb,  # type: ignore[arg-type]
+            adb=fake_adb,
             vision=vision,
             config=config,
             runs=1,
@@ -197,7 +197,7 @@ class TestFarmingBoostAndFriendReset:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {"farming": {}}
-        task = BaseTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
 
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -214,7 +214,7 @@ class TestFarmingBoostAndFriendReset:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {"farming": {}}
-        task = BaseTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
 
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -243,7 +243,7 @@ class TestFarmingBoostAndFriendReset:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {"farming": {}}
-        task = BaseTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
 
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -268,7 +268,7 @@ class TestFarmingBoostAndFriendReset:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {"farming": {"friend_selection_mode": "reset_on_confirm"}}
-        task = BaseTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config=config)
 
         task.handle_friend_select(1080, 2400, {})
         assert len(fake_adb.tap_history) == 1
@@ -281,7 +281,7 @@ class TestFarmingBoostAndFriendReset:
 
         # Case 1: Refill mode disabled -> Cancel
         config1 = {"farming": {"stamina_refill_mode": "none"}}
-        task1 = BaseTask(adb=fake_adb, vision=vision, config=config1)  # type: ignore[arg-type]
+        task1 = BaseTask(adb=fake_adb, vision=vision, config=config1)
         res1 = task1.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
         assert res1 is False
         assert fake_adb.tap_history[-1]["x"] == 324
@@ -289,7 +289,7 @@ class TestFarmingBoostAndFriendReset:
 
         # Case 2: Refill mode meat, but no meat available -> Cancel, NEVER Dragon Stones
         config2 = {"farming": {"stamina_refill_mode": "meat"}}
-        task2 = BaseTask(adb=fake_adb, vision=vision, config=config2)  # type: ignore[arg-type]
+        task2 = BaseTask(adb=fake_adb, vision=vision, config=config2)
         with patch.object(vision, "find_template", return_value=None):
             res2 = task2.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
             assert res2 is False
@@ -304,7 +304,7 @@ class TestLinkLevelFarmingRevamp:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {"link_leveling": {}}
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
 
         # Must be False by default so user's deck is NOT wiped every run
         assert task.rebuild_team_every_run is False
@@ -318,7 +318,7 @@ class TestLinkLevelFarmingRevamp:
                 "protected_slots": [],
             }
         }
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)  # type: ignore[arg-type]
+        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
 
         # Mock: Slot 2 is missing from 'Level Up Possible' box (maxed to Lv. 10)
         with (
@@ -339,7 +339,7 @@ class TestLinkLevelFarmingRevamp:
         vision = Vision()
         config = {"link_leveling": {"rebuild_team_every_run": False}}
         task = LinkLevelFarmTask(
-            adb=fake_adb,  # type: ignore[arg-type]
+            adb=fake_adb,
             vision=vision,
             config=config,
             use_boost=False,
@@ -418,7 +418,7 @@ class TestAutoControlHardening:
     def test_ensure_stage_auto_controls_cooldown_prevents_double_toggle(self) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
-        task = BaseTask(adb=fake_adb, vision=vision, config={})  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
         with (
@@ -433,7 +433,7 @@ class TestAutoControlHardening:
     def test_check_team_links_uses_only_level_up_possible_and_detects_missing_slot(self) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
-        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})  # type: ignore[arg-type]
+        task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})
 
         # First check: sets 'level_up_possible' once (never 'all_max'), all 6 slots visible -> none maxed
         with (
@@ -460,7 +460,7 @@ class TestAutoControlHardening:
     def test_dismiss_results_never_clicks_right_shifted_ok_when_prefer_again(self) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
-        task = BaseTask(adb=fake_adb, vision=vision, config={})  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         meta = {"ok_button": (780, 2050)}  # Right-shifted OK next to Attempt Again
 
@@ -479,14 +479,14 @@ class TestADBWirelessDiscovery:
     def test_build_cmd_skips_serial_for_global_commands(self) -> None:
         client = ADBClient(serial="192.168.1.169:5555", adb_path="adb")
         adb = client.adb_path
-        assert client._build_cmd(["devices", "-l"]) == [adb, "devices", "-l"]
-        assert client._build_cmd(["connect", "192.168.1.169:46879"]) == [
+        assert client.build_cmd(["devices", "-l"]) == [adb, "devices", "-l"]
+        assert client.build_cmd(["connect", "192.168.1.169:46879"]) == [
             adb,
             "connect",
             "192.168.1.169:46879",
         ]
-        assert client._build_cmd(["mdns", "services"]) == [adb, "mdns", "services"]
-        assert client._build_cmd(["shell", "wm", "size"]) == [
+        assert client.build_cmd(["mdns", "services"]) == [adb, "mdns", "services"]
+        assert client.build_cmd(["shell", "wm", "size"]) == [
             adb,
             "-s",
             "192.168.1.169:5555",
@@ -501,7 +501,7 @@ class TestADBWirelessDiscovery:
             "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
             "adb-OTHER-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
         )
-        assert ADBClient._parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
+        assert ADBClient.parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
 
     def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(self) -> None:
         client = ADBClient(adb_path="adb")
@@ -636,7 +636,7 @@ class TestHomogeneousAgedMeatRefill:
         vision = Vision()
         # Even though config has stamina_refill_mode='none', use_meat=True enables meat refill
         config = {"farming": {"stamina_refill_mode": "none"}}
-        task = StageFarmTask(adb=fake_adb, vision=vision, config=config, use_meat=True)  # type: ignore[arg-type]
+        task = StageFarmTask(adb=fake_adb, vision=vision, config=config, use_meat=True)
         assert task.get_stamina_refill_mode() == "meat"
 
         fake_ocr_results = [
@@ -691,8 +691,8 @@ class TestHomogeneousAgedMeatRefill:
     def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(self) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
-        task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)  # type: ignore[arg-type]
-        task._last_sta_required = 54  # e.g. Boosted Area 39-3
+        task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
+        task.last_sta_required = 54  # e.g. Boosted Area 39-3
 
         from dokkan_eza_link_farmer.automation.stamina_meat import (
             MeatItemDetection,
@@ -877,7 +877,7 @@ class TestHomogeneousAgedMeatRefill:
     def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(self) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
-        task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)  # type: ignore[arg-type]
+        task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
         task.use_boost = True
         screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
 
@@ -890,24 +890,24 @@ class TestHomogeneousAgedMeatRefill:
         # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
         with (
             patch(
-                "dokkan_eza_link_farmer.automation.stamina_meat.get_ocr_engine",
+                "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
                 return_value=_ocr_54,
             ),
             patch.object(vision, "find_template", return_value=None),
         ):
-            task._record_stage_sta_from_row(screen, 800, 1080, 2400)
-        assert task._last_sta_required == 54
+            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+        assert task.last_sta_required == 54
 
         # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
         with (
             patch(
-                "dokkan_eza_link_farmer.automation.stamina_meat.get_ocr_engine",
+                "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
                 return_value=_ocr_27,
             ),
             patch.object(vision, "find_template", return_value=(700, 1850, 0.95)),
         ):
-            task._record_stage_sta_from_row(screen, 800, 1080, 2400)
-        assert task._last_sta_required == 54
+            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+        assert task.last_sta_required == 54
 
         # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
         before_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -935,22 +935,68 @@ class TestHomogeneousAgedMeatRefill:
 
         assert len(parsed_screens) == 1
         assert parsed_screens[0] is after_screen
-        assert task._last_sta_required == 54
-        assert task._last_sta_current == 22
-        assert task._last_sta_max == 422
+        assert task.last_sta_required == 54
+        assert task.last_sta_current == 22
+        assert task.last_sta_max == 422
 
     def test_battle_and_map_do_not_tap_when_auto_controls_active(self) -> None:
+        from tests.harness.scenario_runner import FakeVision
+
         fake_adb = FakeADBClient()
-        vision = Vision()
-        task = BaseTask(adb=fake_adb, vision=vision, config={})  # type: ignore[arg-type]
+        vision = FakeVision()
+        task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        with (
-            patch.object(vision, "find_auto_map_off", return_value=None),
-            patch.object(vision, "find_auto_battle_off", return_value=None),
-            patch.object(vision, "has_auto_controls", return_value=True),
-        ):
-            task.handle_battle(1080, 2400, {}, screen=screen)
-            task.handle_map(1080, 2400, {}, screen=screen)
+        task.handle_battle(1080, 2400, {}, screen=screen)
+        task.handle_map(1080, 2400, {}, screen=screen)
 
         assert fake_adb.tap_history == []
+
+    def test_state_detector_expected_states_fast_path(self) -> None:
+        vision = Vision()
+        detector = StateDetector(vision)
+        canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        tmpl_map = np.full((60, 60, 3), 180, dtype=np.uint8)
+        tmpl_map[10:50, 10:50] = 230
+        vision.register_template("btn_auto_map_off", tmpl_map)
+        canvas[200:260, 80:140] = tmpl_map
+
+        calls: list[str] = []
+        orig_find = vision.find_template
+
+        def tracking_find(
+            screen: np.ndarray,
+            template_name: str,
+            threshold: float | None = None,
+            scales: list[float] | None = None,
+        ) -> tuple[int, int, float] | None:
+            calls.append(template_name)
+            return orig_find(screen, template_name, threshold=threshold, scales=scales)
+
+        with patch.object(vision, "find_template", side_effect=tracking_find):
+            state, meta = detector.detect(
+                canvas, expected_states=(GameState.MAP_SCREEN,), prev_state=GameState.BATTLE_SCREEN
+            )
+
+        assert state == GameState.MAP_SCREEN
+        assert "auto_map_button" in meta
+        # Critical popups + MAP_SCREEN only; skips STAGE_SELECT / TEAM_CONFIRM / etc.
+        assert "button_start" not in calls
+        assert "diff_super" not in calls
+
+    def test_shared_ocr_single_instance_and_dokkandb_no_cv2(self) -> None:
+        import inspect
+
+        from dokkan_eza_link_farmer.automation import stamina_meat
+        from dokkan_eza_link_farmer.automation import vision as vision_mod
+        from dokkan_eza_link_farmer.automation.tasks import box_scanner
+        from dokkan_eza_link_farmer.integrations import dokkandb_client
+
+        assert box_scanner.get_shared_ocr is vision_mod.get_shared_ocr
+        assert box_scanner.SHARED_OCR_CACHE is vision_mod.SHARED_OCR_CACHE
+        with patch.object(vision_mod, "get_shared_ocr", return_value="sentinel_ocr"):
+            assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
+
+        src = inspect.getsource(dokkandb_client)
+        assert "import cv2" not in src
+        assert "import numpy" not in src

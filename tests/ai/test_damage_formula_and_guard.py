@@ -4,15 +4,11 @@ and Qwen AI advisor integration.
 
 from __future__ import annotations
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.ai.llm_advisor import (
     build_advisor_messages,
     build_advisor_payload,
-)
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    DokkanCard,
-    LeaderSkillSpec,
 )
 from dokkan_eza_link_farmer.ai.solver import (
     CandidateEvaluation,
@@ -410,3 +406,113 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
         if any(f.id == 1015201 for f in floaters):
             assert "Allerta Critica Floater con Meccanica Slot 1" in guide
             assert "As the 1st attacker in a turn" in guide
+
+
+class TestMathematicalOrderOfOperations:
+    """Verifies that mathematical calculations strictly follow the Dokkan order of operations."""
+
+    def test_neutral_no_dr_calculation(self) -> None:
+        # 2.5M * 1.15 = 2,875,000 - 300,000 = 2,575,000 * 1.0 = 2,575,000
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=2_500_000,
+            type_matchup=0,
+            has_passive_guard=False,
+            dr_pct=0,
+            def_stat=300_000,
+            is_super_vs_extreme=True,
+            variance=1.0,
+        )
+        assert dmg == 2_575_000
+
+    def test_naked_guard_calculation(self) -> None:
+        # (2.5M * 0.8) = 2,000,000 - 250,000 = 1,750,000 * 0.5 = 875,000
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=2_500_000,
+            type_matchup=0,
+            has_passive_guard=True,
+            dr_pct=0,
+            def_stat=250_000,
+            is_super_vs_extreme=True,
+            variance=1.0,
+        )
+        assert dmg == 875_000
+
+    def test_dr_compression_before_def_subtraction(self) -> None:
+        # Enemy 3M, 50% DR, DEF 400k, Guard:
+        # (3M * 0.8 * 0.5) = 1,200,000 - 400,000 = 800,000 * 0.5 = 400,000
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=3_000_000,
+            type_matchup=0,
+            has_passive_guard=True,
+            dr_pct=50,
+            def_stat=400_000,
+            is_super_vs_extreme=True,
+            variance=1.0,
+        )
+        assert dmg == 400_000
+
+
+class TestSolverExtremeEdgeCases:
+    """Stress-tests DokkanConstraintSolver.calculate_damage_taken under extreme inputs."""
+
+    def test_zero_attack_deals_zero_damage(self) -> None:
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=0, type_matchup=0, def_stat=100_000
+        )
+        assert dmg == 0
+
+    def test_hundred_percent_dr_negates_all_damage(self) -> None:
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=10_000_000,
+            type_matchup=-1,
+            has_passive_guard=False,
+            dr_pct=100,
+            def_stat=0,
+        )
+        assert dmg == 0
+
+    def test_dr_over_one_hundred_is_clamped(self) -> None:
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=10_000_000,
+            type_matchup=-1,
+            dr_pct=150,
+            def_stat=0,
+        )
+        assert dmg == 0
+
+    def test_negative_dr_is_clamped_to_zero(self) -> None:
+        dmg_normal = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=1_000_000,
+            type_matchup=0,
+            dr_pct=0,
+            def_stat=100_000,
+            is_super_vs_extreme=True,
+        )
+        dmg_neg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=1_000_000,
+            type_matchup=0,
+            dr_pct=-50,
+            def_stat=100_000,
+            is_super_vs_extreme=True,
+        )
+        assert dmg_neg == dmg_normal
+
+    def test_def_exceeding_attack_yields_zero(self) -> None:
+        dmg = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=2_500_000,
+            type_matchup=0,
+            has_passive_guard=True,
+            dr_pct=50,
+            def_stat=2_000_000,
+            is_super_vs_extreme=True,
+        )
+        assert dmg == 0
+
+    def test_guard_halving_integer_truncation(self) -> None:
+        dmg1 = DokkanConstraintSolver.calculate_damage_taken(
+            enemy_atk=1,
+            has_passive_guard=True,
+            dr_pct=0,
+            def_stat=0,
+        )
+        assert dmg1 == 0

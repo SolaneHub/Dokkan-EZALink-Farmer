@@ -7,7 +7,6 @@ Tests:
 4. ROI template matching benchmark limited to 10 iterations (no disk load overhead).
 """
 
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import time
@@ -15,7 +14,7 @@ import time
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.ai.synergy import select_best_friend_leader
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
@@ -66,15 +65,18 @@ class TestStateDetectorTransitions:
     """Tests StateDetector recognition using clean synthetic patterns without disk loading."""
 
     def test_state_detector_stage_select(self) -> None:
-        vision = Vision()
-        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
+        templates: dict[str, np.ndarray | None] = {
+            "diff_super": _make_synthetic_pattern(50, 100, 200),
+            "diff_z_hard": _make_synthetic_pattern(50, 100, 150),
+        }
+        vision = Vision(template_loader=templates.get)
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        vision._template_cache["diff_super"] = _make_synthetic_pattern(50, 100, 200)
-        vision._template_cache["diff_z_hard"] = _make_synthetic_pattern(50, 100, 150)
-        canvas[800:850, 490:590] = vision._template_cache["diff_super"]
-        canvas[1000:1050, 490:590] = vision._template_cache["diff_z_hard"]
+        assert templates["diff_super"] is not None
+        assert templates["diff_z_hard"] is not None
+        canvas[800:850, 490:590] = templates["diff_super"]
+        canvas[1000:1050, 490:590] = templates["diff_z_hard"]
 
         state, meta = detector.detect(canvas)
         assert state == GameState.STAGE_SELECT
@@ -82,15 +84,18 @@ class TestStateDetectorTransitions:
         assert "diff_z_hard" in meta
 
     def test_state_detector_team_confirm(self) -> None:
-        vision = Vision()
-        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
+        templates: dict[str, np.ndarray | None] = {
+            "button_start": _make_synthetic_pattern(60, 120, 220),
+            "button_team_formation": _make_synthetic_pattern(50, 100, 170),
+        }
+        vision = Vision(template_loader=templates.get)
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        vision._template_cache["button_start"] = _make_synthetic_pattern(60, 120, 220)
-        vision._template_cache["button_team_formation"] = _make_synthetic_pattern(50, 100, 170)
-        canvas[1900:1960, 750:870] = vision._template_cache["button_start"]
-        canvas[1150:1200, 750:850] = vision._template_cache["button_team_formation"]
+        assert templates["button_start"] is not None
+        assert templates["button_team_formation"] is not None
+        canvas[1900:1960, 750:870] = templates["button_start"]
+        canvas[1150:1200, 750:850] = templates["button_team_formation"]
 
         state, meta = detector.detect(canvas)
         assert state == GameState.TEAM_CONFIRM
@@ -98,28 +103,33 @@ class TestStateDetectorTransitions:
         assert "team_formation_button" in meta
 
     def test_state_detector_stamina_empty(self) -> None:
-        vision = Vision()
-        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
+        templates: dict[str, np.ndarray | None] = {
+            "header_restore_sta": _make_synthetic_pattern(60, 200, 180),
+            "button_cancel": _make_synthetic_pattern(40, 100, 130),
+        }
+        vision = Vision(template_loader=templates.get)
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        vision._template_cache["header_restore_sta"] = _make_synthetic_pattern(60, 200, 180)
-        vision._template_cache["button_cancel"] = _make_synthetic_pattern(40, 100, 130)
-        canvas[350:410, 440:640] = vision._template_cache["header_restore_sta"]
-        canvas[1480:1520, 490:590] = vision._template_cache["button_cancel"]
+        assert templates["header_restore_sta"] is not None
+        assert templates["button_cancel"] is not None
+        canvas[350:410, 440:640] = templates["header_restore_sta"]
+        canvas[1480:1520, 490:590] = templates["button_cancel"]
 
         state, meta = detector.detect(canvas)
         assert state == GameState.STAMINA_EMPTY
         assert "cancel_button" in meta
 
     def test_state_detector_filter_modal(self) -> None:
-        vision = Vision()
-        vision.load_template = vision._template_cache.get  # type: ignore[assignment]
+        templates: dict[str, np.ndarray | None] = {
+            "button_remove_all": _make_synthetic_pattern(50, 150, 150),
+        }
+        vision = Vision(template_loader=templates.get)
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        vision._template_cache["button_remove_all"] = _make_synthetic_pattern(50, 150, 150)
-        canvas[1575:1625, 465:615] = vision._template_cache["button_remove_all"]
+        assert templates["button_remove_all"] is not None
+        canvas[1575:1625, 465:615] = templates["button_remove_all"]
 
         state, _ = detector.detect(canvas)
         assert state == GameState.FILTER_MODAL

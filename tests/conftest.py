@@ -19,9 +19,8 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
@@ -33,30 +32,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MATRIX_PATH = PROJECT_ROOT / "data" / "cards_tactical_matrix.json"
-BENCHMARKS_PATH = PROJECT_ROOT / "data" / "damage_simulation_benchmarks.json"
-
-
-@pytest.fixture(scope="session")
-def session_tactical_matrix() -> dict[str, Any]:
-    """Loads cards_tactical_matrix.json once into memory for the entire test session."""
-    assert MATRIX_PATH.exists(), f"Matrix file missing at {MATRIX_PATH}"
-    with open(MATRIX_PATH, encoding="utf-8") as f:
-        return json.load(f)
-
-
-@pytest.fixture(scope="session")
-def session_damage_benchmarks() -> dict[str, Any]:
-    """Loads damage_simulation_benchmarks.json once into memory for the entire test session."""
-    assert BENCHMARKS_PATH.exists(), f"Benchmarks file missing at {BENCHMARKS_PATH}"
-    with open(BENCHMARKS_PATH, encoding="utf-8") as f:
-        return json.load(f)
-
 
 SLOW_MODULE_NAMES = {
     "test_e2e_farming_slow",
     "test_e2e_scanner_slow",
-    "test_endgame_runner",
 }
 
 
@@ -150,16 +129,16 @@ def mock_dokkandb_requests() -> Generator[None, None, None]:
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """Safely terminate on Linux when all tests have passed to bypass known glibc 2.39+ thread teardown crashes."""
-    import sys
+    """Release cached RapidOCR/ONNXRuntime resources before Python interpreter teardown."""
+    _ = config
+    import gc
 
     sys.stdout.flush()
     sys.stderr.flush()
 
-    if sys.platform.startswith("linux"):
-        tr = config.pluginmanager.get_plugin("terminalreporter")
-        if tr is not None:
-            failed = len(tr.stats.get("failed", []))
-            error = len(tr.stats.get("error", []))
-            if failed == 0 and error == 0:
-                os._exit(0)
+    vision_mod = sys.modules.get("dokkan_eza_link_farmer.automation.vision")
+    if vision_mod is not None:
+        ocr_cache = getattr(vision_mod, "SHARED_OCR_CACHE", None)
+        if isinstance(ocr_cache, dict):
+            ocr_cache.clear()
+    gc.collect()

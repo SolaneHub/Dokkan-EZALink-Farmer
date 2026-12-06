@@ -17,7 +17,7 @@ from dokkan_eza_link_farmer.ai.boss_models import (
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
-from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
+from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 from dokkan_eza_link_farmer.ui import wizards
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI
@@ -158,38 +158,39 @@ class TestEvent1779MultiDifficultyFlows:
     def test_declarative_cli_super3_flag(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
     ) -> None:
-        """Specifying --super3 selects stage_id 17790025 with Super3 difficulty."""
+        """Specifying --super3 selects stage_id 17790025 with Super3 difficulty via EndgameRunner."""
         engine, mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
 
         cli.handle_challenge_interactive(args=["1779", "2", "--super3", "-y"])
 
-        engine.start_challenge_farm.assert_called_once_with(
-            target_event=mock_event,
-            stage_num=2,
-            stage_id=17790025,
-            stage_name="Vs. Super Gogeta",
-            preferred_difficulty="super3",
-            difficulty=5,
-        )
+        engine.start_ai_endgame.assert_called_once()
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["target_event"] == mock_event
+        assert kw["stage_num"] == 2
+        assert kw["preferred_difficulty"] == "super3"
+        assert kw["difficulty"] == 5
+        assert isinstance(kw["stage_identifier"], BossStage)
+        assert kw["stage_identifier"].stage_id == 17790025
+        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
 
     def test_declarative_cli_hard_flag(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
     ) -> None:
-        """Specifying --hard selects stage_id 17790021 with Hard difficulty."""
+        """Specifying --hard selects stage_id 17790021 with Hard difficulty via EndgameRunner."""
         engine, mock_event = mock_event_1779_setup
         cli = TerminalCLI(engine)
 
         cli.handle_challenge_interactive(args=["1779", "2", "--hard", "-y"])
 
-        engine.start_challenge_farm.assert_called_once_with(
-            target_event=mock_event,
-            stage_num=2,
-            stage_id=17790021,
-            stage_name="Vs. Super Gogeta",
-            preferred_difficulty="hard",
-            difficulty=1,
-        )
+        engine.start_ai_endgame.assert_called_once()
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["target_event"] == mock_event
+        assert kw["stage_num"] == 2
+        assert kw["preferred_difficulty"] == "hard"
+        assert kw["difficulty"] == 1
+        assert kw["stage_identifier"].stage_id == 17790021
+        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
 
     def test_declarative_cli_diff_argument_formats(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
@@ -201,20 +202,23 @@ class TestEvent1779MultiDifficultyFlows:
         # --diff super3
         engine.reset_mock()
         cli.handle_challenge_interactive(args=["1779", "2", "--diff", "super3", "-y"])
-        assert engine.start_challenge_farm.call_args[1]["difficulty"] == 5
-        assert engine.start_challenge_farm.call_args[1]["stage_id"] == 17790025
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["difficulty"] == 5
+        assert kw["stage_identifier"].stage_id == 17790025
 
         # -d 1
         engine.reset_mock()
         cli.handle_challenge_interactive(args=["1779", "2", "-d", "1", "-y"])
-        assert engine.start_challenge_farm.call_args[1]["difficulty"] == 1
-        assert engine.start_challenge_farm.call_args[1]["stage_id"] == 17790021
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["difficulty"] == 1
+        assert kw["stage_identifier"].stage_id == 17790021
 
         # --difficulty=super3
         engine.reset_mock()
         cli.handle_challenge_interactive(args=["1779", "2", "--difficulty=super3", "-y"])
-        assert engine.start_challenge_farm.call_args[1]["difficulty"] == 5
-        assert engine.start_challenge_farm.call_args[1]["stage_id"] == 17790025
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["difficulty"] == 5
+        assert kw["stage_identifier"].stage_id == 17790025
 
     def test_default_picks_highest_difficulty_when_not_specified(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
@@ -225,14 +229,14 @@ class TestEvent1779MultiDifficultyFlows:
 
         cli.handle_challenge_interactive(args=["1779", "2", "-y"])
 
-        engine.start_challenge_farm.assert_called_once_with(
-            target_event=mock_event,
-            stage_num=2,
-            stage_id=17790025,
-            stage_name="Vs. Super Gogeta",
-            preferred_difficulty="super3",
-            difficulty=5,
-        )
+        engine.start_ai_endgame.assert_called_once()
+        kw = engine.start_ai_endgame.call_args[1]
+        assert kw["target_event"] == mock_event
+        assert kw["stage_num"] == 2
+        assert kw["preferred_difficulty"] == "super3"
+        assert kw["difficulty"] == 5
+        assert kw["stage_identifier"].stage_id == 17790025
+        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
 
     def test_interactive_difficulty_prompt_when_multiple_stages(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
@@ -255,13 +259,10 @@ class TestEvent1779MultiDifficultyFlows:
             }
             mock_diff_choice = {"stage_id": 17790021, "difficulty": 1, "act": 20}
 
-            # Prompt 1: select event
             mock_select_inst1 = MagicMock()
             mock_select_inst1.ask.return_value = mock_event
-            # Prompt 2: select stage
             mock_select_inst2 = MagicMock()
             mock_select_inst2.ask.return_value = mock_stage_choice
-            # Prompt 3: select difficulty
             mock_select_inst3 = MagicMock()
             mock_select_inst3.ask.return_value = mock_diff_choice
             mock_select.side_effect = [mock_select_inst1, mock_select_inst2, mock_select_inst3]
@@ -273,14 +274,14 @@ class TestEvent1779MultiDifficultyFlows:
             wizards.handle_challenge_interactive(engine, console, [])
 
             assert mock_select.call_count == 3
-            engine.start_challenge_farm.assert_called_once_with(
-                target_event=mock_event,
-                stage_num=2,
-                stage_id=17790021,
-                stage_name="Vs. Super Gogeta",
-                preferred_difficulty="hard",
-                difficulty=1,
-            )
+            engine.start_ai_endgame.assert_called_once()
+            kw = engine.start_ai_endgame.call_args[1]
+            assert kw["target_event"] == mock_event
+            assert kw["stage_num"] == 2
+            assert kw["preferred_difficulty"] == "hard"
+            assert kw["difficulty"] == 1
+            assert kw["stage_identifier"].stage_id == 17790021
+            assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
 
     def test_single_difficulty_event_skips_difficulty_prompt(self) -> None:
         """Single difficulty event (e.g. Red Zone / Union Master 1728) does not prompt for difficulty."""
@@ -320,10 +321,8 @@ class TestEvent1779MultiDifficultyFlows:
                 "stage_name": "Stage 20",
                 "stages": [{"stage_id": 17280205, "difficulty": 5, "act": 0}],
             }
-            # Prompt 1: select event
             mock_select_inst1 = MagicMock()
             mock_select_inst1.ask.return_value = mock_event
-            # Prompt 2: select stage
             mock_select_inst2 = MagicMock()
             mock_select_inst2.ask.return_value = mock_stage_choice
             mock_select.side_effect = [mock_select_inst1, mock_select_inst2]
@@ -334,16 +333,15 @@ class TestEvent1779MultiDifficultyFlows:
 
             wizards.handle_challenge_interactive(engine, console, [])
 
-            # Exactly 2 questionary.select calls (event and stage), 0 for difficulty!
             assert mock_select.call_count == 2
-            engine.start_challenge_farm.assert_called_once_with(
-                target_event=mock_event,
-                stage_num=20,
-                stage_id=17280205,
-                stage_name="Stage 20",
-                preferred_difficulty="super3",
-                difficulty=5,
-            )
+            engine.start_ai_endgame.assert_called_once()
+            kw = engine.start_ai_endgame.call_args[1]
+            assert kw["target_event"] == mock_event
+            assert kw["stage_num"] == 20
+            assert kw["preferred_difficulty"] == "super3"
+            assert kw["difficulty"] == 5
+            assert kw["stage_identifier"].stage_id == 17280205
+            assert kw["stage_identifier"].stage_name == "Stage 20"
 
     def test_select_challenge_boss_stage_wizard_with_multi_difficulty(
         self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
@@ -383,21 +381,28 @@ class TestEvent1779MultiDifficultyFlows:
             assert stage.difficulty_name == "Hard"
 
 
-class TestChallengeTaskDifficultyAutomation:
-    """Verifies that ChallengeTask stores preferred difficulty and difficulty level."""
+class TestEndgameRunnerDifficultyAutomation:
+    """Verifies that EndgameRunner stores preferred difficulty and resolves STAGE_SELECT taps."""
 
-    def test_challenge_task_difficulty_mapping(self) -> None:
-        task = ChallengeTask(
-            adb=MagicMock(),
-            vision=MagicMock(),
-            config={},
+    def test_endgame_runner_difficulty_mapping_and_stage_select(self) -> None:
+        mock_adb = MagicMock()
+        mock_vision = MagicMock()
+
+        def _find_diff(_scr: Any, key: str) -> tuple[int, int] | None:
+            return (540, 1200) if key == "diff_super3" else None
+
+        mock_vision.find_template.side_effect = _find_diff
+        runner = EndgameRunner(
+            adb=mock_adb,
+            vision=mock_vision,
             dokkandb=MagicMock(),
             ai_client=MagicMock(),
             target_event={"id": 1779, "name": "Alternate Art Clash"},
             stage_num=2,
-            stage_id=17790025,
             preferred_difficulty="super3",
             difficulty=5,
         )
-        assert task.preferred_difficulty == "super3"
-        assert task.difficulty == 5
+        assert runner.preferred_difficulty == "super3"
+        assert runner.difficulty == 5
+        runner.select_difficulty_on_stage_select(MagicMock(), 1080, 1920, {})
+        mock_adb.tap.assert_called_once_with(540, 1200, delay_after=1.5)

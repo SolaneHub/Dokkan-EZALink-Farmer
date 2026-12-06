@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import pytest
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.ai.llm_advisor import (
     build_advisor_messages,
     build_advisor_payload,
 )
-from dokkan_eza_link_farmer.ai.models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.synergy import (
     calculate_slot1_def_priority,

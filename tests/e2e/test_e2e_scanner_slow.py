@@ -1,8 +1,7 @@
-# pyright: reportPrivateUsage=false
 """Slow pre-release synthetic visual OCR box scanner integration test.
 
 Verifies end-to-end scanning of simulated cards with swipe transitions using FastSyntheticOCR,
-ensuring output schema conforms without flakiness.
+ensuring BoxScannerTask.run() output schema conforms without flakiness.
 """
 
 from __future__ import annotations
@@ -13,14 +12,14 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from tests.harness.fake_adb import FakeADBClient
+from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 
 from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.automation import scanner as scanner_module
+from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import get_detail_dots_y_ratio
 from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
@@ -88,7 +87,44 @@ class FastSyntheticOCR:
                 [[[10.0, 10.0], [80.0, 10.0], [80.0, 30.0], [10.0, 30.0]], "150/150", 0.99]
             ], 0.0
 
+        # 5. Card details screen top crop (20% height of 1080x2400)
+        if h == 480 and w == 1080:
+            return [
+                [[[10.0, 10.0], [120.0, 10.0], [120.0, 40.0], [10.0, 40.0]], "Growth", 0.99]
+            ], 0.0
+
         return None, 0.0
+
+
+class FakeDokkanDBClient(DokkanDBClient):
+    """In-memory DokkanDBClient stub returning a fixed catalog without network/disk I/O."""
+
+    def __init__(self, catalog: list[dict[str, Any]], cache_dir: str) -> None:
+        super().__init__(cache_dir=cache_dir)
+        self._fixed_catalog = catalog
+
+    def get_cards_catalog(
+        self, region: str = "glb", force_refresh: bool = False
+    ) -> list[dict[str, Any]]:
+        _ = (region, force_refresh)
+        return list(self._fixed_catalog)
+
+
+class FakeDokkanSyncer(DokkanSyncer):
+    """In-memory DokkanSyncer stub returning a fixed catalog without network calls."""
+
+    def __init__(self, catalog: list[dict[str, Any]], cache_dir: str) -> None:
+        super().__init__(cache_dir=cache_dir)
+        self._fixed_catalog = catalog
+
+    def sync_catalog(
+        self,
+        force: bool = False,
+        include_ssr: bool = False,
+        rarities: tuple[int, ...] | None = None,
+    ) -> list[dict[str, Any]]:
+        _ = (force, include_ssr, rarities)
+        return list(self._fixed_catalog)
 
 
 def test_box_scanner_synthetic_integration_end_to_end() -> None:
@@ -129,6 +165,9 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
         },
     ]
 
+    dots_y = int(2400 * get_detail_dots_y_ratio(2400 / 1080))
+    dot_x = int(1080 * 0.50)
+
     frames: list[Any] = []
     for idx_frame, c in enumerate(card_defs):
         f = create_synthetic_card_detail_frame(
@@ -141,6 +180,8 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
         f[15, 805] = [c["tag"], 42, 99]
         f[495, 25] = [c["tag"], 42, 99]
         f[1536:1680, 54:972] = [int((idx_frame + 1) * 80) % 256, 120, 200]
+        # Highlight pagination dot #3 (orange in BGR) so ensure_detail_page_3 stays on Page 3
+        f[dots_y - 6 : dots_y + 6, dot_x - 6 : dot_x + 6] = [20, 140, 240]
         frames.append(f)
 
     catalog = [
@@ -174,83 +215,25 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
 
         adb.add_box_transition(1000, 1000, 1080, 1150, callback=on_right_arrow_tap)
 
-        dokkandb = DokkanDBClient(cache_dir=tmpdir)
-        dokkandb.get_cards_catalog = lambda: catalog  # type: ignore[assignment]
-        syncer = DokkanSyncer(cache_dir=tmpdir)
-        syncer.sync_catalog = lambda **_kw: catalog  # type: ignore[assignment]
+        dokkandb = FakeDokkanDBClient(catalog, cache_dir=tmpdir)
+        syncer = FakeDokkanSyncer(catalog, cache_dir=tmpdir)
 
         scanner = BoxScannerTask(
-            adb=adb,  # type: ignore[arg-type]
+            adb=adb,
             vision=Vision(),
             config={},
             dokkandb=dokkandb,
             syncer=syncer,
             output_file=out_file,
+            log_file=str(Path(tmpdir) / "box_scan.log"),
+            max_cards_to_scan=3,
+            fresh_scan=True,
+            ocr_engine=FastSyntheticOCR(card_defs),
         )
 
-        fast_ocr = FastSyntheticOCR(card_defs)
-        scanner._ocr = fast_ocr
-        if hasattr(scanner, "_banner_extractor"):
-            scanner._banner_extractor.ocr = fast_ocr  # type: ignore[attr-defined]
-        if hasattr(scanner, "_detail_evaluator"):
-            scanner._detail_evaluator.ocr = fast_ocr  # type: ignore[attr-defined]
-
-        scanner.init_catalog()
-
-        if not hasattr(scanner, "extract_banner_text"):
-            scanner.extract_banner_text = lambda img: scanner_module.extract_banner_text(  # type: ignore[method-assign]
-                img, ocr=scanner._ocr
-            )
-        if not hasattr(scanner, "extract_element_badge"):
-            scanner.extract_element_badge = lambda img: scanner_module.extract_element_badge(  # type: ignore[method-assign]
-                img, ocr=scanner._ocr
-            )
-        if not hasattr(scanner, "match_card_candidate"):
-            scanner.match_card_candidate = (  # type: ignore[method-assign]
-                lambda txt, detected_class=None, detected_elem=None: scanner_module.CatalogMatcher(
-                    scanner._catalog
-                ).match_card_candidate(
-                    txt, detected_class=detected_class, detected_elem=detected_elem
-                )
-            )
-        if not hasattr(scanner, "extract_level_and_sa"):
-            scanner.extract_level_and_sa = lambda img, rarity=4: (  # type: ignore[method-assign]
-                scanner_module.extract_level_and_sa(img, ocr=scanner._ocr, rarity=rarity)
-            )
-        if not hasattr(scanner, "extract_potential_and_rainbow"):
-            scanner.extract_potential_and_rainbow = (  # type: ignore[method-assign]
-                lambda img, curr_sa=10, max_sa=10: scanner_module.extract_potential_and_rainbow(
-                    img, ocr=scanner._ocr, curr_sa=curr_sa, max_sa=max_sa
-                )
-            )
-        if not hasattr(scanner, "stitch_marquee_text"):
-            scanner.stitch_marquee_text = staticmethod(scanner_module.stitch_marquee_text)
-
         start_time = time.time()
-        with patch("time.sleep", return_value=None):
-            curr_screen = adb.screencap()
-            for idx in range(1, 4):
-                cand, score, is_rainbow, is_eza, pot_pct = scanner_module.scan_detail_screen(
-                    scanner, curr_screen
-                )
-                scanner_module.register_card(
-                    scanner.session_ctx,
-                    cand,
-                    score=score,
-                    crop=None,
-                    swipe_page=0,
-                    grid_slot=idx - 1,
-                    is_rainbow=is_rainbow,
-                    is_eza=is_eza,
-                    potential_percent=pot_pct,
-                )
-                if idx < 3:
-                    curr_screen, advanced = scanner_module.advance_to_next_card(
-                        scanner, curr_screen, current_card_id=None
-                    )
-                    assert advanced is True, f"Failed to advance from card #{idx}"
-
-            scanner._save_box(enrich=False)
+        with VirtualClock():
+            scanner.run()
 
         duration = time.time() - start_time
         assert duration < 10.0

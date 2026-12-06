@@ -1,11 +1,10 @@
-# pyright: reportPrivateUsage=false
 from __future__ import annotations
 
 import os
 import sys
 import unittest.mock
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -178,7 +177,10 @@ class TestSystemTools:
         )
         with open(cfg_path, encoding="utf-8") as f:
             raw_cfg = yaml.safe_load(f)
+        assert raw_cfg.get("schema_version") == 3
+        assert "ai_teambuilder" not in raw_cfg
         ai_cfg = AIConfig.from_dict(raw_cfg.get("ai"))
+        assert ai_cfg.enabled is False
         assert ai_cfg.model_name == "granite4:micro-h"
         assert ai_cfg.model_family == AIModelFamily.GRANITE
         assert ai_cfg.num_ctx == 8192
@@ -262,35 +264,6 @@ class TestAppPaths:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", home_with_slash)
         assert AppPaths.get_base_dir() == os.path.abspath(home_with_slash)
 
-    def test_legacy_cache_box_compatibility(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        legacy_cache_box = tmp_path / "cache" / "user_box.json"
-        legacy_cache_box.parent.mkdir(parents=True, exist_ok=True)
-        legacy_cache_box.write_text("{}", encoding="utf-8")
-
-        resolved = resolve_box_path()
-        assert resolved == str(legacy_cache_box)
-
-    def test_legacy_ai_memory_compatibility(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import json
-
-        from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        legacy_mem = tmp_path / "cache" / "ai_memory.json"
-        legacy_mem.parent.mkdir(parents=True, exist_ok=True)
-        legacy_mem.write_text(json.dumps({"updated_at": "legacy", "stages": {}}), encoding="utf-8")
-
-        memory = EpisodicMemory()
-        assert memory.cache_path == legacy_mem
-        assert memory._data.get("updated_at") == "legacy"
-
     def test_env_var_quotes_stripping(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -328,7 +301,7 @@ class TestAppPaths:
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         canonical_user_box = tmp_path / "user_box.json"
-        canonical_user_box.write_text("{}", encoding="utf-8")
+        canonical_user_box.write_text('{"schema_version": 3, "cards": []}', encoding="utf-8")
 
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
@@ -344,7 +317,7 @@ class TestAppPaths:
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         os.makedirs("config", exist_ok=True)
         canonical_file = Path(CANONICAL_BOX_PATH)
-        canonical_file.write_text('{"cards": []}', encoding="utf-8")
+        canonical_file.write_text('{"schema_version": 3, "cards": []}', encoding="utf-8")
         try:
             sync_box_cache(CANONICAL_BOX_PATH)
             target = tmp_path / "user_box.json"
@@ -365,23 +338,40 @@ class TestAppPaths:
     def test_box_scanner_task_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        from tests.harness.fake_adb import FakeADBClient
+        from tests.harness.scenario_runner import FakeVision
+
         from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        task = BoxScannerTask(unittest.mock.MagicMock(), unittest.mock.MagicMock(), {})
+
+        def _empty_ocr(_img: Any) -> tuple[None, float]:
+            return None, 0.0
+
+        task = BoxScannerTask(
+            FakeADBClient(),
+            FakeVision(),
+            {},
+            ocr_engine=_empty_ocr,
+        )
         assert task.output_file == str(tmp_path / "user_box.json")
         assert task.log_file == str(tmp_path / "box_scan.log")
 
     def test_endgame_runner_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        from tests.harness.fake_adb import FakeADBClient
+        from tests.harness.scenario_runner import FakeVision
+
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
+        from dokkan_eza_link_farmer.automation.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        fake_vision = FakeVision()
         runner = EndgameRunner(
-            adb=unittest.mock.MagicMock(),
-            vision=unittest.mock.MagicMock(),
-            detector=unittest.mock.MagicMock(),
+            adb=FakeADBClient(),
+            vision=fake_vision,
+            detector=StateDetector(fake_vision),
         )
         assert str(runner.user_box_path) == str(tmp_path / "user_box.json")
         assert str(runner.memory_path) == str(tmp_path / "ai_memory.json")
@@ -393,7 +383,7 @@ class TestAppPaths:
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
-        box_file.write_text('[{"id": 9999999}]', encoding="utf-8")
+        box_file.write_text('{"schema_version": 3, "cards": [{"id": 9999999}]}', encoding="utf-8")
 
         client = DokkanDBClient()
         ids = client.get_user_box_card_ids()
@@ -423,45 +413,29 @@ class TestAppPaths:
         expected = os.path.abspath(str(tmp_path / "sub_farmer"))
         assert AppPaths.get_base_dir() == expected
 
-    def test_endgame_runner_legacy_memory_fallback(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import json
-
-        from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        legacy_mem = tmp_path / "cache" / "ai_memory.json"
-        legacy_mem.parent.mkdir(parents=True, exist_ok=True)
-        legacy_mem.write_text(
-            json.dumps({"updated_at": "legacy_runner_test", "stages": {"101": {}}}),
-            encoding="utf-8",
-        )
-
-        runner = EndgameRunner(
-            adb=unittest.mock.MagicMock(),
-            vision=unittest.mock.MagicMock(),
-            detector=unittest.mock.MagicMock(),
-        )
-        assert runner.memory_path == legacy_mem
-        assert runner.memory.cache_path == legacy_mem
-        assert runner.memory._data.get("updated_at") == "legacy_runner_test"
-
     def test_endgame_runner_enrichment_uses_cache_dir(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         import json
 
+        from tests.harness.fake_adb import FakeADBClient
+        from tests.harness.scenario_runner import FakeVision
+
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
+        from dokkan_eza_link_farmer.automation.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
-        box_file.write_text(json.dumps([{"id": 1025551, "name": "Goku"}]), encoding="utf-8")
+        box_file.write_text(
+            json.dumps({"schema_version": 3, "cards": [{"id": 1025551, "name": "Goku"}]}),
+            encoding="utf-8",
+        )
 
+        fake_vision = FakeVision()
         runner = EndgameRunner(
-            adb=unittest.mock.MagicMock(),
-            vision=unittest.mock.MagicMock(),
-            detector=unittest.mock.MagicMock(),
+            adb=FakeADBClient(),
+            vision=fake_vision,
+            detector=StateDetector(fake_vision),
             user_box_path=str(box_file),
         )
 
@@ -476,63 +450,11 @@ class TestAppPaths:
 
             mock_syncer_cls.assert_called_once_with(cache_dir=AppPaths.get_cache_dir())
 
-    def test_dokkan_syncer_legacy_box_fallback(
+    def test_support_catalog_respects_env_home(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         import json
 
-        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        legacy_box = tmp_path / "cache" / "user_box.json"
-        legacy_box.parent.mkdir(parents=True, exist_ok=True)
-        legacy_box.write_text(
-            json.dumps([{"id": 1025551, "name": "Goku", "category_ids": [1]}]), encoding="utf-8"
-        )
-
-        syncer = DokkanSyncer()
-        assert not os.path.exists(AppPaths.get_user_box_path())
-
-        cards = syncer.sync_user_box_details()
-        assert len(cards) == 1
-        assert cards[0].id == 1025551
-
-    def test_box_scanner_task_respects_monkeypatched_defaults(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import dokkan_eza_link_farmer.automation.tasks.box_scanner as bs_module
-        from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path / "env_home"))
-        custom_box = str(tmp_path / "custom_monkeypatched_box.json")
-        custom_log = str(tmp_path / "custom_monkeypatched_log.log")
-
-        monkeypatch.setattr(bs_module, "DEFAULT_USER_BOX_PATH", custom_box)
-        monkeypatch.setattr(bs_module, "DEFAULT_BOX_SCAN_LOG_PATH", custom_log)
-
-        task = BoxScannerTask(unittest.mock.MagicMock(), unittest.mock.MagicMock(), {})
-        assert task.output_file == custom_box
-        assert task.log_file == custom_log
-
-    def test_telemetry_respects_monkeypatched_default_memory_path(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import dokkan_eza_link_farmer.ai.endgame.telemetry as tel_module
-        from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path / "env_home"))
-        custom_mem = str(tmp_path / "custom_monkeypatched_memory.json")
-        monkeypatch.setattr(tel_module, "DEFAULT_MEMORY_CACHE_PATH", custom_mem)
-
-        mem = EpisodicMemory()
-        assert str(mem.cache_path) == custom_mem
-
-    def test_support_catalog_respects_monkeypatch_and_env_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import json
-
-        import dokkan_eza_link_farmer.ai.support_catalog as sc_module
         from dokkan_eza_link_farmer.ai.support_catalog import fetch_all_support_memories
 
         home_dir = tmp_path / "env_home"
@@ -545,33 +467,3 @@ class TestAppPaths:
         data = fetch_all_support_memories()
         assert len(data) == 1
         assert data[0]["name"] == "EnvMemory"
-
-        custom_sc = str(tmp_path / "custom_support.json")
-        Path(custom_sc).write_text(
-            json.dumps([{"id": 2, "name": "MonkeyMemory"}]), encoding="utf-8"
-        )
-        monkeypatch.setattr(sc_module, "MEMORIES_CACHE_FILE", custom_sc)
-
-        data_monkey = fetch_all_support_memories()
-        assert len(data_monkey) == 1
-        assert data_monkey[0]["name"] == "MonkeyMemory"
-
-    def test_sync_box_cache_migrates_legacy_box(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import sync_box_cache
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        legacy_box = tmp_path / "cache" / "user_box.json"
-        legacy_box.parent.mkdir(parents=True, exist_ok=True)
-        legacy_box.write_text('{"cards": [{"id": 42}]}', encoding="utf-8")
-
-        canonical_cfg = Path("config/box.json")
-        try:
-            sync_box_cache(str(legacy_box))
-            canonical_target = tmp_path / "user_box.json"
-            assert canonical_target.exists()
-            assert "42" in canonical_target.read_text(encoding="utf-8")
-        finally:
-            if canonical_cfg.exists():
-                canonical_cfg.unlink()

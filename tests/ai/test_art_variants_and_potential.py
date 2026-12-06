@@ -10,7 +10,8 @@ from dokkan_eza_link_farmer.ai.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
-from dokkan_eza_link_farmer.ai.models import BossStage, DokkanCard
+from dokkan_eza_link_farmer.ai.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
     DetailEvaluator,
@@ -179,7 +180,7 @@ def test_solver_excludes_variant_and_base_on_same_team() -> None:
     )
 
     # 1. Leader (gives 200% to 'Fused Fighters' - category ID 1)
-    from dokkan_eza_link_farmer.ai.models import LeaderSkillSpec
+    from dokkan_eza_link_farmer.ai.card_models import LeaderSkillSpec
 
     lead_spec = LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0)
     leader = DokkanCard(

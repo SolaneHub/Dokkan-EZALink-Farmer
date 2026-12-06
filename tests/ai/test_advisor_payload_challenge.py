@@ -20,8 +20,8 @@ Validates:
    - Mathematical fallback order of operations for cards outside the benchmark dataset.
 4. Robustness Under Extreme & Malformed Inputs:
    - Empty candidate lists, empty teams, empty boss phases, None/missing fields, unknown card IDs.
-5. Exhaustive Dataset Ingestion:
-   - Validates payload construction for all 354 catalog units without exception.
+5. Sample User Box Ingestion:
+   - Validates payload construction directly on structured models and tests/fixtures/sample_user_box.json without disk matrix/benchmark JSONs.
 """
 
 from __future__ import annotations
@@ -29,7 +29,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -38,13 +37,11 @@ from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.ai.llm_advisor import (
     build_advisor_messages,
     build_advisor_payload,
-    load_cards_tactical_matrix,
 )
-from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation
+from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation, DokkanConstraintSolver
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-MATRIX_FILE = PROJECT_ROOT / "data" / "cards_tactical_matrix.json"
-BENCHMARKS_FILE = PROJECT_ROOT / "data" / "damage_simulation_benchmarks.json"
+SAMPLE_USER_BOX_FILE = PROJECT_ROOT / "tests" / "fixtures" / "sample_user_box.json"
 
 REQUIRED_CANDIDATE_KEYS = {
     # 20 Pre-existing legacy keys
@@ -320,10 +317,10 @@ class TestMandatoryBenchmarkDisqualifications:
         assert cand["slot1_status"] == "LETHAL"
         assert cand["slot_1_penalty"] is not None
 
-    def test_cache_loss_resilience_for_benchmark_cards(
+    def test_deterministic_disqualification_without_disk_cache(
         self, sample_stage: BossStage, sample_team: list[DokkanCard]
     ) -> None:
-        """If data files are completely missing or return empty dicts, fallback branch still enforces disqualification."""
+        """Without static disk matrix/benchmark files, structured model evaluation still enforces disqualification."""
         gogeta = DokkanCard(id=1030481, name="Gogeta", element=10)
         kai = DokkanCard(id=1015201, name="Kai", element=11)
         ev_g = CandidateEvaluation(
@@ -333,34 +330,25 @@ class TestMandatoryBenchmarkDisqualifications:
             card=kai, score=50.0, lead_boost_pct=170.0, base_slot1_viable=True
         )
 
-        with (
-            patch(
-                "dokkan_eza_link_farmer.ai.llm_advisor.load_cards_tactical_matrix", return_value={}
-            ),
-            patch(
-                "dokkan_eza_link_farmer.ai.llm_advisor.load_damage_simulation_benchmarks",
-                return_value={},
-            ),
-        ):
-            payload = build_advisor_payload(
-                boss_stage=sample_stage,
-                current_team=sample_team,
-                top_candidates=[ev_g, ev_k],
-            )
+        payload = build_advisor_payload(
+            boss_stage=sample_stage,
+            current_team=sample_team,
+            top_candidates=[ev_g, ev_k],
+        )
 
-            candidates = payload["top_5_candidates"]
-            g_dict = next(c for c in candidates if c["card_id"] == 1030481)
-            k_dict = next(c for c in candidates if c["card_id"] == 1015201)
+        candidates = payload["top_5_candidates"]
+        g_dict = next(c for c in candidates if c["card_id"] == 1030481)
+        k_dict = next(c for c in candidates if c["card_id"] == 1015201)
 
-            assert g_dict["slot1_score"] == 0.0
-            assert g_dict["slot1_status"] == "LETHAL"
-            assert "-45.0" in g_dict["slot_1_penalty"] or "-50.0" in g_dict["slot_1_penalty"]
-            assert g_dict["damage_simulations"]["2.5M"]["damage_taken"] == 2575000
+        assert g_dict["slot1_score"] == 0.0
+        assert g_dict["slot1_status"] == "LETHAL"
+        assert "-45.0" in g_dict["slot_1_penalty"] or "-50.0" in g_dict["slot_1_penalty"]
+        assert g_dict["damage_simulations"]["2.5M"]["damage_taken"] == 2575000
 
-            assert k_dict["slot1_score"] == 0.0
-            assert k_dict["slot1_status"] == "LETHAL"
-            assert "-45.0" in k_dict["slot_1_penalty"] or "-50.0" in k_dict["slot_1_penalty"]
-            assert k_dict["damage_simulations"]["2.5M"]["damage_taken"] == 875000
+        assert k_dict["slot1_score"] == 0.0
+        assert k_dict["slot1_status"] == "LETHAL"
+        assert "-45.0" in k_dict["slot_1_penalty"] or "-50.0" in k_dict["slot_1_penalty"]
+        assert k_dict["damage_simulations"]["2.5M"]["damage_taken"] == 875000
 
 
 class TestDamageSimulationsDictionaryAndCalculations:
@@ -612,35 +600,23 @@ class TestPromptAndAdvisorMessagesHardening:
         assert "1030481" in user_msg
 
 
-class TestExhaustiveCatalogPayloadGeneration:
-    """Tests payload generation across all 354 post-10th anniversary cards to guarantee zero exceptions."""
+class TestSampleUserBoxPayloadGeneration:
+    """Tests payload generation directly from DokkanCard models loaded from sample_user_box.json."""
 
-    def test_all_catalog_cards_can_be_evaluated_in_payload(
+    def test_all_sample_user_box_cards_can_be_evaluated_in_payload(
         self, sample_stage: BossStage, sample_team: list[DokkanCard]
     ) -> None:
-        """Iterates through all 354 cards from cards_tactical_matrix.json and ensures robust payload construction."""
-        matrix = load_cards_tactical_matrix()
-        assert matrix, "Tactical matrix not loaded"
-        assert "cards" in matrix, "Tactical matrix not loaded"
+        """Evaluates every card in tests/fixtures/sample_user_box.json via solver & build_advisor_payload."""
+        assert SAMPLE_USER_BOX_FILE.is_file()
+        raw_box = json.loads(SAMPLE_USER_BOX_FILE.read_text(encoding="utf-8"))
+        assert raw_box.get("schema_version") == 3
+        cards = [DokkanCard.from_dict(item) for item in raw_box["cards"]]
+        assert len(cards) == 20
 
-        cards_list = matrix["cards"]
-        assert len(cards_list) >= 350, f"Expected ~354 cards, got {len(cards_list)}"
-
-        for _i, card_info in enumerate(cards_list):
-            card_id = int(card_info["card_id"])
-            card = DokkanCard(
-                id=card_id,
-                name=card_info.get("name", f"Card {card_id}"),
-                element=10,
-            )
-            cand_eval = CandidateEvaluation(
-                card=card,
-                score=float(card_info.get("slot2_score", 5.0)),
-                lead_boost_pct=170.0,
-                base_slot1_viable=bool(card_info.get("slot1_score", 0.0) >= 5.0),
-                guard_type=card_info.get("guard_type", "none"),
-            )
-
+        solver = DokkanConstraintSolver()
+        leader = cards[0]
+        for card in cards:
+            cand_eval = solver.evaluate_card(card, leader, boss_stage=sample_stage)
             payload = build_advisor_payload(
                 boss_stage=sample_stage,
                 current_team=sample_team,
@@ -648,20 +624,16 @@ class TestExhaustiveCatalogPayloadGeneration:
             )
 
             c_dict = payload["top_5_candidates"][0]
-            assert c_dict["card_id"] == card_id
+            assert c_dict["card_id"] == card.id
             assert REQUIRED_CANDIDATE_KEYS.issubset(c_dict.keys())
             assert c_dict["slot1_status"] in ("LETHAL", "SURVIVED", "VIABLE")
-            assert isinstance(c_dict["damage_simulations"], dict)
-
-            # Specific check for LR Gogeta and Supreme Kai during catalog sweep
-            if card_id == 1030481:
-                assert c_dict["slot1_score"] == 0.0
-                assert c_dict["slot1_status"] == "LETHAL"
-                assert "-45.0" in c_dict["slot_1_penalty"]
-            elif card_id == 1015201:
-                assert c_dict["slot1_score"] == 0.0
-                assert c_dict["slot1_status"] == "LETHAL"
-                assert "-50.0" in c_dict["slot_1_penalty"]
+            sims = c_dict["damage_simulations"]
+            assert isinstance(sims, dict)
+            assert (
+                sims["4.2M"]["damage_taken"]
+                >= sims["3.5M"]["damage_taken"]
+                >= sims["2.5M"]["damage_taken"]
+            )
 
 
 class TestRotationDisqualificationAndPayloadSerializability:

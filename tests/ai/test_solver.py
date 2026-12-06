@@ -21,17 +21,21 @@ from typing import Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-from dokkan_eza_link_farmer.ai.models import (
+from dokkan_eza_link_farmer.ai.boss_models import (
     BossEnemy,
     BossPhase,
     BossStage,
+)
+from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader
+from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
+from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
+from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
 from dokkan_eza_link_farmer.ai.solver import (
     ELEMENT_ADVANTAGE,
     ELEMENT_DISADVANTAGE,
@@ -40,7 +44,6 @@ from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
     get_base_form_name,
 )
-from dokkan_eza_link_farmer.ai.team_builder import format_team_summary_table
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 
@@ -173,7 +176,7 @@ class TestLeaderSkillFilter:
             category_ids=[10, 30],  # Main (10) + Extra (30) -> 200%
             categories=["Realm of Gods", "Future Saga"],
         )
-        is_cov, boost_pct, _ = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _ = is_covered_by_leader(candidate, leader_card)
         assert is_cov is True
         assert boost_pct == 200.0
 
@@ -195,7 +198,7 @@ class TestLeaderSkillFilter:
             ],  # Main Pure Saiyans (17) + Extra Earth-Bred Fighters (89) -> 220%
             categories=["Pure Saiyans", "Earth-Bred Fighters"],
         )
-        is_cov, boost_pct, _ = candidate.is_covered_by_leader(leader_card_220)
+        is_cov, boost_pct, _ = is_covered_by_leader(candidate, leader_card_220)
         assert is_cov is True
         assert boost_pct == 220.0
 
@@ -214,7 +217,7 @@ class TestLeaderSkillFilter:
             category_ids=[20],  # Main (20) only -> 170%
             categories=["Potara"],
         )
-        is_cov, boost_pct, _ = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _ = is_covered_by_leader(candidate, leader_card)
         assert is_cov is True
         assert boost_pct == 170.0
 
@@ -236,7 +239,7 @@ class TestLeaderSkillFilter:
             category_ids=[30],  # Extra (30) ONLY, no Main (10 or 20)
             categories=["Future Saga"],
         )
-        is_cov, boost_pct, _msg = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _msg = is_covered_by_leader(candidate, leader_card)
         assert is_cov is False
         assert boost_pct == 0.0
 
@@ -293,7 +296,7 @@ class TestLeaderSkillFilter:
             category_ids=[10],
             categories=["Realm of Gods"],
         )
-        is_cov, boost, _ = cand.is_covered_by_leader(flat_lead)
+        is_cov, boost, _ = is_covered_by_leader(cand, flat_lead)
         assert is_cov is True
         assert boost == 200.0
 
@@ -329,11 +332,11 @@ class TestLeaderSkillFilter:
             categories=["Earth-Bred Fighters"],
         )
 
-        is_cov, boost, _ = full_220.is_covered_by_leader(leader_no_spec)
+        is_cov, boost, _ = is_covered_by_leader(full_220, leader_no_spec)
         assert is_cov is True
         assert boost == 220.0
 
-        is_cov_extra, boost_extra, _ = extra_only.is_covered_by_leader(leader_no_spec)
+        is_cov_extra, boost_extra, _ = is_covered_by_leader(extra_only, leader_no_spec)
         assert is_cov_extra is False
         assert boost_extra == 0.0
 
@@ -350,7 +353,7 @@ class TestLeaderSkillFilter:
             categories=["Future Saga"],
         )
         # In models.py: receives sub-element boost (150%) since it lacks main
-        is_cov, boost_pct, _msg = candidate.is_covered_by_leader(leader_card)
+        is_cov, boost_pct, _msg = is_covered_by_leader(candidate, leader_card)
         assert is_cov is True
         assert boost_pct == 150.0
 
@@ -1649,40 +1652,47 @@ class TestFullSolverIntegration:
 
         fake_dokkan = FakeDokkanDBClient()
         fake_dokkan.categories.append({"id": 9, "name": "Majin Buu Saga"})
-        fake_dokkan.get_category_leaders = lambda _cat_id, **_kwargs: [  # type: ignore[method-assign]
-            {
-                "id": 1034201,
-                "name": "Super Saiyan 3 Goku",
-                "leader_skills": [
-                    {
-                        "efficacy_type": 5,
-                        "efficacy_values": "[3,0,0]",
-                        "sub_target_types": [{"target_value": 9}],
-                    },
-                    {
-                        "efficacy_type": 82,
-                        "efficacy_values": "[31,220,0]",
-                        "sub_target_types": [{"target_value": 9}],
-                    },
-                ],
-            },
-            {
-                "id": 1020000,
-                "name": "Old 170 Leader",
-                "leader_skills": [
-                    {
-                        "efficacy_type": 5,
-                        "efficacy_values": "[3,0,0]",
-                        "sub_target_types": [{"target_value": 9}],
-                    },
-                    {
-                        "efficacy_type": 82,
-                        "efficacy_values": "[31,170,0]",
-                        "sub_target_types": [{"target_value": 9}],
-                    },
-                ],
-            },
-        ]
+
+        def _fake_buu_leaders(
+            category_id: int, region: str = "glb", force_refresh: bool = False
+        ) -> list[dict[str, Any]]:
+            _ = (category_id, region, force_refresh)
+            return [
+                {
+                    "id": 1034201,
+                    "name": "Super Saiyan 3 Goku",
+                    "leader_skills": [
+                        {
+                            "efficacy_type": 5,
+                            "efficacy_values": "[3,0,0]",
+                            "sub_target_types": [{"target_value": 9}],
+                        },
+                        {
+                            "efficacy_type": 82,
+                            "efficacy_values": "[31,220,0]",
+                            "sub_target_types": [{"target_value": 9}],
+                        },
+                    ],
+                },
+                {
+                    "id": 1020000,
+                    "name": "Old 170 Leader",
+                    "leader_skills": [
+                        {
+                            "efficacy_type": 5,
+                            "efficacy_values": "[3,0,0]",
+                            "sub_target_types": [{"target_value": 9}],
+                        },
+                        {
+                            "efficacy_type": 82,
+                            "efficacy_values": "[31,170,0]",
+                            "sub_target_types": [{"target_value": 9}],
+                        },
+                    ],
+                },
+            ]
+
+        fake_dokkan.get_category_leaders = _fake_buu_leaders
 
         solver = DokkanConstraintSolver(dokkandb=fake_dokkan)
 
@@ -1724,7 +1734,11 @@ class TestFullSolverIntegration:
         fake_dokkan.categories.append({"id": 8, "name": "Cat A"})
         fake_dokkan.categories.append({"id": 19, "name": "Cat B"})
 
-        def fake_get_category_leaders(cat_id: int, **_kwargs: Any) -> list[dict[str, Any]]:
+        def fake_get_category_leaders(
+            category_id: int, region: str = "glb", force_refresh: bool = False
+        ) -> list[dict[str, Any]]:
+            _ = (region, force_refresh)
+            cat_id = category_id
             if cat_id == 8:
                 return [
                     {
@@ -1765,7 +1779,7 @@ class TestFullSolverIntegration:
                 ]
             return []
 
-        fake_dokkan.get_category_leaders = fake_get_category_leaders  # type: ignore[method-assign]
+        fake_dokkan.get_category_leaders = fake_get_category_leaders
 
         solver = DokkanConstraintSolver(dokkandb=fake_dokkan)
 

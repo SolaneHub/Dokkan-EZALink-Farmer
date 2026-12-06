@@ -26,6 +26,7 @@ Verifies:
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -711,15 +712,46 @@ class TestMilestone3TargetEnforcements:
         assert "MUST NEVER be selected or advised for Slot 1" in system_prompt
 
 
-class TestGracefulDegradationAndFallbackSimulation:
-    """Stress test missing data artifacts and on-the-fly math calculation."""
+class TestGracefulDegradationAndModelSimulation:
+    """Stress test sample_user_box.json ingestion and dynamic model-based damage simulation."""
 
-    def test_unindexed_card_uses_dynamic_math_fallback(
+    def test_sample_user_box_builds_valid_advisor_messages(
+        self,
+        standard_boss_stage: BossStage,
+    ) -> None:
+        """Constructs payload and LLM advisor messages directly from tests/fixtures/sample_user_box.json."""
+        box_path = Path(__file__).resolve().parent.parent / "fixtures" / "sample_user_box.json"
+        raw_box = json.loads(box_path.read_text(encoding="utf-8"))
+        assert raw_box.get("schema_version") == 3
+        cards = [DokkanCard.from_dict(item) for item in raw_box["cards"]]
+
+        solver = DokkanConstraintSolver()
+        leader = cards[0]
+        evals = [
+            solver.evaluate_card(card, leader, boss_stage=standard_boss_stage)
+            for card in cards[1:6]
+        ]
+        payload = build_advisor_payload(
+            boss_stage=standard_boss_stage,
+            current_team=cards[:5],
+            top_candidates=evals,
+        )
+        assert len(payload["top_5_candidates"]) == 5
+        messages = build_advisor_messages(
+            boss_stage=standard_boss_stage,
+            current_team=cards[:5],
+            payload=payload,
+        )
+        assert len(messages) == 2
+        parsed_candidates = _extract_candidates_json_from_prompt(messages[1]["content"])
+        assert len(parsed_candidates) == 5
+
+    def test_custom_card_uses_dynamic_math_simulation(
         self,
         mock_leader: DokkanCard,
         standard_boss_stage: BossStage,
     ) -> None:
-        """Card completely absent from cards_tactical_matrix and damage_simulation_benchmarks."""
+        """Evaluates an arbitrary structured DokkanCard directly with damage_engine math."""
         unindexed_card = DokkanCard(
             id=888888,
             name="Unindexed Custom Card",

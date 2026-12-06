@@ -15,8 +15,11 @@ import pytest
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.llm_advisor import build_advisor_messages, build_advisor_payload
+from dokkan_eza_link_farmer.ai.passive_parser import (
+    calculate_team_conditional_defense,
+    parse_passive_tags,
+)
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.syncer import parse_passive_tags
 from dokkan_eza_link_farmer.ai.synergy import (
     calculate_slot1_def_priority,
     calculate_slot2_partner_weight,
@@ -247,7 +250,7 @@ class TestDualConditionTeamBypass:
             DokkanCard(id=205, name="Extreme 5", element=24),
         ]
 
-        team_def = majin_vegeta_card.calculate_team_conditional_defense(extreme_team)
+        team_def = calculate_team_conditional_defense(majin_vegeta_card, extreme_team)
         assert team_def["dr"] == 72, f"Expected 72% DR, got {team_def['dr']}"
         assert team_def["guard"] is True
         assert team_def["is_slot1_safe"] is True
@@ -270,7 +273,7 @@ class TestDualConditionTeamBypass:
             DokkanCard(id=105, name="Super 5", element=14),
         ]
 
-        team_def = majin_vegeta_card.calculate_team_conditional_defense(super_team)
+        team_def = calculate_team_conditional_defense(majin_vegeta_card, super_team)
         assert team_def["dr"] == 18  # Only base 18% without orbs
         assert team_def["bypasses_orb_requirement"] is False
         assert team_def["is_slot1_safe"] is False
@@ -298,7 +301,7 @@ class TestDualConditionTeamBypass:
             DokkanCard(id=103, name="Super 3", element=12),
         ]
 
-        team_def = goku_card.calculate_team_conditional_defense(super_team)
+        team_def = calculate_team_conditional_defense(goku_card, super_team)
         assert team_def["dr"] == 53
         assert team_def["dodge"] == 75
         assert team_def["guard"] is True

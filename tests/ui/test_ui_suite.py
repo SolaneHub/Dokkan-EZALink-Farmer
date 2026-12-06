@@ -2,25 +2,199 @@ from __future__ import annotations
 
 import copy
 import io
-from typing import Any, ClassVar
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, ClassVar
 
+import numpy as np
+import questionary
 from rich.console import Console
+from rich.prompt import Prompt
 
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    DokkanCard,
-    RotationPair,
-    TeamRecommendation,
-)
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
+from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
+from dokkan_eza_link_farmer.ai.synergy import RotationPair
+from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.ui import briefing, panels, wizards
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import pytest
 
 
 def _create_test_console() -> tuple[Console, io.StringIO]:
     buf = io.StringIO()
     return Console(file=buf, width=120, record=True), buf
+
+
+class _FakePromptHandle:
+    """In-memory questionary prompt handle returning a scripted value or raising."""
+
+    def __init__(self, value: Any = None) -> None:
+        self._value = value
+
+    def ask(self) -> Any:
+        if isinstance(self._value, BaseException):
+            raise self._value
+        if isinstance(self._value, type) and issubclass(self._value, BaseException):
+            raise self._value()
+        return self._value
+
+
+class _ScriptedPrompts:
+    """Deterministic input provider replacing questionary.select/text/checkbox/confirm."""
+
+    def __init__(self, responses: list[Any]) -> None:
+        self._iter = iter(responses)
+        self.calls: list[tuple[str, Any]] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _FakePromptHandle:
+        self.calls.append((args[0] if args else "", kwargs))
+        return _FakePromptHandle(next(self._iter))
+
+
+class FakeUIDokkanDB:
+    """In-memory DokkanDB stub for UI wizard tests."""
+
+    def __init__(self) -> None:
+        self.challenge_events: list[dict[str, Any]] = []
+        self.event_details: dict[str, Any] = {"quests": []}
+        self.stage_boss_info: dict[str, Any] = {"phases": []}
+        self.event_missions: list[dict[str, Any]] = []
+        self.challenge_missions: list[dict[str, Any]] = []
+        self.zbattles: list[dict[str, Any]] = []
+
+    def get_challenge_events(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return self.challenge_events
+
+    def get_event_details(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return self.event_details
+
+    def get_stage_boss_info(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return self.stage_boss_info
+
+    def get_event_missions(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return self.event_missions
+
+    def get_challenge_missions(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return self.challenge_missions
+
+    def get_zbattles(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return self.zbattles
+
+
+class FakeUITeamBuilder:
+    """In-memory TeamBuilder stub recording select_best_team_for_boss calls."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.result: tuple[Any, list[Any]] = (None, [])
+        self.user_box: list[DokkanCard] = []
+
+    def load_user_box(self, *_args: Any, **_kwargs: Any) -> list[DokkanCard]:
+        return self.user_box
+
+    def select_best_team_for_boss(self, **kwargs: Any) -> tuple[Any, list[Any]]:
+        self.calls.append(kwargs)
+        return self.result
+
+
+class FakeBotEngine:
+    """Recording fake BotEngine for CLI and wizard behavioral tests."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.dokkandb = FakeUIDokkanDB()
+        self.team_builder = FakeUITeamBuilder()
+        self.adb = SimpleNamespace(is_connected=lambda: True)
+        self.config: dict[str, Any] = {}
+        self.ai_config: AIConfig = AIConfig()
+        self.ai_client: DokkanAIClient = DokkanAIClient(self.ai_config)
+        self.running_fn: Callable[[], bool] = lambda: False
+        self.log_callbacks: list[Callable[[str], None]] = []
+        self.run_callbacks: list[Callable[[int, int], None]] = []
+
+    def save_config(self) -> None:
+        self.calls.append(("save_config", {}))
+
+    def connect(self, serial: str | None = None) -> str:
+        self.calls.append(("connect", {"serial": serial}))
+        return serial or "fake_device"
+
+    def list_devices(self) -> list[dict[str, Any]]:
+        return []
+
+    def diagnose_environment(self) -> dict[str, Any]:
+        return {}
+
+    def start_scrcpy(self) -> bool:
+        return True
+
+    def stop_scrcpy(self) -> None:
+        pass
+
+    def get_screenshot(self) -> np.ndarray:
+        return np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def save_screenshot_to_file(self, output_path: str) -> str:
+        return output_path
+
+    def inspect_current_state(self) -> GameState:
+        return GameState.UNKNOWN
+
+    def get_status_summary(self) -> dict[str, Any]:
+        return {}
+
+    def run_ai_endgame_sync(self, *_args: Any, **kwargs: Any) -> Any:
+        self.calls.append(("run_ai_endgame_sync", kwargs))
+        return None
+
+    def pause_task(self) -> None:
+        self.calls.append(("pause_task", {}))
+
+    def resume_task(self) -> None:
+        self.calls.append(("resume_task", {}))
+
+    def register_log_callback(self, cb: Callable[[str], None]) -> None:
+        self.log_callbacks.append(cb)
+
+    def register_run_callback(self, cb: Callable[[int, int], None]) -> None:
+        self.run_callbacks.append(cb)
+
+    def reset(self) -> None:
+        self.calls.clear()
+
+    def calls_for(self, method: str) -> list[dict[str, Any]]:
+        return [kw for name, kw in self.calls if name == method]
+
+    def is_task_running(self) -> bool:
+        return self.running_fn()
+
+    def start_stage_farm(self, *_args: Any, **kwargs: Any) -> bool:
+        self.calls.append(("start_stage_farm", kwargs))
+        return True
+
+    def start_link_level_farm(self, *_args: Any, **kwargs: Any) -> bool:
+        self.calls.append(("start_link_level_farm", kwargs))
+        return True
+
+    def start_eza_farm(self, *_args: Any, **kwargs: Any) -> bool:
+        self.calls.append(("start_eza_farm", kwargs))
+        return True
+
+    def start_box_scanner(self, *_args: Any, **kwargs: Any) -> bool:
+        self.calls.append(("start_box_scanner", kwargs))
+        return True
+
+    def start_ai_endgame(self, *_args: Any, **kwargs: Any) -> bool:
+        self.calls.append(("start_ai_endgame", kwargs))
+        return True
+
+    def stop_task(self) -> None:
+        self.calls.append(("stop_task", {}))
 
 
 class TestUIPanels:
@@ -84,11 +258,11 @@ class TestUIPanels:
         assert "emulator-5554" in out
         assert "5 / 30" in out
 
-        conf = MagicMock()
-        conf.model_family.value = "granite"
-        conf.model_name = "granite4:micro-h"
-        conf.provider = "ollama"
-        conf.base_url = "http://127.0.0.1:11434"
+        conf = AIConfig(
+            model_name="granite4:micro-h",
+            provider="ollama",
+            base_url="http://127.0.0.1:11434",
+        )
 
         console, buf = _create_test_console()
         panels.render_ai_status(conf, is_up=True, console=console)
@@ -171,11 +345,8 @@ class TestUIBriefing:
         assert "Cancels Dodge, AoE" in out
 
     def test_render_mission_batches(self) -> None:
-        batch = MagicMock()
-        batch.summary = "6 Realm of Gods units"
-        mission = MagicMock()
-        mission.id = 101
-        batch.missions = [mission]
+        mission = SimpleNamespace(id=101)
+        batch = SimpleNamespace(summary="6 Realm of Gods units", missions=[mission])
 
         console, buf = _create_test_console()
         briefing.render_mission_batches(
@@ -201,19 +372,14 @@ class TestUIBriefing:
         assert "FORCE-SOLVE" in out
         assert "Red Zone" in out
 
-        res_ok = MagicMock()
-        res_ok.success = True
-        res_ok.attempts = 2
         card = DokkanCard(id=1, name="Goku", element=11)
-        res_ok.winning_team = [card]
+        res_ok = SimpleNamespace(success=True, attempts=2, winning_team=[card])
 
         console, buf = _create_test_console()
         briefing.render_endgame_result(res_ok, console)
         assert "STAGE CLEARED" in buf.getvalue()
 
-        res_fail = MagicMock()
-        res_fail.success = False
-        res_fail.attempts = 5
+        res_fail = SimpleNamespace(success=False, attempts=5)
         console, buf = _create_test_console()
         briefing.render_endgame_result(res_fail, console)
         assert "without clear" in buf.getvalue()
@@ -260,21 +426,16 @@ class TestUIBriefing:
 
     def test_render_endgame_result_empty_winning_team(self) -> None:
         console, buf = _create_test_console()
-        res = MagicMock()
-        res.success = True
-        res.attempts = 1
-        res.winning_team = []
+        res = SimpleNamespace(success=True, attempts=1, winning_team=[])
         briefing.render_endgame_result(res, console=console)
         assert "Team N/A" in buf.getvalue()
 
     def test_render_linking_partners_plain_objects(self) -> None:
         console, buf = _create_test_console()
-        partner_mock = MagicMock()
-        del partner_mock.rich_formatted_name
-        partner_mock.name = "Vegeta (Plain)"
+        partner_obj = SimpleNamespace(name="Vegeta (Plain)")
         briefing.render_linking_partners(
             target_card="Goku (Target)",
-            partners=[(partner_mock, 7.5, ["Super Saiyan"])],
+            partners=[(partner_obj, 7.5, ["Super Saiyan"])],
             console=console,
         )
         out = buf.getvalue()
@@ -353,19 +514,26 @@ class TestUIBriefing:
 
     def test_render_mission_batches_and_endgame_header_none_safety(self) -> None:
         console, buf = _create_test_console()
-        mock_batch = MagicMock()
-        mock_batch.missions = None
-        mock_batch.summary = None
+        fake_batch = SimpleNamespace(missions=None, summary=None)
         briefing.render_mission_batches(
-            [mock_batch], "Event", 1, saved=0, total_missions=0, console=console
+            [fake_batch], "Event", 1, saved=0, total_missions=0, console=console
         )
         assert "Mission Batches" in buf.getvalue()
 
         console, buf = _create_test_console()
-        mock_stage = MagicMock()
-        mock_stage.phases = None
+        fake_stage = SimpleNamespace(
+            phases=None,
+            event_name="Event",
+            stage_name="Stage",
+            stage_id=1,
+            event_id=1,
+        )
         briefing.render_endgame_header(
-            mock_stage, dry_run=False, force_solve=False, mission_batch=None, console=console
+            fake_stage,
+            dry_run=False,
+            force_solve=False,
+            mission_batch=None,
+            console=console,
         )
         assert "Endgame Autonomous Runner" in buf.getvalue()
 
@@ -374,63 +542,75 @@ class TestUIWizards:
     """Verifies interactive wizard flows and prompt handling in dokkan_eza_link_farmer.ui.wizards."""
 
     def test_handle_stage_farm_interactive_direct(self) -> None:
-        engine = MagicMock()
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
-        wizards.handle_stage_farm_interactive(engine, console, ["10", "--boost", "--super2"])
-        engine.start_stage_farm.assert_called_once_with(
-            runs=10, use_boost=True, preferred_difficulty="super2"
+        wizards.handle_stage_farm_interactive(
+            engine,
+            console,
+            ["10", "--boost", "--super2"],
         )
+        assert engine.calls_for("start_stage_farm") == [
+            {"runs": 10, "use_boost": True, "preferred_difficulty": "super2"}
+        ]
 
-        engine.start_stage_farm.reset_mock()
+        engine.reset()
         wizards.handle_stage_farm_interactive(engine, console, ["5", "meat"])
-        engine.start_stage_farm.assert_called_once_with(
-            runs=5, use_boost=None, use_meat=True, preferred_difficulty=None
-        )
+        assert engine.calls_for("start_stage_farm") == [
+            {"runs": 5, "use_boost": None, "use_meat": True, "preferred_difficulty": None}
+        ]
 
     def test_handle_stage_farm_interactive_none_args(self) -> None:
-        engine = MagicMock()
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
         wizards.handle_stage_farm_interactive(engine, console, None)
-        engine.start_stage_farm.assert_called_once_with(
-            runs=None, use_boost=None, preferred_difficulty=None
-        )
+        assert engine.calls_for("start_stage_farm") == [
+            {"runs": None, "use_boost": None, "preferred_difficulty": None}
+        ]
 
-    def test_handle_link_interactive_none_and_args(self) -> None:
-        engine = MagicMock()
+    def test_handle_link_interactive_none_and_args(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
-        wizards.handle_link_interactive(engine, console, ["15", "--ur", "--lr", "39-3", "--boost"])
-        engine.start_link_level_farm.assert_called_once_with(
-            runs=15,
-            target_event=None,
-            use_boost=True,
-            filter_ur=True,
-            filter_lr=True,
-            target_stage="area_39_3",
-            stage_name="Area 39 Stage 3: Great stamina-friendly option (also drops green gems) | 5 fights",
+        wizards.handle_link_interactive(
+            engine,
+            console,
+            ["15", "--ur", "--lr", "39-3", "--boost"],
         )
+        assert engine.calls_for("start_link_level_farm") == [
+            {
+                "runs": 15,
+                "target_event": None,
+                "use_boost": True,
+                "filter_ur": True,
+                "filter_lr": True,
+                "target_stage": "area_39_3",
+                "stage_name": "Area 39 Stage 3: Great stamina-friendly option (also drops green gems) | 5 fights",
+            }
+        ]
 
-        engine.start_link_level_farm.reset_mock()
-        with patch("questionary.select") as mock_select:
-            mock_select.return_value.ask.return_value = "cancel"
-            wizards.handle_link_interactive(engine, console, None)
-            engine.start_link_level_farm.assert_not_called()
+        engine.reset()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
+        wizards.handle_link_interactive(engine, console, None)
+        assert engine.calls_for("start_link_level_farm") == []
 
-    def test_handle_eza_interactive_direct_and_cancel(self) -> None:
-        engine = MagicMock()
+    def test_handle_eza_interactive_direct_and_cancel(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
         wizards.handle_eza_interactive(engine, console, ["45"])
-        engine.start_eza_farm.assert_called_once_with(target_level=45)
+        assert engine.calls_for("start_eza_farm") == [{"target_level": 45}]
 
-        engine.start_eza_farm.reset_mock()
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = KeyboardInterrupt
-            wizards.handle_eza_interactive(engine, console, None)
-            engine.start_eza_farm.assert_not_called()
+        engine.reset()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.handle_eza_interactive(engine, console, None)
+        assert engine.calls_for("start_eza_farm") == []
 
-    def test_select_challenge_boss_stage_selection_and_cancellation(self) -> None:
-        engine = MagicMock()
-        engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Test Event"}]
-        engine.dokkandb.get_event_details.return_value = {
+    def test_select_challenge_boss_stage_selection_and_cancellation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
+        engine.dokkandb.challenge_events = [{"id": 100, "name": "Test Event"}]
+        engine.dokkandb.event_details = {
             "quests": [
                 {
                     "quest_id": 1,
@@ -439,158 +619,148 @@ class TestUIWizards:
                 }
             ]
         }
-        engine.dokkandb.get_stage_boss_info.return_value = {
+        engine.dokkandb.stage_boss_info = {
             "phases": [{"phase_index": 1, "bosses": [{"name": "Test Boss", "type_name": "AGL"}]}]
         }
         console, _ = _create_test_console()
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = [
-                MagicMock(ask=MagicMock(return_value={"id": 100, "name": "Test Event"})),
-                MagicMock(
-                    ask=MagicMock(
-                        return_value={
-                            "stage_id": 1001,
-                            "quest_name": "Stage 1",
-                            "stages": [{"stage_id": 1001}],
-                        }
-                    )
-                ),
-            ]
-            stage = wizards.select_challenge_boss_stage(engine, console)
-            assert stage is not None
-            assert stage.stage_id == 1001
+        monkeypatch.setattr(
+            questionary,
+            "select",
+            _ScriptedPrompts(
+                [
+                    {"id": 100, "name": "Test Event"},
+                    {
+                        "stage_id": 1001,
+                        "quest_name": "Stage 1",
+                        "stages": [{"stage_id": 1001}],
+                    },
+                ]
+            ),
+        )
+        stage = wizards.select_challenge_boss_stage(engine, console)
+        assert stage is not None
+        assert stage.stage_id == 1001
 
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = [
-                MagicMock(ask=MagicMock(return_value=None)),
-            ]
-            res = wizards.select_challenge_boss_stage(engine, console)
-            assert res is None
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([None]))
+        res = wizards.select_challenge_boss_stage(engine, console)
+        assert res is None
 
-    def test_select_challenge_boss_stage_dokkandb_cancellation(self) -> None:
-        engine = MagicMock()
-        engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Test Event"}]
-        engine.dokkandb.get_event_details.return_value = {
+    def test_select_challenge_boss_stage_dokkandb_cancellation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
+        engine.dokkandb.challenge_events = [{"id": 100, "name": "Test Event"}]
+        engine.dokkandb.event_details = {
             "quests": [{"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 1001}]}]
         }
         console, _ = _create_test_console()
 
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = [
-                MagicMock(ask=MagicMock(return_value={"id": 100, "name": "Test Event"})),
-                MagicMock(ask=MagicMock(side_effect=KeyboardInterrupt)),
-            ]
-            res = wizards.select_challenge_boss_stage(engine, console)
-            assert res is None
+        monkeypatch.setattr(
+            questionary,
+            "select",
+            _ScriptedPrompts([{"id": 100, "name": "Test Event"}, KeyboardInterrupt()]),
+        )
+        res = wizards.select_challenge_boss_stage(engine, console)
+        assert res is None
 
-    def test_prompt_stage_missions_cancellation(self) -> None:
-        stage = MagicMock()
-        stage.event_id = 100
-        stage.stage_id = 10001
-        stage.stage_name = "Stage 1"
-        dokkandb = MagicMock()
-        dokkandb.get_event_missions.return_value = [
+    def test_prompt_stage_missions_cancellation(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stage = BossStage(
+            stage_id=10001, event_id=100, stage_name="Stage 1", event_name="Test Event"
+        )
+        dokkandb = FakeUIDokkanDB()
+        dokkandb.event_missions = [
             {"id": 1, "name": "Mission 1", "description": "Clear Stage 1 with Realm of Gods"}
         ]
         console, _ = _create_test_console()
 
-        with patch("questionary.checkbox") as mock_checkbox:
-            mock_checkbox.return_value.ask.side_effect = KeyboardInterrupt
-            res = wizards.prompt_stage_missions(stage, dokkandb, console)
-            assert res is None
+        monkeypatch.setattr(questionary, "checkbox", _ScriptedPrompts([KeyboardInterrupt()]))
+        res = wizards.prompt_stage_missions(stage, dokkandb, console)
+        assert res is None
 
-    def test_ai_find_partners_and_build_team_cancellation(self) -> None:
-        engine = MagicMock()
+    def test_ai_find_partners_and_build_team_cancellation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        with patch("questionary.text") as mock_text:
-            mock_text.return_value.ask.side_effect = KeyboardInterrupt
-            wizards.ai_find_partners(engine, console, query="")
+        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.ai_find_partners(engine, console, query="")
 
-        with patch("questionary.select") as mock_select:
-            mock_select.return_value.ask.side_effect = KeyboardInterrupt
-            wizards.ai_build_team(engine, console, query="")
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.ai_build_team(engine, console, query="")
 
-        with (
-            patch("questionary.select") as mock_select,
-            patch("questionary.text") as mock_text,
-        ):
-            mock_select.return_value.ask.return_value = "cancel"
-            wizards.ai_build_team(engine, console, query="")
-            mock_text.assert_not_called()
+        text_prompts = _ScriptedPrompts([])
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
+        monkeypatch.setattr(questionary, "text", text_prompts)
+        wizards.ai_build_team(engine, console, query="")
+        assert text_prompts.calls == []
 
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = KeyboardInterrupt
-            wizards.handle_ai_interactive(engine, console, args=[])
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.handle_ai_interactive(engine, console, args=[])
 
-        with patch("questionary.select") as mock_select:
-            mock_select.return_value.ask.return_value = "cancel"
-            wizards.handle_ai_interactive(engine, console, args=[])
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
+        wizards.handle_ai_interactive(engine, console, args=[])
 
-    def test_handle_box_scan_interactive_cancellation_and_custom_prompt(self) -> None:
-        engine = MagicMock()
-        engine.adb.is_connected.return_value = True
+    def test_handle_box_scan_interactive_cancellation_and_custom_prompt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        with patch("questionary.select") as mock_select:
-            mock_select.return_value.ask.side_effect = KeyboardInterrupt
-            wizards.handle_box_scan_interactive(engine, console)
-            engine.start_box_scanner.assert_not_called()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.handle_box_scan_interactive(engine, console)
+        assert engine.calls_for("start_box_scanner") == []
 
-        with (
-            patch("questionary.select") as mock_select,
-            patch("rich.prompt.Prompt.ask", side_effect=KeyboardInterrupt),
-        ):
-            mock_select.return_value.ask.return_value = -1
-            wizards.handle_box_scan_interactive(engine, console)
-            engine.start_box_scanner.assert_not_called()
+        def raise_kb(*_args: Any, **_kwargs: Any) -> str:
+            raise KeyboardInterrupt
 
-    def test_handle_challenge_interactive_cancellation_during_stage_and_confirm(self) -> None:
-        engine = MagicMock()
-        engine.dokkandb.get_challenge_events.return_value = [{"id": 100, "name": "Event 100"}]
-        engine.dokkandb.get_event_details.return_value = {
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([-1]))
+        monkeypatch.setattr(Prompt, "ask", raise_kb)
+        wizards.handle_box_scan_interactive(engine, console)
+        assert engine.calls_for("start_box_scanner") == []
+
+    def test_handle_challenge_interactive_cancellation_during_stage_and_confirm(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
+        engine.dokkandb.challenge_events = [{"id": 100, "name": "Event 100"}]
+        engine.dokkandb.event_details = {
             "quests": [{"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 1001}]}]
         }
-        engine.dokkandb.get_challenge_missions.return_value = []
+        engine.dokkandb.challenge_missions = []
         console, _ = _create_test_console()
 
-        with patch("questionary.select") as mock_select:
-            mock_select.side_effect = KeyboardInterrupt
-            wizards.handle_challenge_interactive(engine, console)
-            engine.start_challenge_farm.assert_not_called()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.handle_challenge_interactive(engine, console)
+        assert engine.calls_for("start_ai_endgame") == []
 
-        with (
-            patch("questionary.select") as mock_select,
-            patch("questionary.confirm") as mock_confirm,
-        ):
-            mock_select.return_value.ask.return_value = {
-                "stage_num": 1,
-                "stage_id": 1001,
-                "stage_name": "Stage 1",
-            }
-            mock_confirm.return_value.ask.side_effect = KeyboardInterrupt
-            wizards.handle_challenge_interactive(engine, console)
-            engine.start_challenge_farm.assert_not_called()
+        monkeypatch.setattr(
+            questionary,
+            "select",
+            _ScriptedPrompts([{"stage_num": 1, "stage_id": 1001, "stage_name": "Stage 1"}]),
+        )
+        monkeypatch.setattr(questionary, "confirm", _ScriptedPrompts([KeyboardInterrupt()]))
+        wizards.handle_challenge_interactive(engine, console)
+        assert engine.calls_for("start_ai_endgame") == []
 
-    def test_handle_eza_interactive_target_level_cancellation(self) -> None:
-        engine = MagicMock()
+    def test_handle_eza_interactive_target_level_cancellation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        with patch("questionary.select") as mock_select, patch("questionary.text") as mock_text:
-            mock_select.return_value.ask.return_value = "auto"
-            mock_text.return_value.ask.return_value = None
-            wizards.handle_eza_interactive(engine, console, None)
-            engine.start_eza_farm.assert_not_called()
+        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["auto"]))
+        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([None]))
+        wizards.handle_eza_interactive(engine, console, None)
+        assert engine.calls_for("start_eza_farm") == []
 
-        with patch("questionary.select") as mock_select, patch("questionary.text") as mock_text:
-            mock_select.side_effect = [
-                MagicMock(ask=MagicMock(return_value="select")),
-                MagicMock(ask=MagicMock(return_value={"id": 1, "name": "EZA Event"})),
-            ]
-            engine.dokkandb.get_zbattles.return_value = [{"id": 1, "name": "EZA Event"}]
-            mock_text.return_value.ask.return_value = None
-            wizards.handle_eza_interactive(engine, console, None)
-            engine.start_eza_farm.assert_not_called()
+        engine.dokkandb.zbattles = [{"id": 1, "name": "EZA Event"}]
+        monkeypatch.setattr(
+            questionary, "select", _ScriptedPrompts(["select", {"id": 1, "name": "EZA Event"}])
+        )
+        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([None]))
+        wizards.handle_eza_interactive(engine, console, None)
+        assert engine.calls_for("start_eza_farm") == []
 
 
 class TestUITerminalCLI:
@@ -604,213 +774,251 @@ class TestUITerminalCLI:
         assert hasattr(ui, "panels")
         assert hasattr(ui, "wizards")
 
-    def test_handle_enrich_box_delegation_and_resilience(self) -> None:
-        engine = MagicMock()
+    def test_handle_enrich_box_delegation_and_resilience(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+
+        engine = FakeBotEngine()
         cli = TerminalCLI(engine)
+        sync_calls: list[dict[str, Any]] = []
 
-        with patch("dokkan_eza_link_farmer.ai.syncer.DokkanSyncer.sync_box_details") as mock_sync:
-            mock_sync.return_value = [101, 102]
-            cli.handle_enrich_box(["custom_box.json", "--force"])
-            mock_sync.assert_called_with(
-                box_file="custom_box.json",
-                force=True,
-                save_to_file=True,
-            )
+        def fake_sync(
+            _self: DokkanSyncer,
+            *,
+            box_file: str | None = None,
+            force: bool = False,
+            save_to_file: bool = True,
+        ) -> list[int]:
+            sync_calls.append({"box_file": box_file, "force": force, "save_to_file": save_to_file})
+            return [101, 102]
 
-            mock_sync.reset_mock()
-            cli.handle_enrich_box(None)
-            mock_sync.assert_called_with(
-                box_file=None,
-                force=False,
-                save_to_file=True,
-            )
+        monkeypatch.setattr(DokkanSyncer, "sync_box_details", fake_sync)
 
-            mock_sync.side_effect = RuntimeError("Sync failure")
-            cli.handle_enrich_box(["--force"])
+        cli.handle_enrich_box(["custom_box.json", "--force"])
+        assert sync_calls[-1] == {
+            "box_file": "custom_box.json",
+            "force": True,
+            "save_to_file": True,
+        }
 
-    def test_declarative_cli_flags_zero_interaction(self) -> None:
+        cli.handle_enrich_box(None)
+        assert sync_calls[-1] == {"box_file": None, "force": False, "save_to_file": True}
+
+        def failing_sync(_self: DokkanSyncer, **_kwargs: Any) -> list[int]:
+            raise RuntimeError("Sync failure")
+
+        monkeypatch.setattr(DokkanSyncer, "sync_box_details", failing_sync)
+        cli.handle_enrich_box(["--force"])
+
+    def test_declarative_cli_flags_zero_interaction(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
-        engine = MagicMock()
-        engine.is_task_running.return_value = False
+        engine = FakeBotEngine()
 
         # 1. Direct --eza 999 flag
         cli_eza = TerminalCLI(engine, args=["--eza", "999"])
         cli_eza.run()
-        engine.start_eza_farm.assert_called_once_with(target_level=999)
+        assert engine.calls_for("start_eza_farm") == [{"target_level": 999}]
 
         # 2. Direct --link 39-3 with --boost and --runs
-        engine.reset_mock()
+        engine.reset()
         cli_link = TerminalCLI(engine, args=["--link", "39-3", "--boost", "--runs", "10"])
         cli_link.run()
-        engine.start_link_level_farm.assert_called_once()
-        _, kwargs = engine.start_link_level_farm.call_args
-        assert kwargs["target_stage"] == "area_39_3"
-        assert kwargs["use_boost"] is True
-        assert kwargs["runs"] == 10
+        link_calls = engine.calls_for("start_link_level_farm")
+        assert len(link_calls) == 1
+        assert link_calls[0]["target_stage"] == "area_39_3"
+        assert link_calls[0]["use_boost"] is True
+        assert link_calls[0]["runs"] == 10
 
         # 3. Direct --stage 15 with --super2
-        engine.reset_mock()
+        engine.reset()
         cli_stage = TerminalCLI(engine, args=["--stage", "15", "--super2"])
         cli_stage.run()
-        engine.start_stage_farm.assert_called_once_with(
-            runs=15, use_boost=None, preferred_difficulty="super2"
-        )
+        assert engine.calls_for("start_stage_farm") == [
+            {"runs": 15, "use_boost": None, "preferred_difficulty": "super2"}
+        ]
 
         # 4. Direct --challenge flag with event and stage
-        engine.reset_mock()
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_challenge_interactive") as mock_chal:
-            cli_chal = TerminalCLI(engine, args=["--challenge", "broly", "1"])
-            cli_chal.run()
-            mock_chal.assert_called_once_with(engine, cli_chal.console, ["broly", "1", "-y"])
+        engine.reset()
+        chal_calls: list[tuple[Any, Any, Any]] = []
+
+        def fake_chal(eng: Any, con: Any, args: Any = None) -> None:
+            chal_calls.append((eng, con, args))
+
+        monkeypatch.setattr(wizards, "handle_challenge_interactive", fake_chal)
+        cli_chal = TerminalCLI(engine, args=["--challenge", "broly", "1"])
+        cli_chal.run()
+        assert chal_calls == [(engine, cli_chal.console, ["broly", "1", "-y"])]
 
         # 5. Direct --ai-run flag with --stage does not conflict with stage farming
-        engine.reset_mock()
-        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_ai_endgame:
-            cli_ai = TerminalCLI(engine, args=["--ai-run", "--stage", "10101", "--dry-run"])
-            cli_ai.run()
-            mock_ai_endgame.assert_called_once_with(
-                target_stage="10101",
-                dry_run=True,
-                force_solve=False,
-                max_attempts=None,
-            )
-            engine.start_stage_farm.assert_not_called()
+        engine.reset()
+        endgame_calls: list[dict[str, Any]] = []
+
+        def fake_endgame(_self: Any, *args: Any, **kwargs: Any) -> None:
+            endgame_calls.append({"args": args, "kwargs": kwargs})
+
+        monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", fake_endgame)
+        cli_ai = TerminalCLI(engine, args=["--ai-run", "--stage", "10101", "--dry-run"])
+        cli_ai.run()
+        assert endgame_calls[-1] == {
+            "args": (),
+            "kwargs": {
+                "target_stage": "10101",
+                "dry_run": True,
+                "force_solve": False,
+                "max_attempts": None,
+            },
+        }
+        assert engine.calls_for("start_stage_farm") == []
 
         # 6. Direct --enrich-box flag
-        engine.reset_mock()
-        with patch.object(TerminalCLI, "handle_enrich_box") as mock_enrich:
-            cli_enrich = TerminalCLI(engine, args=["--enrich-box"])
-            cli_enrich.run()
-            mock_enrich.assert_called_once_with(["--enrich-box"])
+        engine.reset()
+        enrich_calls: list[Any] = []
+
+        def fake_enrich(_self: Any, args: Any = None) -> None:
+            enrich_calls.append(args)
+
+        monkeypatch.setattr(TerminalCLI, "handle_enrich_box", fake_enrich)
+        cli_enrich = TerminalCLI(engine, args=["--enrich-box"])
+        cli_enrich.run()
+        assert enrich_calls == [["--enrich-box"]]
 
         # 7. Direct --challenge=broly 1 with = syntax
-        engine.reset_mock()
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_challenge_interactive") as mock_chal:
-            cli_chal = TerminalCLI(engine, args=["--challenge=broly", "1"])
-            cli_chal.run()
-            mock_chal.assert_called_once_with(engine, cli_chal.console, ["broly", "1", "-y"])
+        engine.reset()
+        chal_calls.clear()
+        cli_chal = TerminalCLI(engine, args=["--challenge=broly", "1"])
+        cli_chal.run()
+        assert chal_calls == [(engine, cli_chal.console, ["broly", "1", "-y"])]
 
         # 8. Direct --ai-run with intervening flag (--dry-run) before positional stage
-        engine.reset_mock()
-        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_ai_endgame:
-            cli_ai2 = TerminalCLI(engine, args=["--ai-run", "--dry-run", "10101"])
-            cli_ai2.run()
-            mock_ai_endgame.assert_called_once_with(
-                target_stage="10101",
-                dry_run=True,
-                force_solve=False,
-                max_attempts=None,
-            )
+        engine.reset()
+        endgame_calls.clear()
+        cli_ai2 = TerminalCLI(engine, args=["--ai-run", "--dry-run", "10101"])
+        cli_ai2.run()
+        assert endgame_calls[-1] == {
+            "args": (),
+            "kwargs": {
+                "target_stage": "10101",
+                "dry_run": True,
+                "force_solve": False,
+                "max_attempts": None,
+            },
+        }
 
         # 9. Direct --eza with auto and target level
-        engine.reset_mock()
+        engine.reset()
         cli_eza_auto = TerminalCLI(engine, args=["--eza", "auto", "50"])
         cli_eza_auto.run()
-        engine.start_eza_farm.assert_called_once_with(target_level=50)
+        assert engine.calls_for("start_eza_farm") == [{"target_level": 50}]
 
         # 10. Direct --link with = syntax and --runs
-        engine.reset_mock()
+        engine.reset()
         cli_link_eq = TerminalCLI(engine, args=["--link=35-1", "--runs=10"])
         cli_link_eq.run()
-        engine.start_link_level_farm.assert_called_once()
-        _, kw_link = engine.start_link_level_farm.call_args
-        assert kw_link["target_stage"] == "area_35_1"
-        assert kw_link["runs"] == 10
+        link_calls = engine.calls_for("start_link_level_farm")
+        assert link_calls[0]["target_stage"] == "area_35_1"
+        assert link_calls[0]["runs"] == 10
 
         # 11. Direct --link with arbitrary positional stage
-        engine.reset_mock()
+        engine.reset()
         cli_link_pos = TerminalCLI(engine, args=["--link", "area_12_3"])
         cli_link_pos.run()
-        engine.start_link_level_farm.assert_called_once()
-        _, kw_link2 = engine.start_link_level_farm.call_args
-        assert kw_link2["target_stage"] == "area_12_3"
+        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_12_3"
 
         # 12. Direct --challenge with --stage flag bypasses stage farm
-        engine.reset_mock()
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_challenge_interactive") as mock_chal:
-            cli_chal2 = TerminalCLI(engine, args=["--challenge", "broly", "--stage", "1"])
-            cli_chal2.run()
-            mock_chal.assert_called_once_with(
-                engine, cli_chal2.console, ["broly", "--stage", "1", "-y"]
-            )
-            engine.start_stage_farm.assert_not_called()
+        engine.reset()
+        chal_calls.clear()
+        cli_chal2 = TerminalCLI(engine, args=["--challenge", "broly", "--stage", "1"])
+        cli_chal2.run()
+        assert chal_calls == [(engine, cli_chal2.console, ["broly", "--stage", "1", "-y"])]
+        assert engine.calls_for("start_stage_farm") == []
 
         # 13. Direct --challenge=broly --stage=2 with = syntax
-        engine.reset_mock()
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_challenge_interactive") as mock_chal:
-            cli_chal3 = TerminalCLI(engine, args=["--challenge=broly", "--stage=2"])
-            cli_chal3.run()
-            mock_chal.assert_called_once_with(
-                engine, cli_chal3.console, ["broly", "--stage=2", "-y"]
-            )
-            engine.start_stage_farm.assert_not_called()
+        engine.reset()
+        chal_calls.clear()
+        cli_chal3 = TerminalCLI(engine, args=["--challenge=broly", "--stage=2"])
+        cli_chal3.run()
+        assert chal_calls == [(engine, cli_chal3.console, ["broly", "--stage=2", "-y"])]
+        assert engine.calls_for("start_stage_farm") == []
 
         # 14. Standalone --challenge without args does not pass -y
-        engine.reset_mock()
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_challenge_interactive") as mock_chal:
-            cli_chal4 = TerminalCLI(engine, args=["--challenge"])
-            cli_chal4.run()
-            mock_chal.assert_called_once_with(engine, cli_chal4.console, [])
+        engine.reset()
+        chal_calls.clear()
+        cli_chal4 = TerminalCLI(engine, args=["--challenge"])
+        cli_chal4.run()
+        assert chal_calls == [(engine, cli_chal4.console, [])]
 
         # 15. Direct --ai run --stage 10101
-        engine.reset_mock()
-        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_ai_endgame:
-            cli_ai_stage = TerminalCLI(engine, args=["--ai", "run", "--stage", "10101"])
-            cli_ai_stage.run()
-            mock_ai_endgame.assert_called_once_with("10101")
-            engine.start_stage_farm.assert_not_called()
+        engine.reset()
+        endgame_calls.clear()
+        cli_ai_stage = TerminalCLI(engine, args=["--ai", "run", "--stage", "10101"])
+        cli_ai_stage.run()
+        assert endgame_calls[-1] == {"args": ("10101",), "kwargs": {}}
+        assert engine.calls_for("start_stage_farm") == []
 
         # 16. Direct --ai run 10101 positional
-        engine.reset_mock()
-        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_ai_endgame:
-            cli_ai_pos = TerminalCLI(engine, args=["--ai", "run", "10101"])
-            cli_ai_pos.run()
-            mock_ai_endgame.assert_called_once_with("10101")
+        engine.reset()
+        endgame_calls.clear()
+        cli_ai_pos = TerminalCLI(engine, args=["--ai", "run", "10101"])
+        cli_ai_pos.run()
+        assert endgame_calls[-1] == {"args": ("10101",), "kwargs": {}}
 
     def test_handle_challenge_interactive_declarative_stage_and_event_id(self) -> None:
         """Verifies handle_challenge_interactive executes zero-interaction runs for event IDs and stage flags."""
-        engine = MagicMock()
-        engine.dokkandb.get_challenge_events.return_value = [
+        engine = FakeBotEngine()
+        engine.dokkandb.challenge_events = [
             {"id": 100, "name": "Cell Max"},
             {"id": 601, "name": "Broly"},
         ]
-        engine.dokkandb.get_event_details.return_value = {
+        engine.dokkandb.event_details = {
             "quests": [
                 {"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 60101}]},
                 {"quest_id": 2, "quest_name": "Stage 2", "stages": [{"stage_id": 60102}]},
             ]
         }
-        engine.dokkandb.get_challenge_missions.return_value = []
+        engine.dokkandb.challenge_missions = []
         console, _ = _create_test_console()
 
         # 1. Event ID only -> defaults to Stage 1 without prompt
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_challenge_interactive(engine, console, ["601"])
-        engine.start_challenge_farm.assert_called_once()
-        assert engine.start_challenge_farm.call_args[1]["stage_num"] == 1
-        assert engine.start_challenge_farm.call_args[1]["target_event"]["id"] == 601
+        calls = engine.calls_for("start_ai_endgame")
+        assert len(calls) == 1
+        assert calls[0]["stage_num"] == 1
+        assert calls[0]["target_event"]["id"] == 601
+        assert calls[0]["stage_identifier"].stage_id == 60101
 
         # 2. Event ID + Stage positional
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_challenge_interactive(engine, console, ["601", "2"])
-        engine.start_challenge_farm.assert_called_once()
-        assert engine.start_challenge_farm.call_args[1]["stage_num"] == 2
+        calls = engine.calls_for("start_ai_endgame")
+        assert len(calls) == 1
+        assert calls[0]["stage_num"] == 2
+        assert calls[0]["stage_identifier"].stage_id == 60102
 
         # 3. Event ID + --stage flag
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_challenge_interactive(engine, console, ["601", "--stage", "2"])
-        engine.start_challenge_farm.assert_called_once()
-        assert engine.start_challenge_farm.call_args[1]["stage_num"] == 2
+        calls = engine.calls_for("start_ai_endgame")
+        assert len(calls) == 1
+        assert calls[0]["stage_num"] == 2
 
-        # 4. Event name + --stage= flag
-        engine.reset_mock()
-        wizards.handle_challenge_interactive(engine, console, ["broly", "--stage=2"])
-        engine.start_challenge_farm.assert_called_once()
-        assert engine.start_challenge_farm.call_args[1]["stage_num"] == 2
+        # 4. Event name + --stage= flag + --with-llm
+        engine.reset()
+        wizards.handle_challenge_interactive(
+            engine,
+            console,
+            ["broly", "--stage=2", "--with-llm"],
+        )
+        calls = engine.calls_for("start_ai_endgame")
+        assert len(calls) == 1
+        assert calls[0]["stage_num"] == 2
+        assert calls[0]["use_ai_advisor"] is True
+        assert calls[0]["generate_tactics"] is True
 
     def test_handle_eza_interactive_declarative_flags(self) -> None:
         """Verifies that handle_eza_interactive parses varied declarative level flags without interaction."""
-        engine = MagicMock()
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
 
         for flag_args, expected_lvl in [
@@ -823,63 +1031,57 @@ class TestUITerminalCLI:
             (["--eza"], 999),
             (["-e"], 999),
         ]:
-            engine.reset_mock()
+            engine.reset()
             wizards.handle_eza_interactive(engine, console, flag_args)
-            engine.start_eza_farm.assert_called_once_with(target_level=expected_lvl)
+            assert engine.calls_for("start_eza_farm") == [{"target_level": expected_lvl}]
 
-    def test_handle_link_interactive_declarative_flags(self) -> None:
+    def test_handle_link_interactive_declarative_flags(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Verifies that handle_link_interactive parses stage and options with zero secondary prompts."""
-        engine = MagicMock()
+        engine = FakeBotEngine()
         console, _ = _create_test_console()
 
         # Positional stage
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_link_interactive(engine, console, ["35-1"])
-        engine.start_link_level_farm.assert_called_once()
-        assert engine.start_link_level_farm.call_args[1]["target_stage"] == "area_35_1"
+        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_35_1"
 
         # Explicit --stage flag with --runs
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_link_interactive(
-            engine, console, ["--stage", "39-3", "--runs", "20", "--no-boost"]
+            engine,
+            console,
+            ["--stage", "39-3", "--runs", "20", "--no-boost"],
         )
-        engine.start_link_level_farm.assert_called_once()
-        kw = engine.start_link_level_farm.call_args[1]
+        kw = engine.calls_for("start_link_level_farm")[0]
         assert kw["target_stage"] == "area_39_3"
         assert kw["runs"] == 20
         assert kw["use_boost"] is False
 
         # Standalone --link flag defaults cleanly
-        engine.reset_mock()
+        engine.reset()
         wizards.handle_link_interactive(engine, console, ["--link"])
-        engine.start_link_level_farm.assert_called_once()
-        assert engine.start_link_level_farm.call_args[1]["target_stage"] == "area_39_3"
+        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_39_3"
 
-        engine.start_link_level_farm.reset_mock()
-        engine.is_task_running.return_value = False
+        engine.reset()
         cli_meat = TerminalCLI(engine, args=["--link", "39-3", "--meat"])
         cli_meat.run()
-        engine.start_link_level_farm.assert_called_once()
-        assert engine.start_link_level_farm.call_args[1]["use_meat"] is True
+        assert engine.calls_for("start_link_level_farm")[0]["use_meat"] is True
 
         # Interactive `link --boost --meat` (without stage) still shows stage menu while keeping flags
-        engine.reset_mock()
-        with (
-            patch("questionary.select") as mock_select,
-            patch("questionary.text") as mock_text,
-            patch("questionary.checkbox") as mock_checkbox,
-        ):
-            mock_select.return_value.ask.return_value = "area_35_1"
-            mock_text.return_value.ask.return_value = ""
-            mock_checkbox.return_value.ask.return_value = ["lr"]
-            wizards.handle_link_interactive(engine, console, ["--boost", "--meat"])
-            mock_select.assert_called_once()
-            engine.start_link_level_farm.assert_called_once()
-            kw_menu = engine.start_link_level_farm.call_args[1]
-            assert kw_menu["target_stage"] == "area_35_1"
-            assert kw_menu["use_boost"] is True
-            assert kw_menu["use_meat"] is True
-            assert kw_menu["filter_lr"] is True
+        engine.reset()
+        select_prompts = _ScriptedPrompts(["area_35_1"])
+        monkeypatch.setattr(questionary, "select", select_prompts)
+        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([""]))
+        monkeypatch.setattr(questionary, "checkbox", _ScriptedPrompts([["lr"]]))
+        wizards.handle_link_interactive(engine, console, ["--boost", "--meat"])
+        assert len(select_prompts.calls) == 1
+        kw_menu = engine.calls_for("start_link_level_farm")[0]
+        assert kw_menu["target_stage"] == "area_35_1"
+        assert kw_menu["use_boost"] is True
+        assert kw_menu["use_meat"] is True
+        assert kw_menu["filter_lr"] is True
 
         # Regex resolution for arbitrary story quest stage
         stage_id, stage_desc = wizards.resolve_link_stage("34-4")
@@ -889,7 +1091,7 @@ class TestUITerminalCLI:
 
     def test_terminal_cli_monitor_task(self) -> None:
         """Verifies that monitor_task polls while task is running and handles exit safely."""
-        engine = MagicMock()
+        engine = FakeBotEngine()
         cli = TerminalCLI(engine)
 
         call_count = [0]
@@ -898,20 +1100,27 @@ class TestUITerminalCLI:
             call_count[0] += 1
             return call_count[0] < 3
 
-        engine.is_task_running.side_effect = fake_is_running
+        engine.running_fn = fake_is_running
         cli.monitor_task(poll_interval=0.01)
         assert call_count[0] >= 3
 
-        engine.reset_mock()
-        engine.is_task_running.side_effect = KeyboardInterrupt
-        cli.monitor_task(poll_interval=0.01)
-        engine.stop_task.assert_called_once()
+        engine.reset()
 
-    def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(self) -> None:
-        from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
+        def raise_kb() -> bool:
+            raise KeyboardInterrupt
+
+        engine.running_fn = raise_kb
+        cli.monitor_task(poll_interval=0.01)
+        assert engine.calls_for("stop_task") == [{}]
+
+    def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dokkan_eza_link_farmer.ai import boss_catalog
+        from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
 
         console, buf = _create_test_console()
-        engine = MagicMock()
+        engine = FakeBotEngine()
         lead = DokkanCard(
             id=101,
             name="Goku",
@@ -940,7 +1149,7 @@ class TestUITerminalCLI:
             )
             for i in range(6)
         ]
-        engine.team_builder.load_user_box.return_value = pool
+        engine.team_builder.user_box = pool
         stage = BossStage(
             stage_id=17370765,
             event_id=1737,
@@ -972,43 +1181,51 @@ class TestUITerminalCLI:
             tactical_analysis="### 🛡️ Piano Tattico Deterministico - Rotazioni\n- OK",
             boss_stage=stage,
         )
-        engine.team_builder.select_best_team_for_boss.return_value = (mock_rec, [])
+        engine.team_builder.result = (mock_rec, [])
 
-        with (
-            patch(
-                "dokkan_eza_link_farmer.ai.boss_catalog.resolve_stage_input",
-                return_value=stage,
-            ) as mock_resolve,
-            patch("dokkan_eza_link_farmer.ui.wizards.prompt_stage_missions") as mock_prompt,
-        ):
-            wizards.handle_ai_interactive(
-                engine,
-                console,
-                args=["--stage", "https://www.dokkandb.com/events/challenge/1737/17370765"],
-            )
-            mock_resolve.assert_called_once_with(
-                "https://www.dokkandb.com/events/challenge/1737/17370765", dokkandb=engine.dokkandb
-            )
-            mock_prompt.assert_not_called()
-            _, kw = engine.team_builder.select_best_team_for_boss.call_args
-            assert kw["use_ai_advisor"] is False
-            assert kw["generate_tactics"] is False
+        resolve_calls: list[tuple[str, Any]] = []
+        prompt_calls: list[Any] = []
 
-            engine.team_builder.select_best_team_for_boss.reset_mock()
-            wizards.handle_ai_interactive(
-                engine, console, args=["build", "1737/17370765", "--with-llm"]
-            )
-            _, kw_llm = engine.team_builder.select_best_team_for_boss.call_args
-            assert kw_llm["use_ai_advisor"] is True
-            assert kw_llm["generate_tactics"] is True
+        def fake_resolve(val: str, dokkandb: Any = None) -> BossStage:
+            resolve_calls.append((val, dokkandb))
+            return stage
+
+        def fake_prompt(*a: Any, **kw: Any) -> None:
+            prompt_calls.append((a, kw))
+
+        monkeypatch.setattr(boss_catalog, "resolve_stage_input", fake_resolve)
+        monkeypatch.setattr(wizards, "prompt_stage_missions", fake_prompt)
+
+        wizards.handle_ai_interactive(
+            engine,
+            console,
+            args=["--stage", "https://www.dokkandb.com/events/challenge/1737/17370765"],
+        )
+        assert resolve_calls == [
+            ("https://www.dokkandb.com/events/challenge/1737/17370765", engine.dokkandb)
+        ]
+        assert prompt_calls == []
+        kw = engine.team_builder.calls[-1]
+        assert kw["use_ai_advisor"] is False
+        assert kw["generate_tactics"] is False
+
+        engine.team_builder.calls.clear()
+        wizards.handle_ai_interactive(
+            engine,
+            console,
+            args=["build", "1737/17370765", "--with-llm"],
+        )
+        kw_llm = engine.team_builder.calls[-1]
+        assert kw_llm["use_ai_advisor"] is True
+        assert kw_llm["generate_tactics"] is True
         out = buf.getvalue()
         assert "link=1" in out
         assert "Ki=1" in out
         assert "syn=10.0" in out
 
     def test_render_team_summary_table_rich_6_plus_1_columns(self) -> None:
-        from dokkan_eza_link_farmer.ai.formatters import render_team_summary_table_rich
-        from dokkan_eza_link_farmer.ai.models import CardForm, LeaderSkillSpec, PassiveTags
+        from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
+        from dokkan_eza_link_farmer.ui.formatters import render_team_summary_table_rich
 
         lead = DokkanCard(
             id=101,
@@ -1067,36 +1284,49 @@ class TestUITerminalCLI:
         assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
         assert len(rich_table.rows) == 7
 
-    def test_cli_team_declarative_flags_and_ai_run_with_llm(self) -> None:
-        engine = MagicMock()
-        engine.is_task_running.return_value = False
-        with patch("dokkan_eza_link_farmer.ui.wizards.handle_ai_interactive") as mock_ai:
-            cli_team = TerminalCLI(
-                engine,
-                args=[
-                    "--team",
-                    "--stage",
-                    "https://www.dokkandb.com/events/challenge/1737/17370765",
-                ],
-            )
-            cli_team.run()
-            mock_ai.assert_called_once()
-            passed_args = mock_ai.call_args[0][2]
-            assert "--stage" in passed_args
-            assert "https://www.dokkandb.com/events/challenge/1737/17370765" in passed_args
-            engine.start_stage_farm.assert_not_called()
+    def test_cli_team_declarative_flags_and_ai_run_with_llm(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = FakeBotEngine()
+        ai_calls: list[Any] = []
 
-        with patch.object(TerminalCLI, "handle_ai_endgame_run") as mock_endgame:
-            cli_run = TerminalCLI(
-                engine,
-                args=["--ai-run", "--stage", "1737/17370765", "--dry-run", "--with-llm"],
-            )
-            cli_run.run()
-            mock_endgame.assert_called_once_with(
-                target_stage="1737/17370765",
-                dry_run=True,
-                force_solve=False,
-                max_attempts=None,
-                use_ai_advisor=True,
-                generate_tactics=True,
-            )
+        def fake_ai(_eng: Any, _con: Any, args: Any = None, **_kwargs: Any) -> None:
+            ai_calls.append(args)
+
+        monkeypatch.setattr(wizards, "handle_ai_interactive", fake_ai)
+        cli_team = TerminalCLI(
+            engine,
+            args=[
+                "--team",
+                "--stage",
+                "https://www.dokkandb.com/events/challenge/1737/17370765",
+            ],
+        )
+        cli_team.run()
+        assert len(ai_calls) == 1
+        passed_args = ai_calls[0]
+        assert "--stage" in passed_args
+        assert "https://www.dokkandb.com/events/challenge/1737/17370765" in passed_args
+        assert engine.calls_for("start_stage_farm") == []
+
+        endgame_calls: list[dict[str, Any]] = []
+
+        def fake_endgame(_self: Any, **kwargs: Any) -> None:
+            endgame_calls.append(kwargs)
+
+        monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", fake_endgame)
+        cli_run = TerminalCLI(
+            engine,
+            args=["--ai-run", "--stage", "1737/17370765", "--dry-run", "--with-llm"],
+        )
+        cli_run.run()
+        assert endgame_calls == [
+            {
+                "target_stage": "1737/17370765",
+                "dry_run": True,
+                "force_solve": False,
+                "max_attempts": None,
+                "use_ai_advisor": True,
+                "generate_tactics": True,
+            }
+        ]

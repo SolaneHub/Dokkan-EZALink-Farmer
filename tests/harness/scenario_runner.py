@@ -6,14 +6,15 @@ FakeADBClient, VirtualClock, and synthetic frame sequences without emulators or 
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import contextlib
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision import Vision, VisionProtocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,6 +35,174 @@ class FastSyntheticFrame(np.ndarray):
         self.meta_lookup = dict(getattr(obj, "meta_lookup", {}))
 
 
+class FakeVision:
+    """In-memory VisionProtocol implementation resolving FastSyntheticFrame metadata with zero OpenCV overhead."""
+
+    def __init__(self, fallback: Vision | None = None) -> None:
+        self._fallback_instance = fallback
+
+    @property
+    def _fallback(self) -> Vision:
+        if self._fallback_instance is None:
+            self._fallback_instance = Vision()
+        return self._fallback_instance
+
+    def frame_context(self, screen: np.ndarray) -> Any:
+        if getattr(screen, "meta_lookup", None) is not None:
+            return contextlib.nullcontext(None)
+        return self._fallback.frame_context(screen)
+
+    def find_template(
+        self,
+        screen: np.ndarray,
+        template_name: str,
+        threshold: float | None = None,
+        scales: list[float] | None = None,
+    ) -> tuple[int, int, float] | None:
+        meta = getattr(screen, "meta_lookup", None)
+        if meta is not None:
+            return meta.get(template_name)
+        return self._fallback.find_template(screen, template_name, threshold, scales)
+
+    def find_ok_button(
+        self, screen: np.ndarray, threshold: float = 0.80
+    ) -> tuple[int, int, float] | None:
+        meta = getattr(screen, "meta_lookup", None)
+        if meta is not None:
+            return meta.get("button_ok")
+        return self._fallback.find_ok_button(screen, threshold)
+
+    def find_attempt_again_button(self, screen: np.ndarray) -> tuple[int, int] | None:
+        meta = getattr(screen, "meta_lookup", None)
+        if meta is not None:
+            return cast("tuple[int, int] | None", meta.get("button_attempt_again"))
+        return self._fallback.find_attempt_again_button(screen)
+
+    def find_any_template(
+        self,
+        screen: np.ndarray,
+        template_names: list[str],
+        threshold: float | None = None,
+    ) -> tuple[str, int, int, float] | None:
+        meta = getattr(screen, "meta_lookup", None)
+        if meta is not None:
+            for name in template_names:
+                match = meta.get(name)
+                if match is not None:
+                    return (name, int(match[0]), int(match[1]), float(match[2]))
+            return None
+        return self._fallback.find_any_template(screen, template_names, threshold)
+
+    def has_auto_controls(self, screen: np.ndarray) -> bool:
+        _ = screen
+        return True
+
+    def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None:
+        _ = screen
+        return None
+
+    def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None:
+        _ = screen
+        return None
+
+    def _find_xy(self, screen: np.ndarray, template_name: str) -> tuple[int, int] | None:
+        match = self.find_template(screen, template_name)
+        return (match[0], match[1]) if match is not None else None
+
+    def find_quest_button(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "button_quest")
+
+    def find_badge_area_39(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "badge_area_39")
+
+    def find_badge_area_35(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "badge_area_35")
+
+    def find_stage_area39_3(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "stage_area39_3")
+
+    def find_stage_area35_1(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "stage_area35_1")
+
+    def find_chapter_6(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "chapter_6")
+
+    def is_boost_off(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "button_boost_off")
+
+    def find_stage_saiyan_training(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "stage_saiyan_training")
+
+    def find_deck_remove_all(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "button_deck_remove_all")
+
+    def find_yellow_sort_button(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "button_sort_yellow")
+
+    def find_auto_map_on(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "map_auto_on")
+
+    def find_auto_battle_on(self, screen: np.ndarray) -> tuple[int, int] | None:
+        return self._find_xy(screen, "button_auto_battle")
+
+    def load_template(self, template_name: str) -> np.ndarray | None:
+        return self._fallback.load_template(template_name)
+
+    def find_all_templates(
+        self,
+        screen: np.ndarray,
+        template_name: str,
+        threshold: float = 0.78,
+        min_distance: int = 80,
+    ) -> list[tuple[int, int, float]]:
+        return self._fallback.find_all_templates(screen, template_name, threshold, min_distance)
+
+    def find_banner_on_screen(
+        self,
+        screen: np.ndarray | None,
+        banner_img: np.ndarray | None,
+        threshold: float = 0.72,
+        scales: list[float] | None = None,
+    ) -> tuple[int, int, float] | None:
+        return self._fallback.find_banner_on_screen(screen, banner_img, threshold, scales)
+
+    def is_filter_dialog_open(self, screen: np.ndarray) -> bool:
+        return self._fallback.is_filter_dialog_open(screen)
+
+    def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]:
+        return self._fallback.get_link_level_filter_status(screen)
+
+    def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
+        return self._fallback.get_team_slots_in_box(screen)
+
+    def is_filter_released_selected(self, screen: np.ndarray) -> bool:
+        return self._fallback.is_filter_released_selected(screen)
+
+    def is_filter_ur_selected(self, screen: np.ndarray) -> bool:
+        return self._fallback.is_filter_ur_selected(screen)
+
+    def is_filter_lr_selected(self, screen: np.ndarray) -> bool:
+        return self._fallback.is_filter_lr_selected(screen)
+
+    def get_filter_ur_coords(self, screen: np.ndarray) -> tuple[int, int]:
+        return self._fallback.get_filter_ur_coords(screen)
+
+    def get_filter_lr_coords(self, screen: np.ndarray) -> tuple[int, int]:
+        return self._fallback.get_filter_lr_coords(screen)
+
+    def get_top_box_card_coords(self, screen: np.ndarray, count: int = 6) -> list[tuple[int, int]]:
+        return self._fallback.get_top_box_card_coords(screen, count)
+
+    def find_first_unselected_card(self, screen: np.ndarray) -> tuple[int, int]:
+        return self._fallback.find_first_unselected_card(screen)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._fallback, name)
+
+
+assert isinstance(FakeVision(), VisionProtocol)
+
+
 class AutomatedScenarioRunner:
     """Configures and runs deterministic in-memory automation flows.
 
@@ -51,48 +220,11 @@ class AutomatedScenarioRunner:
         self.screen_size = screen_size
         self.adb = FakeADBClient(screen_size=screen_size, serial=serial, max_taps=max_taps)
         self.clock = VirtualClock()
-        self.vision = Vision()
-        self._setup_vision_hooks()
-        self._state_frames: dict[GameState | str, FastSyntheticFrame] = {}
+        self.vision: Any = FakeVision()
+        self._state_frames: dict[GameState | str, np.ndarray] = {}
         self._prepare_synthetic_state_frames()
         self._current_task: BaseTask | None = None
         self.status_logs: list[str] = []
-
-    def _setup_vision_hooks(self) -> None:
-        """Configures Vision to resolve synthetic frame metadata with zero OpenCV overhead."""
-        orig_find = self.vision.find_template
-
-        def fast_find(
-            screen: np.ndarray,
-            template_name: str,
-            threshold: float | None = None,
-            scales: list[float] | None = None,
-        ) -> tuple[int, int, float] | None:
-            meta = getattr(screen, "meta_lookup", None)
-            if meta is not None:
-                return meta.get(template_name)
-            return orig_find(screen, template_name, threshold, scales)
-
-        self.vision.find_template = fast_find
-
-        orig_ok = self.vision.find_ok_button
-        self.vision.find_ok_button = lambda s, threshold=0.80: (  # type: ignore[assignment]
-            getattr(s, "meta_lookup", {}).get("button_ok")
-            if getattr(s, "meta_lookup", None) is not None
-            else orig_ok(s, threshold)
-        )
-
-        orig_again = self.vision.find_attempt_again_button
-        self.vision.find_attempt_again_button = lambda s: (  # type: ignore[assignment]
-            getattr(s, "meta_lookup", {}).get("button_attempt_again")
-            if getattr(s, "meta_lookup", None) is not None
-            else orig_again(s)
-        )
-
-        # Stage auto controls always report active
-        self.vision.has_auto_controls = lambda _s: True  # type: ignore[assignment]
-        self.vision.find_auto_map_off = lambda _s: None  # type: ignore[assignment]
-        self.vision.find_auto_battle_off = lambda _s: None  # type: ignore[assignment]
 
     def _create_fast_frame(
         self, state: GameState | str, meta: dict[str, Any]
@@ -222,7 +354,7 @@ class AutomatedScenarioRunner:
 
     def set_custom_frame(self, state: GameState | str, frame: np.ndarray) -> None:
         """Allows overriding or registering custom synthetic frames."""
-        self._state_frames[state] = frame  # type: ignore[assignment]
+        self._state_frames[state] = frame
 
     def register_state_sequence(self, sequence: Sequence[GameState | str]) -> None:
         """Registers an ordered sequence of screen states for the task to consume."""

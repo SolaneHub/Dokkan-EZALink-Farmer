@@ -3,41 +3,39 @@
 Validates that:
 - ai/synergy.py functions are pure, deterministic, and compute link and rotation synergy correctly.
 - ai/llm_advisor.py correctly strips <think> tags, parses JSON responses, and executes zero-grade fallback.
-- TeamBuilder delegates to synergy and llm_advisor with identical public contract behavior for:
-  calculate_link_synergy, build_team, and recommend_candidate.
+- TeamBuilder delegates build_team to solver + synergy + llm_advisor cleanly.
 """
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_models import (
+    CardForm,
+    DokkanCard,
+    LeaderSkillSpec,
+    PassiveTags,
+    SATags,
+    TeamRecommendation,
+)
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.llm_advisor import (
     consult_ollama_advisor,
     parse_advisor_response,
     strip_think_tags,
 )
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    CardForm,
-    DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-    RotationPair,
-    SATags,
-    TeamRecommendation,
-)
 from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation
 from dokkan_eza_link_farmer.ai.synergy import (
+    RotationPair,
     calculate_link_synergy,
     check_type_matchup,
     evaluate_rotation_pair,
     optimize_rotations_for_team,
 )
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder, build_team
 
 
 @pytest.fixture
@@ -266,8 +264,10 @@ class TestLLMAdvisorModular:
         assert res2[0] == 102
 
     def test_synergy_none_links_and_same_name_safety(self, sample_cards: list[DokkanCard]) -> None:
-        c_none1 = DokkanCard(id=201, name="Mock Goku", element=0, links=None)  # type: ignore[arg-type]
-        c_none2 = DokkanCard(id=202, name="Mock Vegeta", element=1, links=None)  # type: ignore[arg-type]
+        from typing import Any, cast
+
+        c_none1 = DokkanCard(id=201, name="Mock Goku", element=0, links=cast("Any", None))
+        c_none2 = DokkanCard(id=202, name="Mock Vegeta", element=1, links=cast("Any", None))
         score, shared, ki = calculate_link_synergy(c_none1, c_none2)
         assert score == 0.0
         assert shared == []
@@ -324,51 +324,6 @@ class TestLLMAdvisorModular:
 
 
 class TestTeamBuilderDelegationContracts:
-    def test_team_builder_delegates_calculate_link_synergy(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        c1, c2 = sample_cards[0], sample_cards[1]
-        score_tb, shared_tb, ki_tb = TeamBuilder.calculate_link_synergy(c1, c2)
-        score_syn, shared_syn, ki_syn = calculate_link_synergy(c1, c2)
-        assert score_tb == score_syn
-        assert shared_tb == shared_syn
-        assert ki_tb == ki_syn
-
-    def test_team_builder_recommend_candidate_contract(
-        self, sample_cards: list[DokkanCard]
-    ) -> None:
-        cands = [
-            CandidateEvaluation(card=c, lead_boost_pct=170.0, score=10.0, base_slot1_viable=False)
-            for c in sample_cards[:3]
-        ]
-        boss = BossStage(
-            stage_id=1,
-            event_id=1,
-            stage_name="Test Boss",
-            event_name="Test Event",
-            phases=[BossPhase(phase_index=1, hp=1000000)],
-        )
-        # 1. Instance call
-        tb = TeamBuilder()
-        card, _reason = tb.recommend_candidate(
-            top_candidates=cands,
-            current_team=sample_cards[:5],
-            boss_stage=boss,
-        )
-        assert card.id == cands[0].card.id
-
-        # 2. Module re-export call
-        from dokkan_eza_link_farmer.ai.team_builder import (
-            recommend_candidate as tb_recommend_candidate,
-        )
-
-        card_mod, _ = tb_recommend_candidate(
-            top_candidates=cands,
-            current_team=sample_cards[:5],
-            boss_stage=boss,
-        )
-        assert card_mod.id == cands[0].card.id
-
     def test_team_builder_build_team_contract(self, sample_cards: list[DokkanCard]) -> None:
         boss = BossStage(
             stage_id=1,
@@ -388,10 +343,7 @@ class TestTeamBuilderDelegationContracts:
         assert len(rec.all_cards) == 6
         assert isinstance(shortlist, list)
 
-        # Module-level convenience build_team call
-        from dokkan_eza_link_farmer.ai.team_builder import build_team as tb_build_team
-
-        rec_mod, shortlist_mod = tb_build_team(
+        rec_mod, shortlist_mod = build_team(
             candidate_pool=sample_cards,
             boss_stage=boss,
             generate_tactics=False,
@@ -459,13 +411,18 @@ class TestSynergyAndAdvisorAdversarialHardening:
         # Two LRs with identical defense priority (0.0), but different kit power
         lr_low_kit = DokkanCard(id=501, name="LR Low", rarity=5, element=0)
         lr_high_kit = DokkanCard(id=502, name="LR High", rarity=5, element=1)
-        # Mock kit power
-        lr_low_kit.evaluate_kit_power = lambda: (50.0, {})
-        lr_high_kit.evaluate_kit_power = lambda: (200.0, {})
 
-        # Symmetrical test: order of arguments should NOT change who is Slot 1
-        rot1 = evaluate_rotation_pair(lr_low_kit, lr_high_kit)
-        rot2 = evaluate_rotation_pair(lr_high_kit, lr_low_kit)
+        # Mock kit power on synergy helper
+        def _mock_kit_power(c: DokkanCard) -> tuple[float, dict[str, str]]:
+            return (200.0, {}) if c.id == 502 else (50.0, {})
+
+        with patch(
+            "dokkan_eza_link_farmer.ai.synergy.evaluate_kit_power",
+            side_effect=_mock_kit_power,
+        ):
+            # Symmetrical test: order of arguments should NOT change who is Slot 1
+            rot1 = evaluate_rotation_pair(lr_low_kit, lr_high_kit)
+            rot2 = evaluate_rotation_pair(lr_high_kit, lr_low_kit)
 
         assert rot1.slot1.id == 502
         assert rot1.slot2.id == 501

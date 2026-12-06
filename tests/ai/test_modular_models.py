@@ -2,7 +2,7 @@
 
 Validates:
 1. Circular import immunity across all ai.* submodules under various import orders.
-2. Backward compatibility of ai.models facade and ai.__init__ facade.
+2. Canonical exports on ai.__init__ and absence of removed ai.models facade.
 3. Schema and serialization immutability for DokkanCard, BossStage, and TeamRecommendation.
 """
 
@@ -14,7 +14,6 @@ import sys
 import pytest
 
 import dokkan_eza_link_farmer.ai as ai_pkg
-import dokkan_eza_link_farmer.ai.models as models_facade
 from dokkan_eza_link_farmer.ai import boss_models, card_models
 
 
@@ -30,11 +29,56 @@ class TestModularExtraction:
         assert "DokkanCard" not in source
 
     def test_card_models_has_no_dependency_on_models_facade(self) -> None:
-        """card_models must not import the models facade."""
+        """card_models must not import the removed models facade."""
         import inspect
 
         source = inspect.getsource(card_models)
         assert "dokkan_eza_link_farmer.ai.models" not in source
+
+    def test_domain_models_strict_layering_and_precomputed_profile(self) -> None:
+        """card_models and boss_models must stay pure domain models with zero upward/circular imports."""
+        import ast
+        import inspect
+
+        forbidden = (
+            "ui",
+            "dokkan_eza_link_farmer.ui",
+            "dokkan_eza_link_farmer.ai.solver",
+            "dokkan_eza_link_farmer.ai.solver_scoring",
+            "dokkan_eza_link_farmer.ai.passive_parser",
+            "dokkan_eza_link_farmer.ai.card_heuristics",
+        )
+        for mod in (card_models, boss_models):
+            tree = ast.parse(inspect.getsource(mod))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert not any(
+                            alias.name == bad or alias.name.startswith(f"{bad}.")
+                            for bad in forbidden
+                        ), f"Forbidden import {alias.name} in {mod.__name__}"
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    assert not any(
+                        node.module == bad or node.module.startswith(f"{bad}.") for bad in forbidden
+                    ), f"Forbidden import {node.module} in {mod.__name__}"
+
+        # DefenseProfile is precomputed on init and invalidated on passive/SA mutation
+        c = card_models.DokkanCard(
+            id=90001,
+            name="Profile Test Unit",
+            passive_skill="Guards all attacks; damage reduction rate 50%",
+        )
+        assert c.defense_profile.has_guard is True
+        assert c.defense_profile.pre_hit_dr == 50
+        c.passive_skill = "Great chance of evading enemy's attack"
+        assert c.defense_profile.has_guard is False
+        assert c.defense_profile.pre_hit_dr == 0
+        assert c.defense_profile.dodge_chance_percent == 70
+
+    def test_legacy_models_facade_removed(self) -> None:
+        """Verifies dokkan_eza_link_farmer.ai.models facade no longer exists."""
+        with pytest.raises(ModuleNotFoundError):
+            __import__("dokkan_eza_link_farmer.ai.models")
 
     @pytest.mark.parametrize(
         "import_sequence",
@@ -42,21 +86,13 @@ class TestModularExtraction:
             [
                 "dokkan_eza_link_farmer.ai.boss_models",
                 "dokkan_eza_link_farmer.ai.card_models",
-                "dokkan_eza_link_farmer.ai.models",
             ],
             [
                 "dokkan_eza_link_farmer.ai.card_models",
                 "dokkan_eza_link_farmer.ai.boss_models",
-                "dokkan_eza_link_farmer.ai.models",
-            ],
-            [
-                "dokkan_eza_link_farmer.ai.models",
-                "dokkan_eza_link_farmer.ai.boss_models",
-                "dokkan_eza_link_farmer.ai.card_models",
             ],
             [
                 "dokkan_eza_link_farmer.ai",
-                "dokkan_eza_link_farmer.ai.models",
                 "dokkan_eza_link_farmer.ai.card_models",
             ],
             ["dokkan_eza_link_farmer.ai.boss_models", "dokkan_eza_link_farmer.ai"],
@@ -74,52 +110,8 @@ class TestModularExtraction:
         assert result.returncode == 0, f"Import failed with stderr: {result.stderr}"
 
 
-class TestBackwardCompatibility:
-    """Tests that ai.models and ai.__init__ preserve 100% of previous exports."""
-
-    def test_models_facade_all_symbols(self) -> None:
-        expected_symbols = {
-            "AIModelFamily",
-            "SupportedAIModel",
-            "AIConfig",
-            "PassiveTags",
-            "SATags",
-            "LeaderSkillSpec",
-            "CardForm",
-            "DokkanCard",
-            "RotationPair",
-            "TeamRecommendation",
-            "BossMechanic",
-            "BossEnemy",
-            "BossPhase",
-            "BossStage",
-            "ChallengeStageInfo",
-            "FailureReport",
-            "TYPE_NAMES",
-            "parse_dodge_percentage_from_text",
-            "infer_boss_categories_from_name",
-        }
-        for sym in expected_symbols:
-            assert hasattr(models_facade, sym), f"models_facade is missing symbol: {sym}"
-            assert sym in models_facade.__all__, f"Symbol {sym} missing from models_facade.__all__"
-
-    def test_symbol_identity_across_modules(self) -> None:
-        assert models_facade.DokkanCard is card_models.DokkanCard
-        assert models_facade.CardForm is card_models.CardForm
-        assert models_facade.LeaderSkillSpec is card_models.LeaderSkillSpec
-        assert models_facade.PassiveTags is card_models.PassiveTags
-        assert models_facade.SATags is card_models.SATags
-        assert models_facade.TeamRecommendation is card_models.TeamRecommendation
-        assert models_facade.BossStage is boss_models.BossStage
-        assert models_facade.BossPhase is boss_models.BossPhase
-        assert models_facade.BossEnemy is boss_models.BossEnemy
-        assert models_facade.BossMechanic is boss_models.BossMechanic
-        assert models_facade.ChallengeStageInfo is boss_models.ChallengeStageInfo
-        assert models_facade.TYPE_NAMES is boss_models.TYPE_NAMES
-        assert (
-            models_facade.infer_boss_categories_from_name
-            is boss_models.infer_boss_categories_from_name
-        )
+class TestCanonicalPackageExports:
+    """Tests that ai.__init__ preserves canonical exports without legacy facade."""
 
     def test_ai_pkg_reexports(self) -> None:
         for sym in [
@@ -467,10 +459,6 @@ class TestSchemaSerializationImmutability:
 
     def test_wildcard_imports_parity(self) -> None:
         """Verifies wildcard import behavior strictly matches __all__ without leakage."""
-        loc_models: dict[str, object] = {}
-        exec("from dokkan_eza_link_farmer.ai.models import *", {}, loc_models)
-        assert set(loc_models.keys()) == set(models_facade.__all__)
-
         loc_boss: dict[str, object] = {}
         exec("from dokkan_eza_link_farmer.ai.boss_models import *", {}, loc_boss)
         assert set(loc_boss.keys()) == set(boss_models.__all__)
@@ -480,7 +468,7 @@ class TestSchemaSerializationImmutability:
         assert set(loc_card.keys()) == set(card_models.__all__)
 
     def test_pickle_compatibility(self) -> None:
-        """Verifies pickle roundtrip and legacy symbol loading via ai.models namespace."""
+        """Verifies pickle roundtrip via canonical module namespace."""
         import pickle
 
         card = card_models.DokkanCard.from_dict({"id": 100, "name": "Pickle Goku"})
@@ -489,19 +477,14 @@ class TestSchemaSerializationImmutability:
         assert loaded_card.id == 100
         assert loaded_card.name == "Pickle Goku"
 
-        # Simulates loading an object serialized under the legacy ai.models path
-        legacy_stream = b"cdokkan_eza_link_farmer.ai.models\nDokkanCard\n."
-        loaded_cls = pickle.loads(legacy_stream)
-        assert loaded_cls is card_models.DokkanCard
-
     def test_pyinstaller_hidden_imports(self) -> None:
-        """Verifies build_exe.py has hidden-import declarations for both new modular submodules."""
+        """Verifies scripts/build_dist.py has hidden-import declarations for modular submodules."""
         import ast
         from pathlib import Path
 
         # Resolve repository root: tests/ai -> tests -> repo root
-        build_file = Path(__file__).resolve().parent.parent.parent / "build_exe.py"
-        assert build_file.exists(), "build_exe.py must exist in repo root"
+        build_file = Path(__file__).resolve().parent.parent.parent / "scripts" / "build_dist.py"
+        assert build_file.exists(), "scripts/build_dist.py must exist"
         tree = ast.parse(build_file.read_text(encoding="utf-8"))
 
         hidden_imports: list[str] = []
@@ -519,10 +502,15 @@ class TestSchemaSerializationImmutability:
 
         assert "dokkan_eza_link_farmer.ai.boss_models" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.card_models" in hidden_imports
-        assert "dokkan_eza_link_farmer.ai.models" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai.models" not in hidden_imports
         assert "dokkan_eza_link_farmer.ai.synergy" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.llm_advisor" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.solver" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai.solver_scoring" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai.skill_parser" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai.passive_text_rules" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai.category_catalog" in hidden_imports
+        assert "dokkan_eza_link_farmer.ai._coerce" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.syncer" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.formatters" in hidden_imports
         assert "dokkan_eza_link_farmer.ai.boss_catalog" in hidden_imports

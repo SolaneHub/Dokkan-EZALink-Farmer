@@ -112,7 +112,7 @@ def test_eza_farm_blackbox_progression_loop() -> None:
 
     config = {"bot": {"loop_delay": 0.01}}
     task = EZAFarmTask(
-        adb=adb,  # type: ignore[arg-type]
+        adb=adb,
         vision=vision,
         config=config,
         target_level=2,
@@ -160,11 +160,21 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
             adb.set_current_frame(f_friend)
 
     adb.add_box_transition(400, 750, 700, 1050, callback=on_stage_or_diff_tap)
-    adb.add_box_transition(400, 650, 700, 900, next_frame=f_team_confirm_1)
+
+    def on_friend_tap(x: int, y: int) -> None:
+        _ = (x, y)
+        if adb.screencap() is f_friend:
+            adb.set_current_frame(f_team_confirm_1)
+
+    adb.add_box_transition(400, 650, 700, 900, callback=on_friend_tap)
+
+    confirm_return_frame = {"frame": f_team_confirm_1}
 
     def on_team_formation_tap(x: int, y: int) -> None:
         _ = (x, y)
-        if adb.screencap() is f_team_confirm_1:
+        curr = adb.screencap()
+        if curr is f_team_confirm_1 or curr is f_team_confirm_2:
+            confirm_return_frame["frame"] = curr
             adb.set_current_frame(f_team_edit)
 
     adb.add_box_transition(700, 1000, 1000, 1300, callback=on_team_formation_tap)
@@ -172,7 +182,7 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
     def on_confirm_formation_tap(x: int, y: int) -> None:
         _ = (x, y)
         if adb.screencap() is f_team_edit:
-            adb.set_current_frame(f_team_confirm_1)
+            adb.set_current_frame(confirm_return_frame["frame"])
 
     adb.add_box_transition(800, 1950, 1050, 2250, callback=on_confirm_formation_tap)
 
@@ -216,7 +226,7 @@ def test_link_level_farm_blackbox_two_runs_with_deck_rebuild() -> None:
     }
 
     task = LinkLevelFarmTask(
-        adb=adb,  # type: ignore[arg-type]
+        adb=adb,
         vision=vision,
         config=config,
         runs=2,
@@ -318,7 +328,7 @@ def test_stage_farm_blackbox_two_runs_target_reached() -> None:
 
     config = {"bot": {"loop_delay": 0.01}}
     task = StageFarmTask(
-        adb=adb,  # type: ignore[arg-type]
+        adb=adb,
         vision=vision,
         config=config,
         runs=2,
@@ -373,7 +383,7 @@ def test_stage_farm_blackbox_stamina_depleted() -> None:
 
     config = {"bot": {"loop_delay": 0.01}}
     task = StageFarmTask(
-        adb=adb,  # type: ignore[arg-type]
+        adb=adb,
         vision=vision,
         config=config,
         runs=5,

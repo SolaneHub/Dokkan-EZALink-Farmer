@@ -9,22 +9,71 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import requests
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-from dokkan_eza_link_farmer.ai.models import (
-    AIConfig,
-    BossPhase,
-    BossStage,
-    DokkanCard,
-)
+from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+
+
+@dataclass
+class FakeHTTPResponse:
+    """Deterministic in-memory HTTP response for DokkanAIClient transport tests."""
+
+    status_code: int = 200
+    _json: Any = None
+    text: str = ""
+
+    def json(self) -> Any:
+        return self._json
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(
+                f"HTTP {self.status_code}",
+                response=self,
+            )
+
+
+class FakeHTTPTransport:
+    """Deterministic HTTP transport injected into DokkanAIClient without monkeypatching."""
+
+    def __init__(
+        self,
+        post_handler: Callable[[str, dict[str, Any]], FakeHTTPResponse] | None = None,
+        get_handler: Callable[[str], FakeHTTPResponse] | None = None,
+    ) -> None:
+        self.post_handler = post_handler
+        self.get_handler = get_handler
+        self.captured_posts: list[dict[str, Any]] = []
+        self.captured_gets: list[str] = []
+
+    def get(self, url: str, **_kwargs: Any) -> FakeHTTPResponse:
+        self.captured_gets.append(url)
+        if self.get_handler is not None:
+            return self.get_handler(url)
+        return FakeHTTPResponse(status_code=200)
+
+    def post(self, url: str, **kwargs: Any) -> FakeHTTPResponse:
+        payload = kwargs.get("json", {})
+        self.captured_posts.append({"url": url, "payload": payload})
+        if self.post_handler is not None:
+            return self.post_handler(url, payload)
+        return FakeHTTPResponse(status_code=200, _json={"message": {"content": "{}"}})
+
 
 FIXTURE_BOX_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "sample_user_box.json"
 
@@ -104,47 +153,38 @@ class TestQwenTeamBuilderBlackBox:
         2. Verifies prompt payload contains candidates, Slot 1 tanks, and link synergies.
         3. Validates resulting TeamRecommendation contracts (1 Leader, 2 Rot A, 2 Rot B, floaters).
         """
-        captured_http_requests: list[dict[str, Any]] = []
         chosen_id: int | None = None
 
-        def mock_requests_post(url: str, *_args: Any, **kwargs: Any) -> MagicMock:
+        def handle_post(_url: str, payload: dict[str, Any]) -> FakeHTTPResponse:
             nonlocal chosen_id
-            payload = kwargs.get("json", {})
-            captured_http_requests.append({"url": url, "payload": payload})
-
-            # Determine response based on prompt contents
             messages = payload.get("messages", [])
             last_message_content = messages[-1].get("content", "") if messages else ""
 
-            mock_response = MagicMock(spec=requests.Response)
-            mock_response.status_code = 200
-            mock_response.raise_for_status.return_value = None
-
             if "TOP 5 CANDIDATES" in last_message_content:
-                # Find the candidate IDs passed to Qwen
                 candidate_ids = [
                     int(cid) for cid in re.findall(r'"card_id":\s*(\d+)', last_message_content)
                 ]
-                # Pick candidate #2 if multiple candidates exist to verify non-default incorporation
                 chosen_id = (
                     candidate_ids[1]
                     if len(candidate_ids) > 1
                     else (candidate_ids[0] if candidate_ids else 10013)
                 )
-                # Return Qwen's structured JSON recommendation
-                mock_response.json.return_value = {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "selected_card_id": chosen_id,
-                                "reasoning": "Ottima sinergia difensiva, link condivisi e alta efficacia tattica contro il boss.",
-                            }
-                        )
-                    }
-                }
-            else:
-                # Response for analyze_team_strategy
-                mock_response.json.return_value = {
+                return FakeHTTPResponse(
+                    status_code=200,
+                    _json={
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "selected_card_id": chosen_id,
+                                    "reasoning": "Ottima sinergia difensiva, link condivisi e alta efficacia tattica contro il boss.",
+                                }
+                            )
+                        }
+                    },
+                )
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
                     "message": {
                         "content": (
                             "- **Rotazione A**: Mantieni Slot 1 con Guardia attiva per assorbire i colpi iniziali.\n"
@@ -152,33 +192,25 @@ class TestQwenTeamBuilderBlackBox:
                             "- **Oggetti di Supporto**: Utilizza Whis al Turno 3 contro il Super Attack letale della Fase 2."
                         )
                     }
-                }
-            return mock_response
+                },
+            )
 
-        def mock_requests_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_response = MagicMock(spec=requests.Response)
-            mock_response.status_code = 200
-            return mock_response
-
-        # Configure AI client pointing to local Qwen endpoint
+        transport = FakeHTTPTransport(post_handler=handle_post)
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(config=ai_config, transport=transport)
 
-        with (
-            patch("requests.post", side_effect=mock_requests_post),
-            patch("requests.get", side_effect=mock_requests_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-                generate_tactics=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+            generate_tactics=True,
+        )
+        captured_http_requests = transport.captured_posts
 
         # ---------------------------------------------------------------------
         # 1. PAYLOAD CONTRACT VERIFICATION (Black-Box Communication Contract)
@@ -297,7 +329,7 @@ class TestQwenTeamBuilderBlackBox:
 
         # Coverage by Leader Skill: all team members and floaters must receive boost >= 150%
         for member in team_rec.all_cards:
-            is_covered, boost_pct, _info = member.is_covered_by_leader(team_rec.leader)
+            is_covered, boost_pct, _info = is_covered_by_leader(member, team_rec.leader)
             assert is_covered is True, (
                 f"Card {member.name} ({member.id}) must be covered by Leader {team_rec.leader.name}"
             )
@@ -306,7 +338,7 @@ class TestQwenTeamBuilderBlackBox:
             )
 
         for floater in team_rec.floaters:
-            is_covered, boost_pct, _info = floater.is_covered_by_leader(team_rec.leader)
+            is_covered, boost_pct, _info = is_covered_by_leader(floater, team_rec.leader)
             assert is_covered is True, (
                 f"Floater {floater.name} ({floater.id}) must be covered by Leader {team_rec.leader.name}"
             )
@@ -319,7 +351,7 @@ class TestQwenTeamBuilderBlackBox:
                 s1.has_guard
                 or s1.damage_reduction_percent > 0
                 or s1.has_damage_reduction
-                or s1.is_slot1_tank
+                or is_slot1_viable(s1)
             )
             assert has_defensive_aptitude, (
                 f"{name} Slot 1 unit {s1.name} must have defensive aptitude"
@@ -341,15 +373,10 @@ class TestQwenTeamBuilderBlackBox:
         """Verifies parsing resilience when Qwen returns JSON wrapped inside Markdown code blocks."""
         chosen_id: int | None = None
 
-        def mock_markdown_post(_url: str, *_args: Any, **kwargs: Any) -> MagicMock:
+        def handle_markdown_post(_url: str, payload: dict[str, Any]) -> FakeHTTPResponse:
             nonlocal chosen_id
-            payload = kwargs.get("json", {})
             messages = payload.get("messages", [])
             last_content = messages[-1].get("content", "") if messages else ""
-
-            mock_response = MagicMock(spec=requests.Response)
-            mock_response.status_code = 200
-            mock_response.raise_for_status.return_value = None
 
             if "TOP 5 CANDIDATES" in last_content:
                 candidate_ids = [
@@ -360,7 +387,6 @@ class TestQwenTeamBuilderBlackBox:
                     if len(candidate_ids) > 1
                     else (candidate_ids[0] if candidate_ids else 10013)
                 )
-                # Markdown-wrapped JSON response from Qwen
                 wrapped_content = (
                     "Certamente! Ecco la mia raccomandazione per il completamento del team:\n\n"
                     "```json\n"
@@ -371,37 +397,33 @@ class TestQwenTeamBuilderBlackBox:
                     "```\n"
                     "Buona fortuna con la sfida!"
                 )
-                mock_response.json.return_value = {"message": {"content": wrapped_content}}
-            else:
-                mock_response.json.return_value = {
+                return FakeHTTPResponse(
+                    status_code=200, _json={"message": {"content": wrapped_content}}
+                )
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
                     "message": {
                         "content": "- Rotazione A: Slot 1 protetto\n- Rotazione B: Danni costanti"
                     }
-                }
-            return mock_response
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_response = MagicMock(spec=requests.Response)
-            mock_response.status_code = 200
-            return mock_response
+                },
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_markdown_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_markdown_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -415,30 +437,26 @@ class TestQwenTeamBuilderBlackBox:
         fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         """Verifies deterministic fallback when local LLM server is offline or unreachable."""
+
+        def handle_offline_get(_url: str) -> FakeHTTPResponse:
+            raise requests.exceptions.ConnectionError("Server offline")
+
+        transport = FakeHTTPTransport(get_handler=handle_offline_get)
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(config=ai_config, transport=transport)
 
-        # Simulate offline server: requests.get fails with ConnectionError
-        with (
-            patch(
-                "requests.get",
-                side_effect=requests.exceptions.ConnectionError("Server offline"),
-            ),
-            patch("requests.post") as mock_post,
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
-            # No chat completion requests should be made if server is offline
-            mock_post.assert_not_called()
+        assert transport.captured_posts == []
 
         # Contract assertions for offline recommendation
         assert len(team_rec.all_cards) == 6
@@ -450,7 +468,7 @@ class TestQwenTeamBuilderBlackBox:
 
         # Verify all cards receive leader skill coverage
         for card in team_rec.all_cards:
-            is_covered, boost, _ = card.is_covered_by_leader(team_rec.leader)
+            is_covered, boost, _ = is_covered_by_leader(card, team_rec.leader)
             assert is_covered is True
             assert boost >= 150.0
 
@@ -467,31 +485,24 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies zero-crash fallback when Qwen call times out (>75s)."""
 
-        def mock_timeout_post(*_args: Any, **_kwargs: Any) -> MagicMock:
+        def handle_timeout_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
             raise requests.exceptions.Timeout("Ollama inference timed out after 75.0s")
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_timeout_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_timeout_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         # Verified graceful degradation
         assert len(team_rec.all_cards) == 6
@@ -507,39 +518,31 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies deterministic fallback to Candidate #1 when Qwen returns unparseable or non-JSON chatter."""
 
-        def mock_malformed_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
-            mock_resp.json.return_value = {
-                "message": {
-                    "content": "Mi dispiace, non posso fornire una risposta strutturata in questo momento."
-                }
-            }
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_malformed_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
+                    "message": {
+                        "content": "Mi dispiace, non posso fornire una risposta strutturata in questo momento."
+                    }
+                },
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_malformed_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_malformed_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -554,44 +557,36 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies zero-crash fallback when Qwen outputs null as selected_card_id."""
 
-        def mock_null_id_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
-            mock_resp.json.return_value = {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "selected_card_id": None,
-                            "reasoning": "Nessuna unita soddisfa pienamente i requisiti.",
-                        }
-                    )
-                }
-            }
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_null_id_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "selected_card_id": None,
+                                "reasoning": "Nessuna unita soddisfa pienamente i requisiti.",
+                            }
+                        )
+                    }
+                },
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_null_id_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_null_id_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -606,35 +601,24 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies zero-crash fallback when Qwen returns an empty JSON object '{}'."""
 
-        def mock_empty_json_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
-            mock_resp.json.return_value = {"message": {"content": "{}"}}
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_empty_json_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(status_code=200, _json={"message": {"content": "{}"}})
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_empty_json_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_empty_json_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -649,44 +633,36 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies graceful degradation when Qwen hallucinates a card ID outside the pre-filtered shortlist."""
 
-        def mock_hallucinated_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
-            mock_resp.json.return_value = {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "selected_card_id": 999999,
-                            "reasoning": "Unita leggendaria inventata per vincere facilmente.",
-                        }
-                    )
-                }
-            }
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_hallucinated_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "selected_card_id": 999999,
+                                "reasoning": "Unita leggendaria inventata per vincere facilmente.",
+                            }
+                        )
+                    }
+                },
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_hallucinated_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_hallucinated_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -701,36 +677,24 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies zero-crash degradation when the LLM server returns an HTTP 500 error."""
 
-        def mock_500_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 500
-            mock_resp.text = "Internal Server Error"
-            http_err = requests.exceptions.HTTPError(response=mock_resp)
-            mock_resp.raise_for_status.side_effect = http_err
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_500_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(status_code=500, text="Internal Server Error")
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_500_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_500_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -745,36 +709,26 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies zero-crash fallback when LLM server returns HTTP 404 (model not found)."""
 
-        def mock_404_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 404
-            mock_resp.text = '{"error": "model \'qwen3.5:4b\' not found"}'
-            http_err = requests.exceptions.HTTPError(response=mock_resp)
-            mock_resp.raise_for_status.side_effect = http_err
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_404_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(
+                status_code=404, text='{"error": "model \'qwen3.5:4b\' not found"}'
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_404_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_404_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -789,14 +743,9 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies compatibility with OpenAI endpoint schema: choices[0].message.content."""
 
-        def mock_openai_post(_url: str, *_args: Any, **kwargs: Any) -> MagicMock:
-            payload = kwargs.get("json", {})
+        def handle_openai_post(_url: str, payload: dict[str, Any]) -> FakeHTTPResponse:
             messages = payload.get("messages", [])
             last_content = messages[-1].get("content", "") if messages else ""
-
-            mock_response = MagicMock(spec=requests.Response)
-            mock_response.status_code = 200
-            mock_response.raise_for_status.return_value = None
 
             if "TOP 5 CANDIDATES" in last_content:
                 candidate_ids = [
@@ -817,9 +766,10 @@ class TestQwenTeamBuilderBlackBox:
                         }
                     ]
                 }
-                mock_response.json.return_value = openai_payload
-            else:
-                mock_response.json.return_value = {
+                return FakeHTTPResponse(status_code=200, _json=openai_payload)
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
                     "choices": [
                         {
                             "message": {
@@ -827,13 +777,8 @@ class TestQwenTeamBuilderBlackBox:
                             }
                         }
                     ]
-                }
-            return mock_response
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+                },
+            )
 
         # Non-Ollama base_url triggers OpenAI-compatible path
         ai_config = AIConfig(
@@ -841,18 +786,16 @@ class TestQwenTeamBuilderBlackBox:
             base_url="http://localhost:8000/v1",
             model_name="qwen-openai-compat",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_openai_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_openai_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len(team_rec.floaters) == 3
@@ -867,14 +810,10 @@ class TestQwenTeamBuilderBlackBox:
         """Verifies ingestion resilience when Qwen outputs card ID as string instead of int."""
         chosen_id: int | None = None
 
-        def mock_string_id_post(*_args: Any, **kwargs: Any) -> MagicMock:
+        def handle_string_id_post(_url: str, payload: dict[str, Any]) -> FakeHTTPResponse:
             nonlocal chosen_id
-            payload = kwargs.get("json", {})
             messages = payload.get("messages", [])
             last_message_content = messages[-1].get("content", "") if messages else ""
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
             if "TOP 5 CANDIDATES" in last_message_content:
                 candidate_ids = [
                     int(cid) for cid in re.findall(r'"card_id":\s*(\d+)', last_message_content)
@@ -884,42 +823,38 @@ class TestQwenTeamBuilderBlackBox:
                     if len(candidate_ids) > 1
                     else (candidate_ids[0] if candidate_ids else 10011)
                 )
-                mock_resp.json.return_value = {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "selected_card_id": str(chosen_id),
-                                "reasoning": "Selezionato candidato tramite ID in formato stringa.",
-                            }
-                        )
-                    }
-                }
-            else:
-                mock_resp.json.return_value = {"message": {"content": "Piano rotazioni sintetico."}}
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+                return FakeHTTPResponse(
+                    status_code=200,
+                    _json={
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "selected_card_id": str(chosen_id),
+                                    "reasoning": "Selezionato candidato tramite ID in formato stringa.",
+                                }
+                            )
+                        }
+                    },
+                )
+            return FakeHTTPResponse(
+                status_code=200, _json={"message": {"content": "Piano rotazioni sintetico."}}
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_string_id_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_string_id_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert chosen_id is not None
         assert chosen_id in {c.id for c in team_rec.all_cards}
@@ -934,45 +869,36 @@ class TestQwenTeamBuilderBlackBox:
     ) -> None:
         """Verifies rejection and graceful fallback when Qwen selects a card already locked on the team."""
 
-        def mock_dup_post(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            mock_resp.raise_for_status.return_value = None
-            # Return Orange Piccolo (10012) who is already the team leader
-            mock_resp.json.return_value = {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "selected_card_id": 10012,
-                            "reasoning": "Tentativo di clonare il leader già presente nel team.",
-                        }
-                    )
-                }
-            }
-            return mock_resp
-
-        def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-            mock_resp = MagicMock(spec=requests.Response)
-            mock_resp.status_code = 200
-            return mock_resp
+        def handle_dup_post(_url: str, _payload: dict[str, Any]) -> FakeHTTPResponse:
+            return FakeHTTPResponse(
+                status_code=200,
+                _json={
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "selected_card_id": 10012,
+                                "reasoning": "Tentativo di clonare il leader già presente nel team.",
+                            }
+                        )
+                    }
+                },
+            )
 
         ai_config = AIConfig(
             enabled=True,
             base_url="http://localhost:11434/v1",
             model_name="qwen3.5:4b",
         )
-        ai_client = DokkanAIClient(config=ai_config)
+        ai_client = DokkanAIClient(
+            config=ai_config, transport=FakeHTTPTransport(post_handler=handle_dup_post)
+        )
 
-        with (
-            patch("requests.post", side_effect=mock_dup_post),
-            patch("requests.get", side_effect=mock_online_get),
-        ):
-            team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-            team_rec, _shortlist = team_builder.select_best_team_for_boss(
-                candidate_pool=sample_user_box_cards,
-                boss_stage=red_zone_two_phase_boss,
-                use_ai_advisor=True,
-            )
+        team_builder = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+        team_rec, _shortlist = team_builder.select_best_team_for_boss(
+            candidate_pool=sample_user_box_cards,
+            boss_stage=red_zone_two_phase_boss,
+            use_ai_advisor=True,
+        )
 
         assert len(team_rec.all_cards) == 6
         assert len({c.id for c in team_rec.all_cards}) == 6
@@ -1070,7 +996,7 @@ class TestQwenTeamBuilderBlackBox:
 
         # Leader coverage holds for all cards
         for card in team_rec.all_cards:
-            is_covered, boost, _ = card.is_covered_by_leader(team_rec.leader)
+            is_covered, boost, _ = is_covered_by_leader(card, team_rec.leader)
             assert is_covered is True
             assert boost >= 150.0
 
@@ -1100,7 +1026,7 @@ class TestQwenTeamBuilderBlackBox:
         assert len(ps_team.all_cards) == 6
         assert len(ps_team.floaters) == 3
         for card in ps_team.all_cards:
-            covered, boost, _ = card.is_covered_by_leader(ps_team.leader)
+            covered, boost, _ = is_covered_by_leader(card, ps_team.leader)
             assert covered is True, f"Card {card.name} not covered by Pure Saiyans lead"
             assert boost >= 150.0
 
@@ -1117,7 +1043,7 @@ class TestQwenTeamBuilderBlackBox:
         assert len(mb_team.all_cards) == 6
         assert len(mb_team.floaters) == 3
         for card in mb_team.all_cards:
-            covered, boost, _ = card.is_covered_by_leader(mb_team.leader)
+            covered, boost, _ = is_covered_by_leader(card, mb_team.leader)
             assert covered is True, f"Card {card.name} not covered by Movie Bosses lead"
             assert boost >= 150.0
 
@@ -1134,7 +1060,7 @@ class TestQwenTeamBuilderBlackBox:
         assert len(sh_team.all_cards) == 6
         assert len(sh_team.floaters) == 3
         for card in sh_team.all_cards:
-            covered, boost, _ = card.is_covered_by_leader(sh_team.leader)
+            covered, boost, _ = is_covered_by_leader(card, sh_team.leader)
             assert covered is True, f"Card {card.name} not covered by Super Heroes lead"
             assert boost >= 150.0
 
@@ -1160,73 +1086,61 @@ class TestQwenTeamBuilderBlackBox:
             captured_candidates: list[int] = []
             chosen_candidate_id: int | None = None
 
-            def mock_archetype_post(
-                _url: str,
-                *_args: Any,
-                arch_name: str = archetype_name,
-                **kwargs: Any,
-            ) -> MagicMock:
+            def handle_archetype_post(
+                _url: str, payload: dict[str, Any], arch_name: str = archetype_name
+            ) -> FakeHTTPResponse:
                 nonlocal chosen_candidate_id, captured_candidates
-                payload = kwargs.get("json", {})
                 messages = payload.get("messages", [])
                 last_content = messages[-1].get("content", "") if messages else ""
-
-                mock_response = MagicMock(spec=requests.Response)
-                mock_response.status_code = 200
-                mock_response.raise_for_status.return_value = None
 
                 if "TOP 5 CANDIDATES" in last_content:
                     candidate_ids = [
                         int(cid) for cid in re.findall(r'"card_id":\s*(\d+)', last_content)
                     ]
                     captured_candidates = candidate_ids
-                    # Pick candidate #2 if available, else #1
                     chosen_candidate_id = (
                         candidate_ids[1] if len(candidate_ids) > 1 else candidate_ids[0]
                     )
-                    mock_response.json.return_value = {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "selected_card_id": chosen_candidate_id,
-                                    "reasoning": f"Consiglio per archetipo {arch_name}.",
-                                }
-                            )
-                        }
-                    }
-                else:
-                    mock_response.json.return_value = {
+                    return FakeHTTPResponse(
+                        status_code=200,
+                        _json={
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "selected_card_id": chosen_candidate_id,
+                                        "reasoning": f"Consiglio per archetipo {arch_name}.",
+                                    }
+                                )
+                            }
+                        },
+                    )
+                return FakeHTTPResponse(
+                    status_code=200,
+                    _json={
                         "message": {
                             "content": f"- Rotazione A: Focus difensivo per {arch_name}\n- Rotazione B: Danni"
                         }
-                    }
-                return mock_response
-
-            def mock_online_get(*_args: Any, **_kwargs: Any) -> MagicMock:
-                mock_resp = MagicMock(spec=requests.Response)
-                mock_resp.status_code = 200
-                return mock_resp
+                    },
+                )
 
             ai_config = AIConfig(
                 enabled=True,
                 base_url="http://localhost:11434/v1",
                 model_name="qwen3.5:4b",
             )
-            ai_client = DokkanAIClient(config=ai_config)
+            ai_client = DokkanAIClient(
+                config=ai_config, transport=FakeHTTPTransport(post_handler=handle_archetype_post)
+            )
 
             forced_lead = next(c for c in sample_user_box_cards if c.id == leader_id)
 
-            with (
-                patch("requests.post", side_effect=mock_archetype_post),
-                patch("requests.get", side_effect=mock_online_get),
-            ):
-                tb = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
-                team_rec, _ = tb.select_best_team_for_boss(
-                    candidate_pool=sample_user_box_cards,
-                    boss_stage=red_zone_two_phase_boss,
-                    forced_leader=forced_lead,
-                    use_ai_advisor=True,
-                )
+            tb = TeamBuilder(dokkandb=fake_dokkandb, ai_client=ai_client)
+            team_rec, _ = tb.select_best_team_for_boss(
+                candidate_pool=sample_user_box_cards,
+                boss_stage=red_zone_two_phase_boss,
+                forced_leader=forced_lead,
+                use_ai_advisor=True,
+            )
 
             # Contract verifications for this archetype
             assert len(captured_candidates) >= 2, (
@@ -1242,7 +1156,7 @@ class TestQwenTeamBuilderBlackBox:
             assert team_rec.rotation_b.slot1 is not None
 
             for member in team_rec.all_cards:
-                covered, boost, _ = member.is_covered_by_leader(team_rec.leader)
+                covered, boost, _ = is_covered_by_leader(member, team_rec.leader)
                 assert covered is True, (
                     f"Member {member.name} must be covered by {archetype_name} leader"
                 )
