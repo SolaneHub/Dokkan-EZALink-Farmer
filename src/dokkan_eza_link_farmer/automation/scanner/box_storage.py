@@ -63,26 +63,105 @@ def sync_box_cache(source_path: str, target_path: str | None = None) -> None:
                 logger.debug("Failed to sync box from %s to %s: %s", source_path, dest_real, exc)
 
 
+def _normalize_legacy_box_payload(data: Any, box_path: str) -> tuple[dict[str, Any], int | str]:
+    """Normalizes a legacy (v1/v2 or unversioned) box payload to schema_version == 3."""
+    if isinstance(data, list):
+        old_ver: int | str = 0
+        raw_cards = data
+        meta: dict[str, Any] = {}
+    elif isinstance(data, dict):
+        raw_ver = data.get("schema_version")
+        if raw_ver is not None and not isinstance(raw_ver, int):
+            raise ValueError(
+                f"Corrupted box schema in {box_path}: invalid schema_version {raw_ver!r}"
+            )
+        if raw_ver is not None and raw_ver > 3:
+            raise ValueError(
+                f"Unsupported future box schema in {box_path}: schema_version={raw_ver} > 3"
+            )
+        old_ver = raw_ver if raw_ver is not None else 0
+        raw_cards = data.get("cards") if "cards" in data else data.get("units")
+        if not isinstance(raw_cards, list):
+            raise TypeError(f"Corrupted box file {box_path}: missing 'cards' list.")
+        meta = data
+    else:
+        raise TypeError(
+            f"Corrupted box file {box_path}: expected JSON object or list, got {type(data).__name__}."
+        )
+
+    migrated_cards: list[dict[str, Any]] = []
+    for item in raw_cards:
+        if not isinstance(item, dict) or "id" not in item:
+            continue
+        card = dict(item)
+        cid = int(card["id"])
+        card["id"] = cid
+        card.setdefault("subname", "")
+        card.setdefault("is_rainbow", bool(card.get("rainbow", False)))
+        card.setdefault("potential_percent", int(card.get("hidden_potential", 0) or 0))
+        card.setdefault("is_eza", bool(card.get("has_eza", False)))
+        card.setdefault("leader_skill", "")
+        card.setdefault("super_attack", "")
+        card.setdefault("categories", [])
+        card.setdefault("canonical_id", get_canonical_card_id(cid))
+        card.setdefault("is_art_variant", is_art_variant(cid))
+        migrated_cards.append(card)
+
+    total_instances = sum(int(c.get("copies", 1) or 1) for c in migrated_cards)
+    payload: dict[str, Any] = {
+        "schema_version": 3,
+        "updated_at": meta.get("updated_at") or datetime.now(UTC).isoformat(),
+        "total_cards": meta.get("total_cards", total_instances),
+        "unique_cards": len(migrated_cards),
+        "cards": migrated_cards,
+    }
+    return payload, old_ver
+
+
+def load_and_migrate_box(output_file: str | None = None) -> dict[str, Any]:
+    """Loads a box JSON file, migrating legacy schemas (< 3) to schema_version == 3 with backup.
+
+    Raises ValueError/OSError if the file is unreadable or corrupted.
+    """
+    target_path = resolve_box_path(output_file)
+    with open(target_path, encoding="utf-8") as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Corrupted JSON in box file {target_path}: {exc}") from exc
+
+    if isinstance(data, dict) and data.get("schema_version") == 3:
+        if not isinstance(data.get("cards"), list):
+            raise ValueError(f"Corrupted box file {target_path}: 'cards' must be a list.")
+        return data
+
+    payload, old_ver = _normalize_legacy_box_payload(data, target_path)
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    backup_path = f"{target_path}.v{old_ver}.{timestamp}.bak"
+    shutil.copy2(target_path, backup_path)
+    logger.info(
+        "Migrated box %s from schema v%s to v3 (backup saved to %s, %d cards).",
+        target_path,
+        old_ver,
+        backup_path,
+        len(payload["cards"]),
+    )
+    with open(target_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    sync_box_cache(target_path)
+    return payload
+
+
 def load_existing_box(output_file: str | None = None) -> dict[int, dict[str, Any]]:
-    """Loads previously scanned cards (schema_version == 3) so scans are resumable."""
+    """Loads previously scanned cards (migrating legacy schemas to v3) so scans are resumable."""
     target_path = resolve_box_path(output_file)
     cards: dict[int, dict[str, Any]] = {}
     if os.path.exists(target_path):
-        try:
-            with open(target_path, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict) or data.get("schema_version") != 3:
-                logger.warning(
-                    "Ignoring box file %s: expected schema_version == 3",
-                    target_path,
-                )
-                return cards
-            for item in data.get("cards", []):
-                if isinstance(item, dict) and "id" in item:
-                    cards[int(item["id"])] = item
-            logger.info("Loaded %d existing cards from %s", len(cards), target_path)
-        except Exception as exc:
-            logger.warning("Could not load existing box from %s: %s", target_path, exc)
+        data = load_and_migrate_box(target_path)
+        for item in data.get("cards", []):
+            if isinstance(item, dict) and "id" in item:
+                cards[int(item["id"])] = item
+        logger.info("Loaded %d existing cards from %s", len(cards), target_path)
     return cards
 
 
@@ -164,6 +243,7 @@ def save_box(
 
 __all__ = [
     "CANONICAL_BOX_PATH",
+    "load_and_migrate_box",
     "load_existing_box",
     "resolve_box_path",
     "save_box",

@@ -846,6 +846,24 @@ class DokkanDBClient:
             or []
         )
 
+    def resolve_category_ids(self, category_names: list[str], region: str = "glb") -> set[int]:
+        """Resolves category names (case-insensitive) to DokkanDB category IDs."""
+        if not category_names:
+            return set()
+        targets = {name.strip().lower() for name in category_names if name and name.strip()}
+        if not targets:
+            return set()
+        resolved: set[int] = set()
+        for cat in self.get_categories(region=region):
+            cname = str(cat.get("name") or "").strip().lower()
+            cid = cat.get("id")
+            if cname in targets and cid is not None:
+                from contextlib import suppress
+
+                with suppress(TypeError, ValueError):
+                    resolved.add(int(cid))
+        return resolved
+
     def get_links(self, region: str = "glb", force_refresh: bool = False) -> list[dict[str, Any]]:
         """Retrieves all link skills from DokkanDB."""
         return (
@@ -1037,8 +1055,76 @@ class DokkanDBClient:
                 pass
         return []
 
+    def get_playable_catalog(
+        self,
+        category_ids: list[int] | set[int] | None = None,
+        max_age_hours: float = 24.0,
+        region: str = "glb",
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Returns a cache-first index of playable final-form UR/LR cards from DokkanDB."""
+        cache_path = os.path.join(self.cache_dir, "catalog_index.json")
+        index: list[dict[str, Any]] | None = None
+
+        if not force_refresh and os.path.exists(cache_path):
+            try:
+                age_seconds = time.time() - os.path.getmtime(cache_path)
+                if age_seconds < max_age_hours * 3600.0:
+                    with open(cache_path, encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, list) and loaded:
+                            index = loaded
+            except Exception as e:
+                logger.warning(f"Failed reading catalog_index.json: {e}")
+
+        if index is None:
+            raw_catalog = self.get_cards_catalog(region=region, force_refresh=force_refresh)
+            index = []
+            for raw in raw_catalog:
+                try:
+                    card_id = int(raw.get("id") or raw.get("card_id") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if card_id <= 0 or (4_000_000 <= card_id < 5_000_000):
+                    continue
+
+                rarity_val = str(raw.get("rarity") or "").strip().upper()
+                if rarity_val not in {"UR", "LR", "4", "5"}:
+                    continue
+
+                if not raw.get("name"):
+                    continue
+
+                index.append(raw)
+
+            if index:
+                self._write_cache_file(cache_path, index)
+
+        if not category_ids:
+            return index
+
+        target_cats = {int(c) for c in category_ids}
+        filtered: list[dict[str, Any]] = []
+        for raw in index:
+            raw_cats = raw.get("categories") or raw.get("category_ids") or []
+            card_cat_ids: set[int] = set()
+            for c in raw_cats:
+                if isinstance(c, dict):
+                    cid = c.get("id")
+                    if cid is not None:
+                        card_cat_ids.add(int(cid))
+                elif isinstance(c, (int, str)) and str(c).isdigit():
+                    card_cat_ids.add(int(c))
+            if card_cat_ids & target_cats:
+                filtered.append(raw)
+        return filtered
+
     def get_card(
-        self, card_id: int, region: str = "glb", force_refresh: bool = False
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
     ) -> dict[str, Any] | None:
         """Retrieves detailed card data (passives, supers, links, categories) by ID/code."""
         cards_dir = os.path.join(self.cache_dir, "cards")
@@ -1048,11 +1134,14 @@ class DokkanDBClient:
         if not force_refresh and os.path.exists(cache_file):
             try:
                 mtime = os.path.getmtime(cache_file)
-                if (time.time() - mtime) < self.cache_ttl_seconds:
+                if cache_only or (time.time() - mtime) < self.cache_ttl_seconds:
                     with open(cache_file, encoding="utf-8") as f:
                         return json.load(f)
             except Exception as e:
                 logger.warning(f"Failed reading cached card {card_id}: {e}")
+
+        if cache_only:
+            return None
 
         url = f"{self._get_api_url('card', region=region)}?code={card_id}"
         for attempt in range(4):
@@ -1093,6 +1182,158 @@ class DokkanDBClient:
             with open(cache_file, encoding="utf-8") as f:
                 return json.load(f)
         return None
+
+    def _fetch_json_with_cache(
+        self,
+        cache_file: str,
+        url: str,
+        *,
+        force_refresh: bool = False,
+        unwrap_list: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        """Fetch JSON from DokkanDB with disk cache and 429 retry."""
+        if not force_refresh and os.path.exists(cache_file):
+            try:
+                mtime = os.path.getmtime(cache_file)
+                if cache_only or (time.time() - mtime) < self.cache_ttl_seconds:
+                    with open(cache_file, encoding="utf-8") as f:
+                        return json.load(f)
+            except Exception as e:
+                logger.warning(f"Failed reading cache {cache_file}: {e}")
+
+        if cache_only:
+            return None
+
+        for attempt in range(4):
+            try:
+                resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
+                if resp.status_code == 429:
+                    retry_after_str = resp.headers.get("Retry-After")
+                    backoff = (
+                        float(retry_after_str.strip())
+                        if retry_after_str and retry_after_str.strip().isdigit()
+                        else 1.5 * (attempt + 1)
+                    )
+                    if attempt < 3:
+                        time.sleep(backoff)
+                        continue
+                    break
+                resp.raise_for_status()
+                data = resp.json()
+                result: dict[str, Any] | None
+                if unwrap_list:
+                    result = (
+                        data[0]
+                        if isinstance(data, list) and data
+                        else (data if isinstance(data, dict) else None)
+                    )
+                else:
+                    result = data if isinstance(data, dict) else None
+            except Exception:
+                if attempt == 3:
+                    logger.exception(f"Error fetching {url} from DokkanDB")
+                time.sleep(0.5)
+            else:
+                if result is not None:
+                    os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+                    with open(cache_file, "w", encoding="utf-8") as f:
+                        json.dump(result, f, ensure_ascii=False, indent=2)
+                return result
+
+        if os.path.exists(cache_file):
+            with open(cache_file, encoding="utf-8") as f:
+                return json.load(f)
+        return None
+
+    def get_card_stats_with_hp(
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        """Retrieves base and EZA stats (HP/ATK/DEF) for a card."""
+        cards_dir = os.path.join(self.cache_dir, "cards")
+        cache_file = os.path.join(cards_dir, f"card_stats_{card_id}_{region.lower()}.json")
+        url = f"{self._get_api_url('card-stats-with-hp', region=region)}?p_card_id={card_id}"
+        return self._fetch_json_with_cache(
+            cache_file,
+            url,
+            force_refresh=force_refresh,
+            unwrap_list=True,
+            cache_only=cache_only,
+        )
+
+    def get_card_calculator_passive(
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[str, Any] | None:
+        """Retrieves structured calculator passive rows for a card."""
+        cards_dir = os.path.join(self.cache_dir, "cards")
+        cache_file = os.path.join(cards_dir, f"card_calc_passive_{card_id}_{region.lower()}.json")
+        url = f"{self._get_api_url('card-calculator-passive', region=region)}?code={card_id}"
+        return self._fetch_json_with_cache(
+            cache_file,
+            url,
+            force_refresh=force_refresh,
+            unwrap_list=False,
+            cache_only=cache_only,
+        )
+
+    def get_link_skills_lv10(
+        self,
+        link_ids: list[int],
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
+    ) -> dict[int, dict[str, Any]]:
+        """Retrieves Link Skill Lv.10 efficacies, caching all links in a single global file."""
+        clean_ids = sorted({int(lid) for lid in link_ids if int(lid) > 0})
+        if not clean_ids:
+            return {}
+
+        cache_file = os.path.join(self.cache_dir, f"link_skills_lv10_{region.lower()}.json")
+        cached: dict[str, dict[str, Any]] = {}
+        if os.path.exists(cache_file):
+            try:
+                with open(cache_file, encoding="utf-8") as f:
+                    raw = json.load(f)
+                    if isinstance(raw, dict):
+                        cached = raw
+            except Exception as e:
+                logger.warning(f"Failed reading link skills cache: {e}")
+
+        if cache_only:
+            return {int(lid): cached[str(lid)] for lid in clean_ids if str(lid) in cached}
+
+        missing = [lid for lid in clean_ids if force_refresh or str(lid) not in cached]
+        if missing:
+            updated = False
+            for i in range(0, len(missing), 100):
+                batch = missing[i : i + 100]
+                ids_param = ",".join(str(x) for x in batch)
+                url = f"{self._get_api_url('link-skills-with-efficacies', region=region)}?ids={ids_param}"
+                try:
+                    resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
+                    resp.raise_for_status()
+                    items = resp.json()
+                    if isinstance(items, list):
+                        for item in items:
+                            if isinstance(item, dict) and "id" in item:
+                                cached[str(item["id"])] = item
+                                updated = True
+                except Exception:
+                    logger.exception(f"Error fetching link skills batch {ids_param}")
+            if updated:
+                os.makedirs(self.cache_dir, exist_ok=True)
+                with open(cache_file, "w", encoding="utf-8") as f:
+                    json.dump(cached, f, ensure_ascii=False, indent=2)
+
+        return {lid: cached[str(lid)] for lid in clean_ids if str(lid) in cached}
 
     def search_cards(
         self, query: str, region: str = "glb", limit: int = 20

@@ -427,9 +427,13 @@ class FakeDokkanDBClient(DokkanDBClient):
         return copy.deepcopy(self.catalog)
 
     def get_card(
-        self, card_id: int, region: str = "glb", force_refresh: bool = False
+        self,
+        card_id: int,
+        region: str = "glb",
+        force_refresh: bool = False,
+        cache_only: bool = False,
     ) -> dict[str, Any] | None:
-        _ = (region, force_refresh)
+        _ = (region, force_refresh, cache_only)
         self.calls_log.append(f"get_card_{card_id}")
         card = next((c for c in self.catalog if c.get("id") == card_id), None)
         return copy.deepcopy(card) if card else None
