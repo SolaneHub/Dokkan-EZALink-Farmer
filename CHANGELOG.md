@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.8.0] - 2026-12-06
+
+### Architecture & Storage Refactoring
+- **5-Layer Isolation & AST Invariants (`ARCHITECTURE.md`, `core.system_tools`, `integrations/`, `ai/`, `tests/ci/test_architectural_invariants.py`)**: moved `sanitize_process_env` to `core.system_tools`, decoupled `DokkanDBClient` from `ai.syncer`/`Vision` and `ai/__init__.py` from `BoxScannerTask`, and expanded AST boundary checks across `ai/`, `integrations/`, `core/`, and `ui/`.
+- **Single Schema v3 Box Storage (`automation.scanner.box_storage`, `ai.syncer`, `ai.team_builder`, `ai.endgame.runner`, `ui/`, `assets/locales/`)**: removed legacy `config/box.json` fallbacks and pre-v3 migration helpers in favor of strict schema v3 `load_user_box_data` and atomic `save_box` writes.
+
+### Performance, AI Streamlining & Verification Matrix
+- **Dataclass Slots & LLM Advisor Cleanup (`ai.boss_models`, `ai.card_models`, `ai.solver*`, `ai.client`, `ai.llm_advisor`, `settings.yaml`)**: enabled `@dataclass(slots=True)` on core AI/solver models and streamlined `DokkanAIClient` and `llm_advisor` payload/parsing helpers.
+- **Vision Benchmark & Soak Fuzzers (`tools/bench_vision.py`, `tools/run_matrix.py`, `tests/`)**: added standalone `Vision`/`StateDetector` latency benchmark to the `pr` tier, wired solver/DokkanDB fuzzers into the `soak` tier, and aligned AI, automation, and UI test suites.
+
 ## [v2.7.0] - 2026-12-06
 
 ### Added & Improved
