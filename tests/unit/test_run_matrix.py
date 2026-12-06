@@ -44,9 +44,13 @@ def test_tier_step_hierarchy_and_commands() -> None:
     soak_steps = get_steps_for_tier("soak")
 
     assert len(fast_steps) == 4
-    assert len(pr_steps) == 6
-    assert len(release_steps) == 8
-    assert len(soak_steps) == 1
+    assert len(pr_steps) == 7
+    assert len(release_steps) == 9
+    assert len(soak_steps) == 3
+
+    soak_commands = [" ".join(step.command) for step in soak_steps]
+    assert any("tools/fuzz_team_solver.py" in cmd for cmd in soak_commands)
+    assert any("tools/fuzz_dokkandb_offline.py" in cmd for cmd in soak_commands)
 
     for step in release_steps:
         assert "npx" not in step.command

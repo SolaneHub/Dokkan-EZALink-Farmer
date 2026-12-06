@@ -90,6 +90,11 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
+        "Vision Benchmark",
+        resolve_tool_command("python", "tools/bench_vision.py"),
+        env_overrides=_THREAD_GUARDS,
+    ),
+    MatrixStep(
         "Packaging Smoke Check",
         resolve_tool_command("python", "build_exe.py", "--help"),
     ),
@@ -112,6 +117,18 @@ _SOAK_STEPS: list[MatrixStep] = [
     MatrixStep(
         "Full & Fuzz/Soak Tests",
         resolve_tool_command("pytest", "-o", "addopts=", "-v"),
+        env_overrides=_THREAD_GUARDS,
+    ),
+    MatrixStep(
+        "Team Solver Fuzzer",
+        resolve_tool_command("python", "tools/fuzz_team_solver.py", "--runs", "50", "--seed", "42"),
+        env_overrides=_THREAD_GUARDS,
+    ),
+    MatrixStep(
+        "DokkanDB Offline Fuzzer",
+        resolve_tool_command(
+            "python", "tools/fuzz_dokkandb_offline.py", "--runs", "50", "--seed", "42"
+        ),
         env_overrides=_THREAD_GUARDS,
     ),
 ]

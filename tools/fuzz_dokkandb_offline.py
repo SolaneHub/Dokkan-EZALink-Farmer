@@ -244,8 +244,10 @@ def run_fuzz_cycle(
                 res = client.get_stage_boss_info(501, 1, force_refresh=True)
                 assert res is None or isinstance(res, dict)
             elif endpoint_to_test == "enrich_card":
+                from dokkan_eza_link_farmer.ai.syncer import enrich_card_data
+
                 dummy_card: dict[str, Any] = {"id": 1001, "name": "Test"}
-                res = client.enrich_card(dummy_card)
+                res = enrich_card_data(client, dummy_card)
                 assert isinstance(res, dict)
                 assert "id" in res
             elif endpoint_to_test == "build_dokkan_card":
