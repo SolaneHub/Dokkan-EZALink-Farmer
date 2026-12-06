@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.7.0] - 2026-12-06
+
+### Added & Improved
+- **Structured 55%/LL10 Stats Engine & Solver Refinements (`ai.stats_engine`, `ai.skill_parser`, `ai.solver*`, `ai.synergy`, `ai.syncer`)**: deterministic 55% Hidden Potential / Link Lv.10 defense profile evaluation, post-attack DR and multi-turn entrance animation DR parsing, top-K leader rotation reranking, unconditional guard/floater survivability, and transformation ID parsing.
+- **Lazy Catalog Pool, OwnershipStore & Redesigned Briefing UI (`ai.ownership_store`, `ai.team_builder`, `ui.briefing`, `ui.wizards`)**: persistent `~/.dokkan-farmer/ownership.json` store, lazy catalog pool hydration without mandatory box scan, interactive ownership management menu, and redesigned Rich team briefing tables with clickable IDs and kit badges.
+- **DokkanDB Endpoints & Automatic Legacy Box v3 Migration (`integrations.dokkandb_client`, `automation.scanner.box_storage`)**: cached playable catalog, category ID resolution, HiPo stats, calculator passive, and Lv.10 link skill endpoints; automatic backup-and-migrate (`load_and_migrate_box`) for legacy box schemas (< v3).
+- **Expanded Regression Coverage (`tests/`)**: unit and regression suites for `stats_engine`, `OwnershipStore`/lazy box flow, legacy box migration, solver/parser edge cases, and Rich UI briefings.
+
 ## [v2.6.0] - 2026-12-06
 
 ### Python 3.12+ Runtime & Code Modernization
