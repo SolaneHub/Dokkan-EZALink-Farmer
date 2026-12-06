@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 
-@dataclass
+@dataclass(slots=True)
 class ConstraintSolverResult:
     """Outcome of algorithmic constraint solving: optimal 6-card team and runner-up shortlist."""
 

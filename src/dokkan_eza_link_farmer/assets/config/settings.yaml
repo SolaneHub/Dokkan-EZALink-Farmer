@@ -2,7 +2,6 @@ schema_version: 3
 ai:
   api_key: ollama
   base_url: http://localhost:11434/v1
-  confidence_threshold: 0.72
   enabled: false
   keep_alive: 30s
   max_attempts: 10

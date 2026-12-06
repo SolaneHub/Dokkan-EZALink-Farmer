@@ -52,7 +52,7 @@ def snap_potential_percentage(raw_pct: Any) -> int:
     return min(CANONICAL_POTENTIAL_PERCENTAGES, key=lambda p: abs(p - clamped))
 
 
-@dataclass
+@dataclass(slots=True)
 class TeamConditionalBuff:
     """Defensive buff conditionally activated by team composition or turn allies."""
 
@@ -146,7 +146,7 @@ def team_buffs_from_parsed(items: tuple[ParsedTeamBuff, ...]) -> list[TeamCondit
     ]
 
 
-@dataclass
+@dataclass(slots=True)
 class PassiveTags:
     """Tactical tags extracted from passive skill description."""
 
@@ -395,7 +395,7 @@ def passive_tags_from_snapshot(snap: ParsedPassiveSnapshot) -> PassiveTags:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class SATags:
     """Tactical tags extracted from Super Attack description."""
 
@@ -439,7 +439,7 @@ def sa_tags_from_parsed(sa: ParsedSATags) -> SATags:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class LeaderSkillSpec:
     """Structured representation of Leader Skill for algorithmic O(1) set operations."""
 
@@ -526,7 +526,7 @@ def leader_spec_from_parsed(parsed: ParsedLeaderSpec) -> LeaderSkillSpec:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class CardForm:
     """Represents an individual character form or in-battle transformation."""
 
@@ -943,7 +943,7 @@ def build_defense_profile(
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class DokkanCard:
     """Structured pure domain representation of a Dokkan Battle character."""
 
@@ -1077,7 +1077,7 @@ class DokkanCard:
         self._profile_initialized = True
 
     def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
+        object.__setattr__(self, name, value)
         if getattr(self, "_profile_initialized", False) and name in (
             "passive_skill",
             "super_attack",
@@ -1089,7 +1089,8 @@ class DokkanCard:
                 self.super_attack or "",
                 self.active_skill_effect or "",
             )
-            super().__setattr__(
+            object.__setattr__(
+                self,
                 "defense_profile",
                 build_defense_profile(
                     snap,
@@ -1552,7 +1553,7 @@ class DokkanCard:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class RotationPair:
     """A pair of cards locked together in main rotation."""
 
@@ -1597,7 +1598,7 @@ class RotationPair:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class TeamRecommendation:
     """Complete team build suggestion with tactical instructions."""
 

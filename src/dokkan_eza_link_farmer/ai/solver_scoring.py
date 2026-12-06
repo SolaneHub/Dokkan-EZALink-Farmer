@@ -42,7 +42,7 @@ MIN_SLOT1_REQUIRED: int = 2
 MIN_LEADER_BOOST_PCT: float = 170.0
 
 
-@dataclass
+@dataclass(slots=True)
 class CandidateEvaluation:
     """Detailed score and tactical rationale for a candidate sub unit."""
 

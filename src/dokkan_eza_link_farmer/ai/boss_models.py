@@ -204,7 +204,7 @@ def infer_boss_categories_from_name(name: str) -> list[str]:
     return sorted(cats)
 
 
-@dataclass
+@dataclass(slots=True)
 class BossMechanic:
     """Boss skill or special mechanic (immunities, damage reduction, buffs)."""
 
@@ -213,7 +213,7 @@ class BossMechanic:
     description: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class BossEnemy:
     """Individual enemy or boss in a phase."""
 
@@ -293,7 +293,7 @@ class BossEnemy:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class BossPhase:
     """Single round / phase in an event stage with telemetry on immunities & lethal mechanics."""
 
@@ -619,7 +619,7 @@ def infer_difficulty_from_stage_id(stage_id: Any) -> int | None:
     return None
 
 
-@dataclass
+@dataclass(slots=True)
 class BossStage:
     """Complete challenge stage telemetry with full BossPhase sequences."""
 
@@ -696,7 +696,7 @@ class BossStage:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class ChallengeStageInfo:
     """Complete stage boss telemetry and mechanics (backward compatible model)."""
 

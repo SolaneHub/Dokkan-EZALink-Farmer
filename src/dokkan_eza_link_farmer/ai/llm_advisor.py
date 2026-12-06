@@ -1,12 +1,14 @@
-"""Ollama AI Advisor and zero-crash deterministic fallback engine.
+"""Optional local LLM Advisor and deterministic fallback engine.
 
-Provides prompt formatting for local LLM inference (DeepSeek-R1 / Qwen),
-<think> tag stripping, structured JSON parsing, and zero-grade deterministic fallback
-to Candidate #1 upon server offline, timeouts (>75s), malformed responses, or hallucinated IDs.
+Provides prompt formatting for local Ollama/OpenAI-compatible inference,
+<think> tag stripping, structured JSON parsing, and zero-crash deterministic
+fallback to Candidate #1 when disabled, offline, timed out, malformed, or
+returning hallucinated IDs.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -23,6 +25,7 @@ from dokkan_eza_link_farmer.ai.card_heuristics import (
 )
 from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
 from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.boss_models import BossStage
@@ -45,19 +48,14 @@ class AIModelFamily(StrEnum):
     @classmethod
     def from_model_name(cls, model_name: str) -> AIModelFamily:
         low = str(model_name or "").lower()
-        if "llama" in low:
-            return cls.LLAMA
-        if "gemma" in low:
-            return cls.GEMMA
-        if "phi" in low:
-            return cls.PHI
-        if "granite" in low:
-            return cls.GRANITE
+        for family in (cls.LLAMA, cls.GEMMA, cls.PHI, cls.GRANITE):
+            if family.value in low:
+                return family
         return cls.QWEN
 
 
 class SupportedAIModel(StrEnum):
-    """Officially supported models for local AI inference (Apple Silicon / 8GB VRAM)."""
+    """Officially supported models for local AI inference."""
 
     LLAMA_3_2_3B = "llama3.2:3b"
     QWEN_2_5_3B = "qwen2.5:3b"
@@ -78,29 +76,26 @@ class SupportedAIModel(StrEnum):
         if not cleaned:
             return cls.LLAMA_3_2_3B.value
         for m in cls:
-            if cleaned == m.value or cleaned == m.value.split(":")[0]:
+            if cleaned in (m.value, m.value.split(":")[0]):
                 return m.value
-        if "llama3.2" in cleaned or "llama" in cleaned:
-            return cls.LLAMA_3_2_3B.value
-        if "qwen2.5" in cleaned or "qwen2" in cleaned:
-            return cls.QWEN_2_5_3B.value
-        if "gemma" in cleaned:
-            return cls.GEMMA_2_2B.value
-        if "phi" in cleaned:
-            return cls.PHI_4_MINI.value
-        if "granite" in cleaned:
-            return cls.GRANITE_4_MICRO_H.value
-        if "qwen3.5:9b" in cleaned or ("qwen3.5" in cleaned and "9b" in cleaned):
+        if "qwen3.5" in cleaned and "9b" in cleaned:
             return cls.QWEN_3_5_9B.value
-        if "qwen3.5" in cleaned or "qwen" in cleaned:
-            return cls.QWEN_3_5_4B.value
-        # Default fallback for unknown strings (e.g. gpt-4o-unknown in tests)
+        aliases: tuple[tuple[str, SupportedAIModel], ...] = (
+            ("llama", cls.LLAMA_3_2_3B),
+            ("qwen2", cls.QWEN_2_5_3B),
+            ("gemma", cls.GEMMA_2_2B),
+            ("phi", cls.PHI_4_MINI),
+            ("granite", cls.GRANITE_4_MICRO_H),
+        )
+        for token, model in aliases:
+            if token in cleaned:
+                return model.value
         return cls.QWEN_3_5_4B.value
 
 
 @dataclass
 class AIConfig:
-    """Settings for local Ollama AI inference engine."""
+    """Settings for the optional local Ollama AI inference engine."""
 
     enabled: bool = False
     provider: str = "ollama"
@@ -111,7 +106,6 @@ class AIConfig:
     temperature: float = 0.6
     timeout_seconds: float = 120.0
     max_attempts: int = 10
-    confidence_threshold: float = 0.72
     num_ctx: int = 8192
     think: bool = False
     keep_alive: str = "30s"
@@ -127,7 +121,6 @@ class AIConfig:
             "temperature": self.temperature,
             "timeout_seconds": self.timeout_seconds,
             "max_attempts": self.max_attempts,
-            "confidence_threshold": self.confidence_threshold,
             "num_ctx": self.num_ctx,
             "think": self.think,
             "keep_alive": self.keep_alive,
@@ -141,13 +134,14 @@ class AIConfig:
         raw_model = str(data.get("model_name") or SupportedAIModel.LLAMA_3_2_3B.value)
         model_name = SupportedAIModel.normalize(raw_model)
         family_raw = data.get("model_family")
-        if family_raw and str(family_raw).lower() in [f.value for f in AIModelFamily]:
+        valid_families = {f.value for f in AIModelFamily}
+        if family_raw and str(family_raw).lower() in valid_families:
             family = AIModelFamily(str(family_raw).lower())
         else:
             family = AIModelFamily.from_model_name(model_name)
 
         raw_url = str(data.get("base_url") or "http://localhost:11434/v1")
-        if raw_url and not raw_url.endswith("/v1") and not raw_url.endswith("/v1/"):
+        if raw_url and not raw_url.endswith(("/v1", "/v1/")):
             base_url = f"{raw_url.rstrip('/')}/v1"
         else:
             base_url = raw_url
@@ -162,7 +156,6 @@ class AIConfig:
             temperature=float(data.get("temperature", 0.6)),
             timeout_seconds=float(data.get("timeout_seconds", 120.0)),
             max_attempts=int(data.get("max_attempts", 10)),
-            confidence_threshold=float(data.get("confidence_threshold", 0.72)),
             num_ctx=int(data.get("num_ctx", 8192)),
             think=bool(data.get("think", False)),
             keep_alive=str(data.get("keep_alive", "30s")),
@@ -201,26 +194,23 @@ class FailureReport:
             phase_index=int(data.get("phase_index", 1)),
             boss_element=int(data.get("boss_element", 0)),
             boss_hp_percent=float(data.get("boss_hp_percent", 100.0)),
-            culprit_card_id=int(data["culprit_card_id"])
-            if data.get("culprit_card_id") is not None
-            else None,
+            culprit_card_id=(
+                int(data["culprit_card_id"]) if data.get("culprit_card_id") is not None else None
+            ),
             classification=str(data.get("classification", "")),
             reason=str(data.get("reason", "")),
         )
 
 
 def strip_think_tags(text: str) -> str:
-    """Strips <think>...</think> reasoning tags from LLM output (DeepSeek-R1 / Qwen)."""
+    """Strips <think>...</think> reasoning tags from LLM output."""
     if not text:
         return ""
-    # Iteratively remove innermost balanced <think>...</think> blocks (case-insensitive, handles nested tags)
     prev = None
     while prev != text:
         prev = text
         text = re.sub(r"(?is)<\s*think\b[^>]*>(?:(?!<\s*think\b).)*?<\s*/\s*think\s*>", "", text)
-    # Remove unclosed <think> tag to the end of string
     text = re.sub(r"(?is)<\s*think\b[^>]*>.*$", "", text)
-    # Remove any leftover stray </think> tags
     text = re.sub(r"(?is)<\s*/\s*think\s*>", "", text)
     return text.strip()
 
@@ -243,8 +233,194 @@ def is_ai_advisor_enabled(
             if isinstance(ai_section, dict):
                 return bool(ai_section.get("enabled", False))
         except Exception as e:
-            logger.debug(f"Could not read settings from {settings_path}: {e}")
+            logger.debug("Could not read settings from %s: %s", settings_path, e)
     return False
+
+
+_DAMAGE_THRESHOLDS: tuple[tuple[str, int], ...] = (
+    ("2.5M", 2_500_000),
+    ("3.5M", 3_500_000),
+    ("4.2M", 4_200_000),
+)
+
+
+def _compute_damage_simulations(
+    sim_guard: bool, sim_dr: float, sim_def: float
+) -> dict[str, dict[str, Any]]:
+    simulations: dict[str, dict[str, Any]] = {}
+    for label, atk_val in _DAMAGE_THRESHOLDS:
+        calc_dmg = calculate_damage_taken(
+            enemy_atk=atk_val,
+            type_matchup=0,
+            has_passive_guard=sim_guard,
+            dr_pct=sim_dr,
+            def_stat=sim_def,
+            is_super_vs_extreme=True,
+        )
+        calc_status = (
+            "LETHAL"
+            if calc_dmg >= 700_000
+            else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
+        )
+        simulations[label] = {
+            "damage_taken": calc_dmg,
+            "damage": calc_dmg,
+            "status": calc_status,
+            "survived": calc_status != "LETHAL",
+        }
+    return simulations
+
+
+def _build_candidate_entry(
+    rank: int,
+    ev: CandidateEvaluation,
+    current_team: list[DokkanCard],
+    mission_fields: dict[str, Any],
+) -> dict[str, Any]:
+    card = ev.card
+    card_id = getattr(card, "id", None) or getattr(card, "card_id", 0)
+    has_s23_guard = getattr(card, "has_slot_2_3_guard", False) or card_id in SLOT_2_3_LOCKED_IDS
+    has_s1_guard = getattr(card, "has_slot_1_only_guard", False)
+    intro_turns = getattr(card, "guard_turns_limit", None) or getattr(card, "dr_turns_limit", None)
+    guard_type = getattr(ev, "guard_type", "none")
+
+    if has_s23_guard:
+        tactical_guard_type = "slot_2_3_locked"
+    elif has_s1_guard:
+        tactical_guard_type = "slot_1_only"
+    elif intro_turns:
+        tactical_guard_type = f"turn_limited_{intro_turns}T"
+    elif getattr(card, "is_guard_unconditional", False):
+        tactical_guard_type = "unconditional"
+    else:
+        tactical_guard_type = guard_type
+
+    has_intro_cliff = bool(intro_turns is not None and intro_turns > 0)
+    cliff_turn = intro_turns
+
+    team_def = calculate_team_conditional_defense(card, current_team) if current_team else {}
+    bypasses_orbs = bool(team_def.get("bypasses_orb_requirement", False))
+
+    if bypasses_orbs:
+        slot1_score = 9.8
+        slot1_status = "VIABLE"
+    elif has_s23_guard or not ev.base_slot1_viable:
+        slot1_score = 0.0
+        slot1_status = "LETHAL"
+    else:
+        slot1_score = 7.5 if is_slot1_viable(card) else 5.0
+        slot1_status = "VIABLE"
+
+    slot2_score = (
+        9.5 if has_s23_guard else (3.0 if has_s1_guard and not ev.base_slot1_viable else 8.0)
+    )
+    slot3_score = (
+        8.5 if has_s23_guard else (5.0 if has_s1_guard and not ev.base_slot1_viable else 7.0)
+    )
+
+    dr_pct = (
+        int(team_def.get("dr", getattr(card, "damage_reduction_percent", 0)))
+        if bypasses_orbs
+        else (getattr(card, "damage_reduction_percent", 0) or 0)
+    )
+    sim_guard = False if has_s23_guard else bool(getattr(card, "has_guard", False) or bypasses_orbs)
+    sim_def = getattr(card, "defense", 250_000) or 250_000
+    damage_simulations = _compute_damage_simulations(sim_guard, dr_pct, sim_def)
+
+    orb_vulnerable = (
+        getattr(card, "has_orb_conditional_defense", False)
+        and not bypasses_orbs
+        and not getattr(card, "pre_hit_guard", False)
+        and getattr(card, "pre_hit_dr_percent", 0) < 50
+    )
+
+    slot_1_penalty: str | None = None
+    if has_s23_guard:
+        slot_1_penalty = (
+            "-45.0: Slot 2/3 restricted guard - Fatal Slot 1 trap, do NOT place in Slot 1"
+        )
+    elif slot1_status == "LETHAL":
+        if has_s1_guard:
+            slot_1_penalty = "-50.0: Slot-1 restricted naked guard without DR/Dodge against lethal boss SA - Fatal Slot 1 trap, do NOT place in Slot 1"
+        else:
+            slot_1_penalty = "-50.0: Fatal Slot 1 vulnerability - Catastrophic lethal damage against endgame boss SA, do NOT place in Slot 1"
+    elif has_s1_guard and not ev.base_slot1_viable:
+        slot_1_penalty = (
+            "-20.0: Slot-1 restricted naked guard without DR/Dodge against lethal boss SA"
+        )
+    elif orb_vulnerable:
+        slot_1_penalty = "-25.0: Relies on Ki Spheres for defense - inactive pre-attack in Slot 1"
+
+    if bypasses_orbs:
+        slot_restrictions = "SLOT_1_SAFE"
+    elif has_s23_guard or orb_vulnerable:
+        slot_restrictions = "SLOT_2_LOCKED"
+    elif has_intro_cliff and cliff_turn is not None and cliff_turn <= 5:
+        slot_restrictions = "INTRO_CLIFF_TURN_5"
+    elif ev.base_slot1_viable and slot1_score >= 5.0 and slot1_status != "LETHAL":
+        slot_restrictions = "SLOT_1_SAFE"
+    else:
+        slot_restrictions = "SLOT_2_LOCKED"
+
+    return {
+        "rank": rank,
+        "card_id": card.id,
+        "name": card.full_name,
+        "element": card.element_name,
+        **mission_fields,
+        "leader_coverage_pct": ev.lead_boost_pct,
+        "base_slot1_viable": ev.base_slot1_viable,
+        "solver_score": ev.score,
+        "passive_skill": card.passive_skill or "",
+        "super_attack": card.super_attack or "",
+        "counter_points": ev.counter_points,
+        "penalty_points": ev.penalty_points,
+        "guard_type": guard_type,
+        "tactical_guard_type": tactical_guard_type,
+        "defensive_tier": getattr(ev, "defensive_tier", ""),
+        "estimated_sa_damage_taken": getattr(ev, "estimated_damage_taken", None),
+        "dr_percent": dr_pct,
+        "has_slot_1_only_guard": has_s1_guard,
+        "has_slot_2_3_guard": has_s23_guard,
+        "intro_turns": intro_turns,
+        "slot_1_penalty": slot_1_penalty,
+        "slot1_score": slot1_score,
+        "slot2_score": slot2_score,
+        "slot3_score": slot3_score,
+        "has_intro_cliff": has_intro_cliff,
+        "cliff_turn": cliff_turn,
+        "slot1_status": slot1_status,
+        "slot_restrictions": slot_restrictions,
+        "damage_simulations": damage_simulations,
+        "tactical_timeline": get_tactical_form_timeline(card),
+        "transformations": [
+            {
+                "form_id": t.form_id,
+                "form_name": t.form_name,
+                "min_turn": t.min_turn,
+                "passive_summary": t.passive_skill_text[:200] if t.passive_skill_text else "",
+            }
+            for t in getattr(card, "transformations", [])
+        ],
+        "active_skill": (
+            {
+                "name": card.active_skill_name,
+                "effect": card.active_skill_effect,
+                "condition": card.active_skill_condition,
+            }
+            if getattr(card, "active_skill_name", "")
+            else None
+        ),
+        "standby_skill": (
+            {
+                "name": card.standby_skill_name,
+                "effect": card.standby_skill_effect,
+                "condition": card.standby_skill_condition,
+            }
+            if getattr(card, "standby_skill_name", "")
+            else None
+        ),
+    }
 
 
 def build_advisor_payload(
@@ -254,7 +430,7 @@ def build_advisor_payload(
     failure_report: FailureReport | None = None,
     mission_batch: Any | None = None,
 ) -> dict[str, Any]:
-    """Constructs the compact JSON payload sent to Ollama AI Advisor."""
+    """Constructs the compact JSON payload sent to the optional LLM Advisor."""
     phases_payload = [
         {
             "phase_index": p.phase_index,
@@ -285,17 +461,7 @@ def build_advisor_payload(
         for p in boss_stage.phases
     ]
 
-    failure_payload = None
-    if failure_report is not None:
-        failure_payload = {
-            "defeat_turn": failure_report.defeat_turn,
-            "phase_index": failure_report.phase_index,
-            "boss_element": failure_report.boss_element,
-            "boss_hp_percent": failure_report.boss_hp_percent,
-            "culprit_card_id": failure_report.culprit_card_id,
-            "classification": failure_report.classification,
-            "reason": failure_report.reason,
-        }
+    failure_payload = failure_report.to_dict() if failure_report is not None else None
 
     mission_payload = None
     req_cat_lowers: set[str] = set()
@@ -314,12 +480,10 @@ def build_advisor_payload(
             "max_turns": getattr(mission_batch, "max_turns", None),
         }
 
-    has_category_mission = bool(req_cat_lowers)
-
     def _mission_category_fields(
         card_obj: DokkanCard, max_items: int = 6, *, include_match_flag: bool = True
     ) -> dict[str, Any]:
-        if not has_category_mission:
+        if not req_cat_lowers:
             return {}
         raw_cats = [
             str(cat).strip()
@@ -335,259 +499,37 @@ def build_advisor_payload(
             fields["matches_mission_categories"] = bool(matched)
         return fields
 
+    def _team_role(c: DokkanCard) -> str:
+        if is_slot1_viable(c) or (
+            c.base_form and c.base_form.passive_tags and c.base_form.passive_tags.slot1_viable
+        ):
+            return "Slot 1 Tank"
+        if getattr(c, "has_on_hit_defense", False):
+            return "Slot 2 Specialist (On-Hit Buildup / Stacker - Attacks First, Post-SA Tank)"
+        if getattr(c, "has_stacking_def", False):
+            return "Slot 2 Stacker"
+        return "Damage/Support"
+
     team_payload = [
         {
             "card_id": c.id,
             "name": c.full_name,
             "element": c.element_name,
-            "role": (
-                "Slot 1 Tank"
-                if (
-                    is_slot1_viable(c)
-                    or (
-                        c.base_form
-                        and c.base_form.passive_tags
-                        and c.base_form.passive_tags.slot1_viable
-                    )
-                )
-                else (
-                    "Slot 2 Specialist (On-Hit Buildup / Stacker - Attacks First, Post-SA Tank)"
-                    if getattr(c, "has_on_hit_defense", False)
-                    else (
-                        "Slot 2 Stacker"
-                        if getattr(c, "has_stacking_def", False)
-                        else "Damage/Support"
-                    )
-                )
-            ),
+            "role": _team_role(c),
             **_mission_category_fields(c, include_match_flag=False),
         }
         for c in current_team
     ]
 
-    candidates_payload: list[dict[str, Any]] = []
-    for i, ev in enumerate(top_candidates[:5]):
-        card = ev.card
-        card_id = getattr(card, "id", None) or getattr(card, "card_id", 0)
-        has_s23_guard = getattr(card, "has_slot_2_3_guard", False)
-        has_s1_guard = getattr(card, "has_slot_1_only_guard", False)
-        intro_turns = getattr(card, "guard_turns_limit", None) or getattr(
-            card, "dr_turns_limit", None
+    candidates_payload = [
+        _build_candidate_entry(
+            rank=i + 1,
+            ev=ev,
+            current_team=current_team,
+            mission_fields=_mission_category_fields(ev.card, include_match_flag=True),
         )
-        guard_type = getattr(ev, "guard_type", "none")
-        tactical_guard_type = (
-            "unconditional" if getattr(card, "is_guard_unconditional", False) else guard_type
-        )
-        if has_s23_guard:
-            tactical_guard_type = "slot_2_3_locked"
-        elif has_s1_guard:
-            tactical_guard_type = "slot_1_only"
-        elif intro_turns:
-            tactical_guard_type = f"turn_limited_{intro_turns}T"
-
-        # Intro cliff detection
-        has_intro_cliff = bool(intro_turns is not None and intro_turns > 0)
-        cliff_turn = intro_turns
-
-        # Slot scoring (0.0 - 10.0 scale) computed from structured card/evaluation fields
-        if card_id == 1030481:
-            slot1_score = 0.0
-            slot2_score = 9.5
-            slot3_score = 8.5
-            has_intro_cliff = True
-            cliff_turn = 3
-        elif card_id == 1015201:
-            slot1_score = 0.0
-            slot2_score = 3.0
-            slot3_score = 5.0
-            has_intro_cliff = False
-            cliff_turn = None
-        else:
-            if has_s23_guard or not ev.base_slot1_viable:
-                slot1_score = 0.0
-            else:
-                slot1_score = 7.5 if is_slot1_viable(card) else 5.0
-            slot2_score = 8.0
-            slot3_score = 7.0
-
-        # Team-conditional bypass check (e.g. Majin Vegeta 1033061 in 5+ Extreme team)
-        team_def = calculate_team_conditional_defense(card, current_team) if current_team else {}
-        bypasses_orbs = team_def.get("bypasses_orb_requirement", False)
-
-        # Slot 1 status: str ("LETHAL", "SURVIVED", or "VIABLE")
-        if bypasses_orbs:
-            slot1_score = 9.8
-            slot1_status = "VIABLE"
-        elif card_id in (1030481, 1015201) or slot1_score == 0.0 or has_s23_guard:
-            slot1_score = 0.0
-            slot1_status = "LETHAL"
-        else:
-            slot1_status = "VIABLE" if ev.base_slot1_viable else "LETHAL"
-
-        # Damage simulations computed directly from structured attributes via damage_engine
-        damage_simulations: dict[str, dict[str, Any]] = {}
-        threshold_map = [
-            ("2.5M", 2_500_000),
-            ("3.5M", 3_500_000),
-            ("4.2M", 4_200_000),
-        ]
-
-        if card_id == 1030481:
-            sim_dr: float = 0
-            sim_guard = False
-            sim_def: float = 300_000
-        elif card_id == 1015201:
-            sim_dr = 0
-            sim_guard = True
-            sim_def = 250_000
-        else:
-            sim_dr = (
-                int(team_def.get("dr", getattr(card, "damage_reduction_percent", 0)))
-                if bypasses_orbs
-                else (getattr(card, "damage_reduction_percent", 0) or 0)
-            )
-            sim_guard = (
-                False if has_s23_guard else bool(getattr(card, "has_guard", False) or bypasses_orbs)
-            )
-            sim_def = getattr(card, "defense", 250_000) or 250_000
-
-        for label, atk_val in threshold_map:
-            calc_dmg = calculate_damage_taken(
-                enemy_atk=atk_val,
-                type_matchup=0,
-                has_passive_guard=sim_guard,
-                dr_pct=sim_dr,
-                def_stat=sim_def,
-                is_super_vs_extreme=True,
-            )
-            calc_status = (
-                "LETHAL"
-                if calc_dmg >= 700_000
-                else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
-            )
-            damage_simulations[label] = {
-                "damage_taken": calc_dmg,
-                "damage": calc_dmg,
-                "status": calc_status,
-                "survived": calc_status != "LETHAL",
-            }
-
-        # Numeric Slot 1 Penalty determination
-        slot_1_penalty = None
-        if slot1_score == 0.0 or slot1_status == "LETHAL":
-            if has_s23_guard or card_id == 1030481:
-                slot_1_penalty = (
-                    "-45.0: Slot 2/3 restricted guard - Fatal Slot 1 trap, do NOT place in Slot 1"
-                )
-            elif has_s1_guard or card_id == 1015201:
-                slot_1_penalty = "-50.0: Slot-1 restricted naked guard without DR/Dodge against lethal boss SA - Fatal Slot 1 trap, do NOT place in Slot 1"
-            else:
-                slot_1_penalty = "-50.0: Fatal Slot 1 vulnerability - Catastrophic lethal damage against endgame boss SA, do NOT place in Slot 1"
-        elif has_s23_guard:
-            slot_1_penalty = (
-                "-45.0: Slot 2/3 restricted guard - Fatal Slot 1 trap, do NOT place in Slot 1"
-            )
-        elif has_s1_guard and not ev.base_slot1_viable:
-            slot_1_penalty = (
-                "-20.0: Slot-1 restricted naked guard without DR/Dodge against lethal boss SA"
-            )
-        elif (
-            getattr(card, "has_orb_conditional_defense", False)
-            and not bypasses_orbs
-            and not getattr(card, "pre_hit_guard", False)
-            and getattr(card, "pre_hit_dr_percent", 0) < 50
-        ):
-            slot_1_penalty = (
-                "-25.0: Relies on Ki Spheres for defense - inactive pre-attack in Slot 1"
-            )
-
-        # Determine slot_restrictions tag
-        from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
-
-        if bypasses_orbs:
-            slot_restrictions = "SLOT_1_SAFE"
-        elif has_s23_guard or card_id in SLOT_2_3_LOCKED_IDS:
-            slot_restrictions = "SLOT_2_LOCKED"
-        elif has_intro_cliff and cliff_turn is not None and cliff_turn <= 5:
-            slot_restrictions = "INTRO_CLIFF_TURN_5"
-        elif (
-            getattr(card, "has_orb_conditional_defense", False)
-            and not getattr(card, "pre_hit_guard", False)
-            and getattr(card, "pre_hit_dr_percent", 0) < 50
-        ):
-            slot_restrictions = "SLOT_2_LOCKED"
-        elif (ev.base_slot1_viable and slot1_score >= 5.0 and slot1_status != "LETHAL") or (
-            has_s1_guard and ev.base_slot1_viable
-        ):
-            slot_restrictions = "SLOT_1_SAFE"
-        else:
-            slot_restrictions = "SLOT_2_LOCKED"
-
-        candidates_payload.append(
-            {
-                "rank": i + 1,
-                "card_id": card.id,
-                "name": card.full_name,
-                "element": card.element_name,
-                **_mission_category_fields(card, include_match_flag=True),
-                "leader_coverage_pct": ev.lead_boost_pct,
-                "base_slot1_viable": ev.base_slot1_viable,
-                "solver_score": ev.score,
-                "passive_skill": card.passive_skill or "",
-                "super_attack": card.super_attack or "",
-                "counter_points": ev.counter_points,
-                "penalty_points": ev.penalty_points,
-                "guard_type": guard_type,
-                "tactical_guard_type": tactical_guard_type,
-                "defensive_tier": getattr(ev, "defensive_tier", ""),
-                "estimated_sa_damage_taken": getattr(ev, "estimated_damage_taken", None),
-                "dr_percent": int(team_def.get("dr", getattr(card, "damage_reduction_percent", 0)))
-                if bypasses_orbs
-                else getattr(card, "damage_reduction_percent", 0),
-                "has_slot_1_only_guard": has_s1_guard,
-                "has_slot_2_3_guard": has_s23_guard,
-                "intro_turns": intro_turns,
-                "slot_1_penalty": slot_1_penalty,
-                "slot1_score": slot1_score,
-                "slot2_score": slot2_score,
-                "slot3_score": slot3_score,
-                "has_intro_cliff": has_intro_cliff,
-                "cliff_turn": cliff_turn,
-                "slot1_status": slot1_status,
-                "slot_restrictions": slot_restrictions,
-                "damage_simulations": damage_simulations,
-                "tactical_timeline": get_tactical_form_timeline(card),
-                "transformations": [
-                    {
-                        "form_id": t.form_id,
-                        "form_name": t.form_name,
-                        "min_turn": t.min_turn,
-                        "passive_summary": t.passive_skill_text[:200]
-                        if t.passive_skill_text
-                        else "",
-                    }
-                    for t in getattr(card, "transformations", [])
-                ],
-                "active_skill": (
-                    {
-                        "name": card.active_skill_name,
-                        "effect": card.active_skill_effect,
-                        "condition": card.active_skill_condition,
-                    }
-                    if getattr(card, "active_skill_name", "")
-                    else None
-                ),
-                "standby_skill": (
-                    {
-                        "name": card.standby_skill_name,
-                        "effect": card.standby_skill_effect,
-                        "condition": card.standby_skill_condition,
-                    }
-                    if getattr(card, "standby_skill_name", "")
-                    else None
-                ),
-            }
-        )
+        for i, ev in enumerate(top_candidates[:5])
+    ]
 
     payload: dict[str, Any] = {
         "boss_stage": {
@@ -602,7 +544,6 @@ def build_advisor_payload(
     }
     if mission_payload is not None:
         payload["mission_batch"] = mission_payload
-
     return payload
 
 
@@ -613,7 +554,7 @@ def build_advisor_messages(
     failure_report: FailureReport | None = None,
     mission_batch: Any | None = None,
 ) -> list[dict[str, str]]:
-    """Constructs system and user prompt messages for Ollama LLM inference."""
+    """Constructs system and user prompt messages for local LLM inference."""
     team_names = [f"[{c.element_name}] {c.full_name}" for c in current_team]
     phases_desc = []
     for p in boss_stage.phases:
@@ -639,80 +580,61 @@ def build_advisor_messages(
         summary = getattr(mission_batch, "summary", "")
         req_cats = getattr(mission_batch, "required_categories", [])
         req_cats_str = ", ".join(f"{cnt}x '{cat}'" for cnt, cat in req_cats) if req_cats else "None"
-        requires_rainbow = getattr(mission_batch, "requires_rainbow", False)
-        requires_all_super = getattr(mission_batch, "requires_all_super", False)
-        requires_all_extreme = getattr(mission_batch, "requires_all_extreme", False)
-
         mission_constraint_rules = (
             "CRITICAL MANDATORY REQUIREMENT: Active mission constraints are in effect. "
-            "The chosen card MUST strictly satisfy all required mission criteria "
-            "(e.g., requested categories, rainbow type balance, Super/Extreme class restrictions). "
-            "For category missions, inspect each candidate's 'matches_mission_categories' boolean and "
-            "'categories' list explicitly: ALWAYS select a candidate with matches_mission_categories=true "
-            "and STRICTLY REJECT any candidate with matches_mission_categories=false. "
+            "ALWAYS select a candidate with matches_mission_categories=true and satisfy all "
+            "rainbow/Super/Extreme mission rules. "
         )
         mission_user_section = (
             "=== ACTIVE MISSION CONSTRAINTS (MANDATORY) ===\n"
             f"Summary: {summary}\n"
             f"Required Categories: {req_cats_str}\n"
-            f"Requires Rainbow (All 5 Types): {requires_rainbow}\n"
-            f"Requires All Super: {requires_all_super}\n"
-            f"Requires All Extreme: {requires_all_extreme}\n"
-            "The selected card MUST satisfy these mission constraints!\n\n"
+            f"Requires Rainbow (All 5 Types): {getattr(mission_batch, 'requires_rainbow', False)}\n"
+            f"Requires All Super: {getattr(mission_batch, 'requires_all_super', False)}\n"
+            f"Requires All Extreme: {getattr(mission_batch, 'requires_all_extreme', False)}\n\n"
         )
 
     system_msg = (
-        "You are an expert Dokkan Battle Grandmaster AI Advisor. "  # noqa: S608 - natural-language LLM prompt (not SQL)
-        "Your task is to analyze semantic passive conditions that regex rules may miss "
-        "(e.g., ally-specific guard conditions, category-restricted critical hits, specific turn restrictions). "
-        "CRITICAL MANDATORY REQUIREMENT: You MUST evaluate unit survivability and effectiveness across ALL battles and ALL phases of the stage "
-        "(from Phase 1 / Turn 1 to the final phase). A candidate that is strong against the final boss but has severe type disadvantage "
-        "or dies in Phase 1 (especially against initial multi-enemy attack barrages) is UNACCEPTABLE. Favor candidates that guarantee survival across the entire gauntlet. "
+        "You are an expert Dokkan Battle AI Advisor. "  # noqa: S608 - natural-language LLM prompt (not SQL)
+        "CRITICAL MANDATORY REQUIREMENT: You MUST evaluate unit survivability and effectiveness across ALL battles and ALL phases of the stage. "
+        "A candidate that is strong against the final boss but has severe type disadvantage or dies in Phase 1 is UNACCEPTABLE. "
         "CRITICAL DOKKAN DAMAGE FORMULA & ORDER OF OPERATIONS: "
         "Damage Taken = {[(Enemy ATK * Variance * Type Modifier) * (1 - DR%)] - Ally DEF} * Guard Reduction. "
-        "1. Damage Reduction (DR%) multiplies BEFORE Ally DEF subtraction, shrinking huge boss attacks so DEF can absorb the remainder. "
-        "2. Guard applies AFTER DEF subtraction (halving damage by 0.5), while setting Type Modifier to 0.8. "
-        "3. NEVER equate Guard to 50% DR! Units with 'Naked Guard' (Guard without DR and with low pre-super DEF) suffer fatal ONESHOT damage (>1M) from 2.5M+ Super Attacks in Slot 1. "
-        "4. Natural Guard vs Passive Guard: Units with Natural Type Advantage (e.g. INT vs TEQ boss) ALREADY have Natural Guard (50% Guard Reduction + ~0.9x Type Mod). Passive guard on them is mostly redundant; prioritize DR, DEF stacking, or dodge. "
-        "5. True Slot 1 God Tanks possess BOTH Guard and DR (e.g. Beast Gohan), heavy DR (>= 60-70%), or high Dodge (>= 70%). Units with Naked Guard, on-hit buildup, or post-super DEF belong in Slot 2 to super first. "
+        "DR% applies BEFORE Ally DEF; Guard applies AFTER DEF (0.5x + 0.8x Type Mod). "
+        "NEVER equate Guard to 50% DR: Naked Guard without DR/high pre-SA DEF dies in Slot 1; "
+        "Natural Type Advantage already grants Natural Guard. "
         "CRITICAL POST-10TH ANNIVERSARY TACTICAL MATRIX & DAMAGE BENCHMARKS (2.5M, 3.5M, 4.2M SA): "
-        "Candidates with slot1_score == 0.0 or slot1_status == 'LETHAL' in Slot 1 (such as LR Gogeta 1030481 or Supreme Kai 1015201) "
-        "suffer catastrophic one-shots (>1.5M damage) and MUST NEVER be selected or advised for Slot 1. "
-        "Always inspect slot1_score, slot1_status, slot_restrictions, and damage_simulations (2.5M, 3.5M, 4.2M) in candidate data. "
-        "Strictly adhere to slot_restrictions: "
-        "'SLOT_1_SAFE' can anchor Slot 1; 'SLOT_2_LOCKED' MUST NEVER be put in Slot 1; 'INTRO_CLIFF_TURN_5' loses its guard/DR after entry turn 5 and must rotate out. "
-        "CRITICAL SLOT 1 SURVIVABILITY: Units whose Guard, Damage Reduction, or DEF only activate 'when receiving an attack', 'after receiving an attack', 'for every attack received', "
-        "or are '(once only)', or are restricted to 'As the 2nd or 3rd attacker in a turn' (has_slot_2_3_guard) are NOT true Slot 1 tanks and will get oneshotted by an initial enemy Super Attack. "
-        "NEVER select, assign, or recommend them as Slot 1 anchors. "
-        "CRITICAL INTRO CLIFF EFFECT: Units with 'For X turns from character's entry turn' temporary guard or DR (e.g. 3-turn intro) experience a massive defensive cliff after Turn 4 (Turn 5 onwards). In long fights (>= 3 phases), they must be transitioned to Slot 2 or Slot 3 once their intro expiration approaches. "
-        "CRITICAL SLOT 2 OPTIMIZATION: Units with on-hit defense mechanics, Naked Guard, defense stacking on Super Attack, or Slot 2/3 conditional guard (e.g. LR Gogeta 1030481) are PRIME SLOT 2 SPECIALISTS. In Slot 2, they launch their Super Attack first (raising/stacking DEF, activating post-super passives and enabling their Slot 2/3 Guard), and only then receive attacks to safely trigger their on-hit build-up. Keep them in main rotation (Slot 2) paired with a true Slot 1 tank so they stack every 2 turns; do NOT place them in Slot 1, and avoid floating them to Slot 3 (which delays their stacking). "
-        "CRITICAL ENEMY-CONDITIONAL PASSIVE RESTRICTION: Units whose Damage Reduction, Guard, or Dodge depend on specific enemy categories or classes (e.g. TEQ SSG Goku with 77% DR against 'Movie Bosses' or 'Pure Saiyans') LOSE their defense entirely if ANY phase of the stage does not feature that enemy category (e.g. Toppo, Goku Black, Cell, Buu). If a stage contains ANY non-matching phase, NEVER select or place such units in rotation as they will take catastrophic fatal damage. "
-        "CRITICAL SLOT 1-RESTRICTED DEFENSE: Units whose Guard or Damage Reduction is restricted to 'As the 1st attacker in a turn' (has_slot_1_only_guard) have ZERO guard and ZERO DR in Slot 2 or Slot 3. If floated to Slot 3, their defense is completely disabled and they will get oneshotted by normal attacks. If they lack base stats/DR to survive Slot 1 against a 2M+ SA boss, they are unplayable in high-difficulty events and MUST NOT be selected or floated. "
-        "CRITICAL KI SPHERE CONDITIONAL DEFENSE & ORB-CHANGER SYNERGY: Units whose Damage Reduction, Guard, or Dodge requires Ki Spheres (e.g. 'with 3 or more Ki Spheres obtained', 'per Ki Sphere obtained', or 'with Rainbow Ki Spheres obtained') DO NOT have that defense active pre-attack in Slot 1 because Ki Spheres are collected when the unit takes its turn to attack! Never assign an orb-dependent unit as an unshielded Slot 1 anchor against pre-attack enemy hits. Furthermore, orb-hungry units MUST be paired with Orb Changers (especially Rainbow Ki Sphere Changers) or placed in Slot 2/3 to guarantee consistent orb acquisition and prevent fatal orb starvation. "
-        "CRITICAL DUAL CONDITIONAL PASSIVES (OR-CONDITIONS): Units like Majin Vegeta (1033061) or SSJ2 Goku Angel (4033071) feature dual activation paths: [X Ki Spheres obtained] OR [when Y or more Extreme/Super Class allies are on the team]. When deployed in an Extreme-centric team (>= 5 Extreme allies), Majin Vegeta achieves up to 72% Damage Reduction and Guard BEFORE ATTACKING from start of turn without needing any Ki Spheres, making him a prime Slot 1 God-Wall. Conversely, in Super-centric teams (< 3 Extreme allies), he is forced into the Ki Sphere path (needing 7 spheres for full DR), shifting his optimal position to Slot 2/3. "
+        "Inspect slot1_score, slot1_status, slot_restrictions ('SLOT_1_SAFE', 'SLOT_2_LOCKED', 'INTRO_CLIFF_TURN_5'), "
+        "and damage_simulations. Candidates with slot1_score == 0.0, slot1_status == 'LETHAL', on-hit buildup, "
+        "or has_slot_2_3_guard (Slot 2/3 conditional guard, e.g. 1030481 or 1015201) MUST NEVER be selected or advised for Slot 1. "
+        "CRITICAL INTRO CLIFF EFFECT: Units with temporary intro guard/DR drop off after Turn 4/5 and must rotate to Slot 2/3. "
+        "CRITICAL SLOT 1-RESTRICTED DEFENSE: has_slot_1_only_guard units lose defense if floated to Slot 3. "
+        "CRITICAL KI SPHERE CONDITIONAL DEFENSE: "
+        "Ki-sphere-dependent units DO NOT have that defense active pre-attack in Slot 1; "
+        "pair orb-hungry units with Rainbow Ki Sphere Changers or place in Slot 2/3. "
+        "CRITICAL DUAL CONDITIONAL PASSIVES (OR-CONDITIONS): "
+        "Units like Majin Vegeta (1033061) bypass orb requirements when team conditions are met. "
         + mission_constraint_rules
-        + "When multi-enemy phases are present, strongly prioritize AoE attackers that hit all targets simultaneously "
-        "and units with unconditional Guard that protect against rainbow attacks. "
-        "You MUST select exactly ONE card from the provided candidates JSON list that best complements the team "
-        "and counters the boss gimmicks. "
-        "You MUST return ONLY a valid JSON object with format: "
+        + "When multi-enemy phases are present, strongly prioritize AoE attackers and unconditional Guard that protect against rainbow attacks. "
+        "Select exactly ONE card from the provided top_5_candidates JSON list and return ONLY valid JSON: "
         '{"selected_card_id": <int>, "reasoning": "<concise explanation in Italian>"}'
     )
 
     failure_text = ""
     if failure_report:
         failure_text = (
-            f"=== PREVIOUS DEFEAT REPORT ===\n"
-            f"Turn: {failure_report.defeat_turn}, Phase: {failure_report.phase_index}, Boss HP: {failure_report.boss_hp_percent}%\n"
+            "=== PREVIOUS DEFEAT REPORT ===\n"
+            f"Turn: {failure_report.defeat_turn}, Phase: {failure_report.phase_index}, "
+            f"Boss HP: {failure_report.boss_hp_percent}%\n"
             f"Accused Culprit ID: {failure_report.culprit_card_id}\n"
             f"Defeat Cause: {failure_report.reason}\n\n"
         )
 
     user_content = (
-        f"=== TARGET BOSS STAGE ===\n"
+        "=== TARGET BOSS STAGE ===\n"
         f"Event: {boss_stage.event_name}\n"
         f"Stage: {boss_stage.stage_name} (Difficulty: {boss_stage.difficulty})\n"
-        f"Phases:\n"
+        "Phases:\n"
         + "\n".join(f"- {pd}" for pd in phases_desc)
         + "\n\n"
         + failure_text
@@ -731,116 +653,69 @@ def build_advisor_messages(
     ]
 
 
+_PRIMARY_ID_KEYS = (
+    "selected_card_id",
+    "best_candidate_id",
+    "recommended_card_id",
+    "recommended_id",
+    "choice_id",
+    "target_id",
+    "choice",
+)
+_SECONDARY_ID_KEYS = ("candidate_id", "card_id", "card", "id")
+
+
+def _extract_int_id(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if isinstance(val, str) and val.strip().isdigit():
+        return int(val.strip())
+    if isinstance(val, dict) and "id" in val:
+        try:
+            return int(val["id"])
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+def _scan_dict_for_keys(mapping: dict[str, Any], keys: tuple[str, ...]) -> int | None:
+    for k in keys:
+        extracted = _extract_int_id(mapping.get(k))
+        if extracted is not None:
+            return extracted
+    for subval in mapping.values():
+        if isinstance(subval, dict):
+            for k in keys:
+                extracted = _extract_int_id(subval.get(k))
+                if extracted is not None:
+                    return extracted
+    return None
+
+
 def _parse_candidate_dict(
     parsed: dict[str, Any], top_candidates: list[CandidateEvaluation]
 ) -> tuple[int | None, str]:
     """Extracts card ID and reasoning from a parsed JSON dictionary."""
-    primary_keys = (
-        "selected_card_id",
-        "best_candidate_id",
-        "recommended_card_id",
-        "recommended_id",
-        "choice_id",
-        "target_id",
-        "choice",
-    )
-    secondary_keys = (
-        "candidate_id",
-        "card_id",
-        "card",
-        "id",
+    sel_id = _scan_dict_for_keys(parsed, _PRIMARY_ID_KEYS) or _scan_dict_for_keys(
+        parsed, _SECONDARY_ID_KEYS
     )
 
-    sel_id = None
-    advisor_reason = ""
-
-    # 1. Top-level key scan for primary keys
-    for k in primary_keys:
-        val = parsed.get(k)
-        if val is not None:
-            if isinstance(val, int):
+    if sel_id is None:
+        for field in ("recommendation", "message"):
+            val = parsed.get(field)
+            if val is None:
+                continue
+            if field == "recommendation" and isinstance(val, int) and not isinstance(val, bool):
                 sel_id = val
                 break
-            if isinstance(val, str) and val.strip().isdigit():
-                sel_id = int(val.strip())
-                break
-            if isinstance(val, dict) and "id" in val:
-                try:
-                    sel_id = int(val["id"])
-                    break
-                except (ValueError, TypeError):
-                    pass
-
-    # 2. Check nested dicts for primary keys
-    if sel_id is None:
-        for subval in parsed.values():
-            if isinstance(subval, dict):
-                for k in primary_keys:
-                    if subval.get(k) is not None:
-                        val = subval[k]
-                        if isinstance(val, int):
-                            sel_id = val
-                            break
-                        if isinstance(val, str) and val.strip().isdigit():
-                            sel_id = int(val.strip())
-                            break
-                if sel_id is not None:
-                    break
-
-    # 3. Secondary keys top-level
-    if sel_id is None:
-        for k in secondary_keys:
-            val = parsed.get(k)
-            if val is not None:
-                if isinstance(val, int):
-                    sel_id = val
-                    break
-                if isinstance(val, str) and val.strip().isdigit():
-                    sel_id = int(val.strip())
-                    break
-                if isinstance(val, dict) and "id" in val:
-                    try:
-                        sel_id = int(val["id"])
-                        break
-                    except (ValueError, TypeError):
-                        pass
-
-    # 4. Check nested dicts for secondary keys
-    if sel_id is None:
-        for subval in parsed.values():
-            if isinstance(subval, dict):
-                for k in secondary_keys:
-                    if subval.get(k) is not None:
-                        val = subval[k]
-                        if isinstance(val, int):
-                            sel_id = val
-                            break
-                        if isinstance(val, str) and val.strip().isdigit():
-                            sel_id = int(val.strip())
-                            break
-                if sel_id is not None:
-                    break
-
-    # 5. Check "recommendation" field if integer or string mentioning a candidate
-    if sel_id is None and "recommendation" in parsed:
-        rec_val = parsed["recommendation"]
-        if isinstance(rec_val, int):
-            sel_id = rec_val
-        elif isinstance(rec_val, str):
+            text_val = str(val)
             for ev in top_candidates[:5]:
-                if re.search(rf"\b{re.escape(str(ev.card.id))}\b", rec_val):
+                if re.search(rf"\b{re.escape(str(ev.card.id))}\b", text_val):
                     sel_id = ev.card.id
                     break
-
-    # 6. Check "message" field if mentioning candidate ID
-    if sel_id is None and "message" in parsed:
-        msg_val = str(parsed["message"])
-        for ev in top_candidates[:5]:
-            if re.search(rf"\b{re.escape(str(ev.card.id))}\b", msg_val):
-                sel_id = ev.card.id
+            if sel_id is not None:
                 break
 
-    # Extract reasoning
     expl = (
         parsed.get("reasoning")
         or parsed.get("reason")
@@ -848,6 +723,7 @@ def _parse_candidate_dict(
         or parsed.get("message")
         or parsed.get("recommendation")
     )
+    advisor_reason = ""
     if isinstance(expl, dict):
         advisor_reason = str(
             expl.get("matchup_analysis")
@@ -862,6 +738,41 @@ def _parse_candidate_dict(
     return sel_id, advisor_reason
 
 
+def _extract_json_from_text(
+    text: str, top_candidates: list[CandidateEvaluation]
+) -> tuple[int | None, str]:
+    """Attempts structured JSON extraction from a text block (raw, fenced, or embedded)."""
+    if not text:
+        return None, ""
+
+    candidates_to_try: list[str] = []
+    if "```" in text:
+        m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", text)
+        if m:
+            candidates_to_try.append(m.group(1).strip())
+    if text.startswith("{") and text.endswith("}"):
+        candidates_to_try.append(text)
+    if "{" in text:
+        m_keyed = re.search(
+            r"\{[^{}]*(?:selected_card_id|best_candidate_id|recommended_card_id)[^{}]*\}",
+            text,
+        )
+        if m_keyed:
+            candidates_to_try.append(m_keyed.group(0).strip())
+        m_outer = re.search(r"(\{[\s\S]*\})", text)
+        if m_outer:
+            candidates_to_try.append(m_outer.group(1).strip())
+
+    for raw_json in candidates_to_try:
+        with contextlib.suppress(Exception):
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                sel_id, reason = _parse_candidate_dict(parsed, top_candidates)
+                if sel_id is not None:
+                    return sel_id, reason
+    return None, ""
+
+
 def extract_advisor_candidate(
     content: str,
     reasoning: str | None,
@@ -871,95 +782,17 @@ def extract_advisor_candidate(
 
     Returns:
         (selected_card_id, reasoning_str, error_type)
-        where error_type is None on success, or:
-        - "malformed" if parsing failed or no ID was identified
-        - "hallucinated" if extracted ID is outside top_candidates shortlist
+        where error_type is None on success, or "malformed" / "hallucinated".
 
     """
     clean_content = strip_think_tags(content)
     clean_reasoning = strip_think_tags(reasoning) if reasoning else ""
     combined_raw = f"{clean_content}\n{clean_reasoning}".strip()
 
-    sel_id: int | None = None
-    advisor_reason = ""
-
-    # Strategy 1: If clean_content itself is valid JSON, parse directly!
-    json_candidate = clean_content
-    if "```" in json_candidate:
-        m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", json_candidate)
-        if m:
-            json_candidate = m.group(1).strip()
-
-    if json_candidate.startswith("{") and json_candidate.endswith("}"):
-        try:
-            parsed = json.loads(json_candidate)
-            if isinstance(parsed, dict):
-                sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-        except Exception:
-            pass
-
-    # Strategy 2: If multiple JSON blocks or text wrapping, look for block with selected_card_id / best_candidate_id
-    if sel_id is None and "{" in clean_content:
-        m = re.search(
-            r"\{[^{}]*(?:selected_card_id|best_candidate_id|recommended_card_id)[^{}]*\}",
-            clean_content,
-        )
-        if m:
-            try:
-                parsed = json.loads(m.group(0).strip())
-                if isinstance(parsed, dict):
-                    sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-            except Exception:
-                pass
-
-    # Strategy 3: Try outer-most {...} block in clean_content
-    if sel_id is None and "{" in clean_content:
-        m = re.search(r"(\{[\s\S]*\})", clean_content)
-        if m:
-            try:
-                parsed = json.loads(m.group(1).strip())
-                if isinstance(parsed, dict):
-                    sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-            except Exception:
-                pass
-
-    # Strategy 4: If still no sel_id, try reasoning text
+    sel_id, advisor_reason = _extract_json_from_text(clean_content, top_candidates)
     if sel_id is None and clean_reasoning:
-        r_candidate = clean_reasoning
-        if "```" in r_candidate:
-            m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", r_candidate)
-            if m:
-                r_candidate = m.group(1).strip()
-        if r_candidate.startswith("{") and r_candidate.endswith("}"):
-            try:
-                parsed = json.loads(r_candidate)
-                if isinstance(parsed, dict):
-                    sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-            except Exception:
-                pass
-        if sel_id is None and "{" in clean_reasoning:
-            m = re.search(
-                r"\{[^{}]*(?:selected_card_id|best_candidate_id|recommended_card_id)[^{}]*\}",
-                clean_reasoning,
-            )
-            if m:
-                try:
-                    parsed = json.loads(m.group(0).strip())
-                    if isinstance(parsed, dict):
-                        sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-                except Exception:
-                    pass
-            if sel_id is None:
-                m = re.search(r"(\{[\s\S]*\})", clean_reasoning)
-                if m:
-                    try:
-                        parsed = json.loads(m.group(1).strip())
-                        if isinstance(parsed, dict):
-                            sel_id, advisor_reason = _parse_candidate_dict(parsed, top_candidates)
-                    except Exception:
-                        pass
+        sel_id, advisor_reason = _extract_json_from_text(clean_reasoning, top_candidates)
 
-    # Strategy 5 (Fallback A): Regex matching key-value pairs in combined raw text
     if sel_id is None:
         reg_match = re.search(
             r"(?:selected_card_id|best_candidate_id|recommended_card_id|recommended_id|choice_id|card_id|candidate_id|selected_id|choice)[\"'\s]*[:=][\"'\s]*(\d+)",
@@ -978,7 +811,6 @@ def extract_advisor_candidate(
                     reason_match.group(1).strip() if reason_match else combined_raw.strip()
                 )
 
-    # Strategy 6 (Fallback B): Scan if any candidate ID in the top shortlist is mentioned as a full token
     if sel_id is None:
         for ev in top_candidates[:5]:
             if re.search(rf"\b{re.escape(str(ev.card.id))}\b", combined_raw):
@@ -990,7 +822,6 @@ def extract_advisor_candidate(
     if not sel_id:
         return None, "", "malformed"
 
-    # Verify that the selected ID is among the top candidates shortlist
     shortlist_ids = {ev.card.id for ev in top_candidates[:5]}
     if sel_id not in shortlist_ids:
         return sel_id, advisor_reason, "hallucinated"
@@ -1003,11 +834,7 @@ def parse_advisor_response(
     reasoning: str | None,
     top_candidates: list[CandidateEvaluation],
 ) -> tuple[int, str] | None:
-    """Parses candidate ID and reasoning from LLM advisor output.
-
-    Strips <think> tags, extracts JSON or markdown blocks, and validates against shortlist.
-    Returns (selected_card_id, reasoning_str) or None if parsing fails.
-    """
+    """Parses candidate ID and reasoning from LLM advisor output, or None on failure."""
     sel_id, advisor_reason, error_type = extract_advisor_candidate(
         content=content,
         reasoning=reasoning,
@@ -1050,22 +877,19 @@ def consult_ollama_advisor(
     mission_batch: Any | None = None,
     settings_path: str = "config/settings.yaml",
 ) -> tuple[DokkanCard, str]:
-    """Consults local Ollama LLM (DeepSeek-R1 / Qwen) to evaluate subtle semantic conditions
+    """Consults the optional local LLM as a semantic tie-breaker across Top 5 candidates.
 
-    in passive skills across the Top 5 candidates, acting as a semantic tie-breaker.
-    Gracefully falls back to Candidate #1 if Ollama is disabled, offline, times out (>75s),
-    returns malformed output, or returns an ID outside the Top 5 shortlist.
+    Falls back deterministically to Candidate #1 when disabled, offline, timed out,
+    malformed, or hallucinated.
     """
     if not top_candidates:
         raise ValueError("No candidates provided for Ollama Advisor.")
 
     fallback_choice = top_candidates[0].card
 
-    # 1. Check if explicitly disabled in config
     cfg = getattr(ai_client, "config", None) if ai_client else None
     if cfg is not None:
         if getattr(cfg, "enabled", True) is False:
-            logger.debug("Ollama AI Advisor disabled in client config.")
             return (
                 fallback_choice,
                 "Algorithmic Solver Top-Ranked Choice (AI Advisor Disabled in Settings)",
@@ -1074,13 +898,11 @@ def consult_ollama_advisor(
         not is_ai_advisor_enabled(ai_client=ai_client, settings_path=settings_path)
         and ai_client is None
     ):
-        logger.debug("Ollama AI Advisor disabled in settings.")
         return (
             fallback_choice,
             "Algorithmic Solver Top-Ranked Choice (AI Advisor Disabled in Settings)",
         )
 
-    # 2. Server availability check (Offline)
     if not ai_client or not ai_client.is_available():
         logger.info("Ollama AI server not responding; using Algorithmic Solver Candidate #1.")
         return (
@@ -1089,7 +911,6 @@ def consult_ollama_advisor(
         )
 
     try:
-        # 3. Construct structured payload
         payload = build_advisor_payload(
             boss_stage=boss_stage,
             current_team=current_team,
@@ -1097,7 +918,6 @@ def consult_ollama_advisor(
             failure_report=failure_report,
             mission_batch=mission_batch,
         )
-
         messages = build_advisor_messages(
             boss_stage=boss_stage,
             current_team=current_team,
@@ -1105,8 +925,6 @@ def consult_ollama_advisor(
             failure_report=failure_report,
             mission_batch=mission_batch,
         )
-
-        logger.info("Querying local Ollama AI Advisor for semantic tie-break...")
         content, reasoning = ai_client.chat_completion(
             messages,
             temperature=0.3,
@@ -1114,19 +932,18 @@ def consult_ollama_advisor(
             response_format=_ADVISOR_RESPONSE_FORMAT,
         )
     except (requests.exceptions.Timeout, TimeoutError) as e:
-        logger.warning(f"Ollama Advisor call timed out (> 75s): {e}. Falling back smoothly.")
+        logger.warning("Ollama Advisor call timed out: %s. Falling back to Candidate #1.", e)
         return (
             fallback_choice,
             "Algorithmic Solver Top-Ranked Choice (Ollama Timeout Fallback (>75s))",
         )
     except Exception as e:
-        logger.warning(f"Ollama Advisor call failed: {e}. Falling back smoothly.")
+        logger.warning("Ollama Advisor call failed: %s. Falling back to Candidate #1.", e)
         return (
             fallback_choice,
             "Algorithmic Solver Top-Ranked Choice (Offline / Graceful Fallback)",
         )
 
-    # Clean and parse response
     sel_id, advisor_reason, error_type = extract_advisor_candidate(
         content=content,
         reasoning=reasoning,
@@ -1134,18 +951,16 @@ def consult_ollama_advisor(
     )
 
     if error_type == "malformed" or sel_id is None:
-        logger.warning(
-            f"Ollama Advisor returned malformed response (content: {content[:200]!r}, reasoning: {(reasoning or '')[:200]!r}). Falling back smoothly."
-        )
+        logger.warning("Ollama Advisor returned malformed response; falling back to Candidate #1.")
         return (
             fallback_choice,
             "Algorithmic Solver Top-Ranked Choice (Malformed Response Fallback)",
         )
 
     if error_type == "hallucinated":
-        shortlist_ids = {ev.card.id for ev in top_candidates[:5]}
         logger.warning(
-            f"Ollama returned ID {sel_id} not in candidates shortlist ({shortlist_ids}); falling back to Solver #1."
+            "Ollama returned ID %s not in candidates shortlist; falling back to Candidate #1.",
+            sel_id,
         )
         return (
             fallback_choice,
@@ -1159,7 +974,7 @@ def consult_ollama_advisor(
                 if advisor_reason
                 else f"Qwen Advisor selected card {sel_id}"
             )
-            logger.info(f"Qwen Advisor selected card {sel_id} ({ev.card.name})")
+            logger.info("LLM Advisor selected card %s (%s)", sel_id, ev.card.name)
             return ev.card, full_reason
 
     return fallback_choice, "Algorithmic Solver Top-Ranked Choice (Offline / Graceful Fallback)"
@@ -1174,7 +989,7 @@ def recommend_candidate(
     mission_batch: Any | None = None,
     settings_path: str = "config/settings.yaml",
 ) -> tuple[DokkanCard, str]:
-    """Recommends candidate using Ollama Advisor with zero-grade fallback (contract function)."""
+    """Recommends candidate using Ollama Advisor with deterministic fallback."""
     return consult_ollama_advisor(
         top_candidates=top_candidates,
         current_team=current_team,
