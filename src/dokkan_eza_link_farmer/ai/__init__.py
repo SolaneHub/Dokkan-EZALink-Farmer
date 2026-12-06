@@ -54,13 +54,8 @@ from dokkan_eza_link_farmer.ai.syncer import (
 )
 from dokkan_eza_link_farmer.ai.synergy import RotationPair
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.automation.tasks.box_scanner import (
-    DEFAULT_BOX_SCAN_LOG_PATH,
-    BoxScannerTask,
-)
 
 __all__ = [
-    "DEFAULT_BOX_SCAN_LOG_PATH",
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",
     "LEGACY_STAGE_ALIASES",
     "TYPE_NAMES",
@@ -70,7 +65,6 @@ __all__ = [
     "BossMechanic",
     "BossPhase",
     "BossStage",
-    "BoxScannerTask",
     "CandidateEvaluation",
     "CardForm",
     "ChallengeMission",

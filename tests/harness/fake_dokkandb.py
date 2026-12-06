@@ -368,11 +368,6 @@ class FakeDokkanDBClient(DokkanDBClient):
         self.calls_log.append("get_event_missions")
         return []
 
-    def load_banner_template(self, banner_path: str) -> np.ndarray | None:
-        _ = banner_path
-        self.calls_log.append("load_banner_template")
-        return np.zeros((50, 100, 3), dtype=np.uint8)
-
     def get_categories(
         self, region: str = "glb", force_refresh: bool = False
     ) -> list[dict[str, Any]]:
@@ -466,63 +461,6 @@ class FakeDokkanDBClient(DokkanDBClient):
         _ = (event_name, region, force_refresh, stage_num, event_id)
         self.calls_log.append("get_challenge_missions")
         return []
-
-    def get_best_linking_partners(
-        self,
-        card_id: int,
-        pool_card_ids: list[int] | None = None,
-        top_n: int = 5,
-        region: str = "glb",
-    ) -> list[dict[str, Any]]:
-        _ = (pool_card_ids, region)
-        self.calls_log.append("get_best_linking_partners")
-        card = self.get_card(card_id)
-        if not card:
-            return []
-        card_links = set(card.get("link_ids") or [])
-        partners: list[dict[str, Any]] = []
-        for other in self.catalog:
-            if other.get("id") == card_id:
-                continue
-            shared = card_links & set(other.get("link_ids") or [])
-            if shared:
-                partners.append(
-                    {
-                        "card_id": other.get("id"),
-                        "name": other.get("name"),
-                        "subname": other.get("subname"),
-                        "shared_links_count": len(shared),
-                        "shared_links": [f"Link_{i}" for i in shared],
-                        "shared_categories_count": 1,
-                    }
-                )
-        partners.sort(key=lambda x: x["shared_links_count"], reverse=True)
-        return partners[:top_n]
-
-    def enrich_card(
-        self,
-        card: dict[str, Any],
-        region: str = "glb",
-    ) -> dict[str, Any]:
-        _ = region
-        self.calls_log.append("enrich_card")
-        cid = card.get("id")
-        card_data = self.get_card(cid) if cid else None
-        if not card_data:
-            return card
-        enriched = dict(card)
-        for k in ("name", "subname", "rarity", "element", "leader_skill", "passive_skill"):
-            if k in card_data and k not in enriched:
-                enriched[k] = card_data[k]
-        return enriched
-
-    def enrich_box(
-        self,
-        cards: list[dict[str, Any]],
-        region: str = "glb",
-    ) -> list[dict[str, Any]]:
-        self.calls_log.append("enrich_box")
-        return [self.enrich_card(c, region=region) for c in cards]
 
 
 class FakeHTTPResponse:

@@ -18,24 +18,13 @@ import tempfile
 import urllib.request
 from typing import Any
 
+from dokkan_eza_link_farmer.core.system_tools import sanitize_process_env
+
 logger = logging.getLogger(__name__)
 
 REPO_OWNER = "SolaneHub"
 REPO_NAME = "Dokkan-EZALink-Farmer"
 GITHUB_API_LATEST = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
-
-
-def sanitize_process_env() -> dict[str, str]:
-    """
-    Sanitizes environment variables for child processes.
-    Removes PyInstaller temporary paths (_MEIPASS, LD_LIBRARY_PATH modifications)
-    to prevent child processes or updated executables from colliding with current runtime.
-    """
-    env = os.environ.copy()
-    keys_to_clean = ["_MEIPASS", "_MEIPASS2", "PYTHONPATH", "PYTHONHOME"]
-    for key in keys_to_clean:
-        env.pop(key, None)
-    return env
 
 
 def compute_file_sha256(file_path: str) -> str:

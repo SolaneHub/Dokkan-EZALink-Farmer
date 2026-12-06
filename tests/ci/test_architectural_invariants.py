@@ -34,31 +34,88 @@ def test_all_src_files_ast_parseable() -> None:
         assert isinstance(tree, ast.Module)
 
 
-def test_pure_ai_solver_and_team_builder_isolation() -> None:
-    """Verify ai/solver.py and ai/team_builder.py never import ADBClient or Vision."""
-    for rel_path in ("ai/solver.py", "ai/team_builder.py"):
-        target = SRC_DIR / rel_path
-        assert target.exists(), f"Missing expected module: {target}"
-        imported = _extract_imported_modules(target)
+def test_pure_ai_layer_isolation() -> None:
+    """Verify ai/ (except ai/endgame/) never imports automation/ or integrations.adb_client."""
+    ai_dir = SRC_DIR / "ai"
+    endgame_dir = ai_dir / "endgame"
+    for py_file in ai_dir.rglob("*.py"):
+        if endgame_dir in py_file.parents:
+            continue
+        imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
             for mod in imported
-            if "adb_client" in mod
-            or mod.startswith(
+            if mod.startswith(
                 (
-                    "dokkan_eza_link_farmer.automation.vision",
-                    "dokkan_eza_link_farmer.automation.game_state",
-                    "dokkan_eza_link_farmer.automation.tasks",
+                    "dokkan_eza_link_farmer.automation",
+                    "dokkan_eza_link_farmer.integrations.adb_client",
                 )
             )
+            or "adb_client" in mod
         ]
-        assert not forbidden, f"{rel_path} must remain pure, found forbidden imports: {forbidden}"
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} must remain pure, found forbidden imports: {forbidden}"
 
 
-def test_integrations_layer_does_not_import_ui() -> None:
-    """Verify integrations/ does not depend on ui/."""
+def test_integrations_layer_isolation() -> None:
+    """Verify integrations/ does not import ui/, automation/, ai/, or core.updater.
+
+    Only core.system_tools is allowed across integrations/, plus core.bot_engine/core.i18n
+    exclusively in discord_bot.py.
+    """
     integrations_dir = SRC_DIR / "integrations"
     for py_file in integrations_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
+        forbidden: list[str] = []
+        for mod in imported:
+            if mod.startswith(
+                (
+                    "dokkan_eza_link_farmer.ui",
+                    "dokkan_eza_link_farmer.automation",
+                    "dokkan_eza_link_farmer.ai",
+                    "dokkan_eza_link_farmer.core.updater",
+                )
+            ):
+                forbidden.append(mod)
+            elif mod.startswith("dokkan_eza_link_farmer.core"):
+                allowed_core = (
+                    (
+                        "dokkan_eza_link_farmer.core.system_tools",
+                        "dokkan_eza_link_farmer.core.bot_engine",
+                        "dokkan_eza_link_farmer.core.i18n",
+                    )
+                    if py_file.name == "discord_bot.py"
+                    else ("dokkan_eza_link_farmer.core.system_tools",)
+                )
+                if not mod.startswith(allowed_core):
+                    forbidden.append(mod)
+        assert not forbidden, f"{py_file.name} violates integrations/ boundary: {forbidden}"
+
+
+def test_core_layer_does_not_import_ui() -> None:
+    """Verify core/ does not depend on ui/."""
+    core_dir = SRC_DIR / "core"
+    for py_file in core_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
         forbidden = [mod for mod in imported if mod.startswith("dokkan_eza_link_farmer.ui")]
         assert not forbidden, f"{py_file.name} imports UI modules: {forbidden}"
+
+
+def test_ui_layer_does_not_import_low_level_internals() -> None:
+    """Verify ui/ does not import adb_client, vision, game_state, or cv2."""
+    ui_dir = SRC_DIR / "ui"
+    for py_file in ui_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod == "cv2"
+            or mod.startswith(
+                (
+                    "dokkan_eza_link_farmer.integrations.adb_client",
+                    "dokkan_eza_link_farmer.automation.vision",
+                    "dokkan_eza_link_farmer.automation.game_state",
+                )
+            )
+        ]
+        assert not forbidden, f"{py_file.name} imports forbidden low-level modules: {forbidden}"

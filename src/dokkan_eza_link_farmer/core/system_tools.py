@@ -550,3 +550,16 @@ class ToolLocator:
             },
             "install_help": install_help,
         }
+
+
+def sanitize_process_env() -> dict[str, str]:
+    """Sanitizes environment variables for child processes.
+
+    Removes PyInstaller temporary paths (_MEIPASS, LD_LIBRARY_PATH modifications)
+    to prevent child processes or updated executables from colliding with current runtime.
+    """
+    env = os.environ.copy()
+    keys_to_clean = ["_MEIPASS", "_MEIPASS2", "PYTHONPATH", "PYTHONHOME"]
+    for key in keys_to_clean:
+        env.pop(key, None)
+    return env

@@ -635,8 +635,6 @@ class DokkanDBClient:
         }
 
         # Enrich boss cards with categories if not present
-        from dokkan_eza_link_farmer.ai.boss_models import infer_boss_categories_from_name
-
         for cid in all_card_ids:
             card = cards_map.get(cid)
             if card and (
@@ -705,8 +703,6 @@ class DokkanDBClient:
                     phase_actions += max(1, e_actions)
 
                     b_cats = card.get("category_names") or card.get("categories") or []
-                    if not b_cats:
-                        b_cats = infer_boss_categories_from_name(card.get("name", ""))
                     b_class = "Extreme" if elem >= 20 else ("Super" if elem >= 10 else "")
 
                     boss_mechanics = [
@@ -824,12 +820,6 @@ class DokkanDBClient:
         ]
 
         return missions
-
-    def load_banner_template(self, banner_path: str) -> Any:
-        """Delegates banner image loading to Vision to keep REST client free of cv2/numpy."""
-        from dokkan_eza_link_farmer.automation.vision import Vision
-
-        return Vision.load_banner_template(banner_path)
 
     def get_categories(
         self, region: str = "glb", force_refresh: bool = False
@@ -1353,10 +1343,22 @@ class DokkanDBClient:
         return results
 
     def get_user_box_card_ids(self) -> list[int]:
-        """Delegates reading player-owned card IDs to ai.syncer."""
-        from dokkan_eza_link_farmer.ai.syncer import load_user_box_card_ids
-
-        return load_user_box_card_ids()
+        """Reads player-owned card IDs from schema v3 user_box.json if available."""
+        box_path = AppPaths.get_user_box_path()
+        if not os.path.exists(box_path):
+            return []
+        try:
+            with open(box_path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or data.get("schema_version") != 3:
+                return []
+            cards = data.get("cards")
+            if not isinstance(cards, list):
+                return []
+            return [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
+        except (OSError, ValueError, TypeError) as e:
+            logger.warning("Error reading user box file %s: %s", box_path, e)
+            return []
 
     def get_challenge_missions(
         self,
@@ -1458,37 +1460,3 @@ class DokkanDBClient:
             return stage_matched
 
         return matched
-
-    def get_best_linking_partners(
-        self,
-        card_id: int,
-        pool_card_ids: list[int] | None = None,
-        top_n: int = 5,
-        region: str = "glb",
-    ) -> list[dict[str, Any]]:
-        """Delegates link synergy computation to ai.syncer."""
-        from dokkan_eza_link_farmer.ai.syncer import find_best_linking_partners
-
-        return find_best_linking_partners(
-            self, card_id, pool_card_ids=pool_card_ids, top_n=top_n, region=region
-        )
-
-    def enrich_card(
-        self,
-        card: dict[str, Any],
-        region: str = "glb",
-    ) -> dict[str, Any]:
-        """Delegates card enrichment to ai.syncer."""
-        from dokkan_eza_link_farmer.ai.syncer import enrich_card_data
-
-        return enrich_card_data(self, card, region=region)
-
-    def enrich_box(
-        self,
-        cards: list[dict[str, Any]],
-        region: str = "glb",
-    ) -> list[dict[str, Any]]:
-        """Delegates box enrichment to ai.syncer."""
-        from dokkan_eza_link_farmer.ai.syncer import enrich_box_cards
-
-        return enrich_box_cards(self, cards, region=region)

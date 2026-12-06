@@ -16,8 +16,7 @@ from typing import Any, ClassVar, Protocol, runtime_checkable
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.core.system_tools import AppPaths, ToolLocator
-from dokkan_eza_link_farmer.core.updater import sanitize_process_env
+from dokkan_eza_link_farmer.core.system_tools import AppPaths, ToolLocator, sanitize_process_env
 
 logger = logging.getLogger(__name__)
 
