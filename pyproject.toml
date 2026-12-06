@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 authors = [
     { name = "SolaneHub" }
 ]
-keywords = ["dokkan-battle", "eza-farm", "link-leveling", "box-scanner", "ai-team-builder", "zeni-farm", "automation", "adb", "computer-vision", "discord-bot"]
+keywords = ["dokkan-battle", "eza-farm", "link-leveling", "box-scanner", "ai-team-builder", "zeni-farm", "automation", "adb", "computer-vision"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: MacOS X",
@@ -37,9 +37,6 @@ dependencies = [
     "rapidocr-onnxruntime>=1.3.0",
 ]
 
-[project.optional-dependencies]
-discord = ["discord.py>=2.3.0"]
-
 [dependency-groups]
 dev = [
     "pytest>=7.4.0",
@@ -52,8 +49,6 @@ dev = [
 link-mode = "copy"
 
 [project.scripts]
-Launch-Dokkan-EZALink = "dokkan_eza_link_farmer.__main__:main"
-dokkan-eza-link = "dokkan_eza_link_farmer.__main__:main"
 dokkan-farmer = "dokkan_eza_link_farmer.__main__:main"
 
 [tool.hatch.build.targets.wheel]

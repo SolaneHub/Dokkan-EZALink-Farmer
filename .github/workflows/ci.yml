@@ -36,9 +36,7 @@ jobs:
         run: uv run python tools/run_matrix.py --tier release
 
       - name: Packaging & Build Script Smoke Check
-        run: |
-          uv run python build_exe.py --help
-          uv run python -c "import dokkan_eza_link_farmer, PyInstaller; print(dokkan_eza_link_farmer.__file__, PyInstaller.__version__)"
+        run: uv run python -c "import dokkan_eza_link_farmer, PyInstaller; print(dokkan_eza_link_farmer.__file__, PyInstaller.__version__)"
 
   soak:
     name: Soak & Full Matrix (${{ matrix.os }})

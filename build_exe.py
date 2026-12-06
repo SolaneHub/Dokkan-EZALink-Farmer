@@ -12,7 +12,6 @@ Usage:
 
 import argparse
 import contextlib
-import importlib.util
 import io
 import os
 import shutil
@@ -32,8 +31,6 @@ def copy_docs(root_dir: str, target_dir: str) -> None:
     for doc_file in [
         "COMMANDS.md",
         "COMMANDS.it.md",
-        "DISCORD_SETUP.md",
-        "DISCORD_SETUP.it.md",
         "README.md",
     ]:
         candidates = [
@@ -160,11 +157,7 @@ def build(onefile: bool = False) -> None:
         "--hidden-import",
         "dokkan_eza_link_farmer.ai.dokkandb_parser",
         "--hidden-import",
-        "dokkan_eza_link_farmer.ai.client",
-        "--hidden-import",
         "dokkan_eza_link_farmer.ai.synergy",
-        "--hidden-import",
-        "dokkan_eza_link_farmer.ai.llm_advisor",
         "--hidden-import",
         "dokkan_eza_link_farmer.ai.solver_gimmicks",
         "--hidden-import",
@@ -194,9 +187,6 @@ def build(onefile: bool = False) -> None:
         "--hidden-import",
         "dokkan_eza_link_farmer.ui.formatters",
     ]
-
-    if importlib.util.find_spec("discord") is not None:
-        cmd.extend(["--hidden-import", "discord"])
 
     if onefile:
         cmd.append("--onefile")
