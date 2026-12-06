@@ -459,7 +459,7 @@ class DokkanConstraintSolver:
 
             if boss_stage is not None and len(scored) > 1:
                 cand_map = {c.id: eligible_pairs for c, _, eligible_pairs in tier_cands}
-                top_k = scored[:4]
+                top_k = scored[:2]
                 reranked: list[tuple[DokkanCard, float, int]] = []
                 for c, base_l_score, cov_prio in top_k:
                     l_ev = evaluate_card(c, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache)
