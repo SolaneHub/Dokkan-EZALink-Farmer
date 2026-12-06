@@ -1,13 +1,7 @@
 from __future__ import annotations
 
-import json
 import logging
-import os
 from typing import TYPE_CHECKING, Any
-
-import requests
-
-from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
@@ -255,37 +249,6 @@ def get_recommended_support_items(
     return result
 
 
-def fetch_all_support_memories(force_refresh: bool = False) -> list[dict[str, Any]]:
-    """Fetches support memories from DokkanDB API or local cache."""
-    cache_file = os.path.join(AppPaths.get_cache_dir(), "dokkandb_support_memories.json")
-    if not force_refresh and os.path.exists(cache_file):
-        try:
-            with open(cache_file, encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list) and data:
-                    return data
-        except Exception as e:
-            logger.debug(f"Failed loading support memories cache: {e}")
-
-    url = "https://api.dokkandb.com/api/support-memories"
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Referer": "https://dokkandb.com/",
-    }
-    try:
-        resp = requests.get(url, headers=headers, timeout=10)
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, list):
-                os.makedirs(os.path.dirname(os.path.abspath(cache_file)), exist_ok=True)
-                atomic_write_json(cache_file, data)
-                return data
-    except Exception as e:
-        logger.debug(f"Could not fetch support memories from DokkanDB: {e}")
-
-    return CURATED_PERMANENT_MEMORIES
-
-
 def get_recommended_support_memory(
     team_cards: list[DokkanCard],
     boss_stage: Any | None = None,
@@ -306,7 +269,7 @@ def get_recommended_support_memory(
             "duration": (
                 "Tutta la durata della battaglia (Permanente)"
                 if lang == "it"
-                else "Entire battle duration (Permanente)"
+                else "Entire battle duration (Permanent)"
             ),
             "matched_category": (
                 "Universale (Tutti gli alleati)" if lang == "it" else "Universal (All allies)"
@@ -367,7 +330,7 @@ def get_recommended_support_memory(
             "duration": (
                 "Tutta la durata della battaglia (Permanente)"
                 if lang == "it"
-                else "Entire battle duration (Permanente)"
+                else "Entire battle duration (Permanent)"
             ),
             "matched_category": cat_str,
             "tactical_rationale": rationale,
