@@ -54,7 +54,6 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 | `--scan-box` | `[max_cards]` | Esegue la scansione autonoma del box tramite RapidOCR on-device, sincronizza e arricchisce i dati da DokkanDB, salvando in `~/.dokkan-farmer/user_box.json` e registrando i log di debug in `~/.dokkan-farmer/box_scan.log` |
 | `--ai-run` | `[stage_id]` | Avvia il loop autonomo di Trial & Error con memoria episodica contro i boss di Red Zone e Blue Zone (default: `10101` Broly) |
 | `--team` | `[stage\|url]` | Avvia il Team Builder deterministico per un URL DokkanDB, evento/stage, alias o selettore interattivo |
-| `--with-llm` | *nessuno* | Attiva l'advisor LLM locale (Ollama) per tattiche avanzate (default: 100% deterministico) |
 | `--yes`, `-y` | *nessuno* | Salta le conferme interattive e i prompt di selezione missioni |
 | `--dry-run` | *nessuno* | Esegue il loop AI Endgame o i task in modalità dry-run (simulazione senza tap sul dispositivo) |
 | `--force-solve` | *nessuno* | Ignora i team vincenti in cache e forza il ricalcolo del solver |
@@ -62,7 +61,6 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 | `--boost` / `--no-boost` | *nessuno* | Attiva (`--boost`) o disattiva forzatamente (`--no-boost`) l'uso delle cariche Boost durante il Link Level farming |
 | `--meat` / `--no-meat` | *nessuno* | Attiva (`--meat`) o disattiva (`--no-meat`) il ripristino stamina bilanciato con Aged Meat (S/M/L) |
 | `--scrcpy` | *nessuno* | Apre la finestra di mirroring a latenza zero dello schermo del telefono |
-| `--discord` | *nessuno* | Avvia il bot in background collegato a Discord per il controllo remoto |
 | `--config` | `<percorso>` | Specifica un file di configurazione personalizzato (default: `config/settings.yaml`) |
 
 ### Esempi Rapidi:
@@ -126,7 +124,6 @@ Eseguire il file senza parametri avvia la console interattiva Rich con log color
 | `scan-box` | `scan-box [max]` | Scansiona il box di carte a cicli di scorrimento continui, estraendo titoli, stelle rainbow, copie e salvando in `~/.dokkan-farmer/user_box.json` con log di debug in `~/.dokkan-farmer/box_scan.log` |
 | `ai-run` | `ai-run [stage_id]` | Avvia il loop autonomo Trial & Error con telemetria di combattimento contro i boss di Red Zone e Blue Zone (es. `10101`, `20101`, `rz_broly`) |
 | `challenge` / `ai-team` | `challenge [evento]` | Sintetizza la squadra e le rotazioni ottimali per le missioni tramite AI dal box scansionato |
-| `discord` | `discord [setup\|start]` | Avvia il setup guidato interattivo (`discord setup`) o avvia il bot in ascolto (`discord start`) |
 | `status` | `status` | Mostra lo stato attuale del bot, le statistiche Zeni e l'attività in corso |
 | `lang` | `lang [en\|it]` | Visualizza o cambia la lingua al volo |
 | `pause` | `pause` | Mette in pausa temporanea l'attività in corso |
@@ -139,7 +136,7 @@ Eseguire il file senza parametri avvia la console interattiva Rich con log color
 
 ## 🧠 4. AI Autonomous Endgame Runner & Box Scanner (Red Zone / Blue Zone)
 
-Dokkan-EZALink-Farmer integra un motore di intelligenza artificiale locale (Ollama DeepSeek-R1 / Qwen) con un Risolutore di Vincoli Matematici e una memoria episodica per affrontare e superare in completa autonomia gli stage più difficili di Dokkan Battle:
+Dokkan-EZALink-Farmer combina un Risolutore di Vincoli Matematici (`DokkanConstraintSolver`) con una memoria episodica per affrontare e superare in completa autonomia gli stage più difficili di Dokkan Battle:
 
 ### 1. Scansione del Box (`scan-box`):
 Esegue la scansione visiva del box tramite OCR on-device, interroga DokkanDB per arricchire abilità passive, skill leader e link skill, salvando l'inventario in `~/.dokkan-farmer/user_box.json` e memorizzando costantemente i log di debug in `~/.dokkan-farmer/box_scan.log`.
@@ -176,76 +173,6 @@ dokkan-farmer ai-run --stage 10101
 
 ---
 
-## 🤖 5. Controllo Remoto tramite Discord
-
-Dokkan-EZALink-Farmer include un bot Discord integrato per controllare e monitorare il farming da remoto tramite Slash Command (`/status`, `/screenshot`, `/eza`, `/link`, ecc.).
-
-### ⚡ Setup Guidato delle Credenziali (Nuovo Metodo Consigliato):
-
-Non è necessario modificare manualmente i file YAML! Puoi configurare il bot in pochi secondi direttamente tramite il wizard interattivo:
-
-1. **Dalla Console Interattiva CLI:**
-   ```text
-   dokkan-farmer> discord setup
-   ```
-2. **Oppure da Terminale / Riga di Comando:**
-   ```bash
-   # Con Python:
-   python -m dokkan_eza_link_farmer --discord
-
-   # Con il launcher (Windows):
-   .\Launch-Dokkan-EZALink.bat --discord
-
-   # Con l'eseguibile standalone (macOS / Linux):
-   ./Launch-Dokkan-EZALink --discord
-   ```
-   Se il bot non è ancora configurato, il wizard guidato si avvierà automaticamente chiedendoti di incollare:
-   - **Bot Token**: il token ottenuto dal Discord Developer Portal
-   - **ID Canale**: l'ID del canale testuale in cui inviare aggiornamenti e screenshot
-   - **ID Utente (opzionale)**: il tuo ID utente Discord per riservare i comandi solo a te
-
-   Il bot validerà e salverà le impostazioni in modo sicuro e persistente.
-
-> 📖 Per la guida dettagliata passo-passo su come creare l'applicazione su Discord Developer Portal e ottenere il Token in 2 minuti, consulta la [Guida Setup Discord](DISCORD_SETUP.it.md).
-
-### 🚀 Avvio del Bot Discord:
-
-Una volta configurato, puoi avviare la modalità Discord in qualsiasi momento:
-- Dalla console CLI: digita `discord start`
-- Da terminale: esegui con il flag `--discord` (`.\Launch-Dokkan-EZALink.bat --discord` su Windows o `./Launch-Dokkan-EZALink --discord` su macOS/Linux)
-
-### 🎮 Comandi Slash Disponibili su Discord:
-- `/status`: Mostra un riepilogo dettagliato con dispositivo connesso, run completate, stato attuale e statistiche Zeni/Statue di Satan.
-- `/screenshot`: Cattura lo schermo dello smartphone/emulatore in tempo reale e invia l'immagine su Discord.
-- `/eza [target_level]`: Avvia la navigazione automatica e la scalata dell'EZA fino al livello scelto (default: 999).
-- `/link [runs] [stage] [filter_rarity] [boost]`: Avvia il Link Level farming con selezione dello stage (`Area 39 Stage 3`, `Area 35 Stage 1`, `Chamber of Spirit and Time`), filtri di rarità cumulabili (`UR + LR`, `UR`, `LR`), riavvio rapido automatico con "Attempt Again" e ottimizzazione dei filtri solo alla prima run.
-- `/stop`: Interrompe l'attività da remoto in sicurezza.
-- `/pause` / `/resume`: Mette in pausa o riprende l'automazione.
-- `/scrcpy [start/stop]`: Apre o chiude la finestra video di mirroring sul PC.
-
----
-
-## 🧠 5. AI Team & Mission Solver (Modelli Universali Supportati)
-
-Dokkan-EZALink-Farmer integra modelli LLM locali (tramite Ollama) per analizzare le missioni degli eventi ad alta difficoltà (Red Zone, Supreme Magnificent Battle) e sintetizzare team ottimali dal box scansionato.
-
-### 🌟 I 3 Modelli Universali Ufficialmente Supportati (PC & Mac):
-
-| Nome Modello | Famiglia AI | Caratteristiche Principali | Ideale Per |
-|---|---|---|---|
-| **`deepseek-r1:7b`** | `deepseek_r1` | Ragionamento logico profondo passo-passo (`<think>`), analisi turn-by-turn dei boss | **Consigliato per PC (RTX 3060 Ti) & Mac (Apple Silicon M2)** |
-| **`qwen2.5:7b`** | `qwen` | Risposte dirette, veloci e strutturate in tabelle Markdown | Risposte istantanee su PC e Mac |
-| **`qwen2.5:3b`** | `qwen` | Ultraleggero (2 GB VRAM), consumo di batteria e RAM quasi nullo | MacBook Air M2 in mobilità / risparmio energetico |
-
-### 🛠️ Cambio Modello Rapido da CLI:
-Dalla console interattiva:
-```text
-dokkan-farmer> ai switch
-```
-Seleziona uno dei 3 modelli universali o inserisci un nome modello personalizzato.
-
----
-
 ## 🛠️ 5. Compilazione dell'Eseguibile Standalone (`build_exe.py`)
 
 Se modifichi il codice sorgente e desideri ricompilare il pacchetto `dist/Launch-Dokkan-EZALink`:
@@ -258,7 +185,7 @@ python build_exe.py
 python build_exe.py --onefile
 ```
 Lo script di compilazione include automaticamente:
-1. Python runtime e tutte le dipendenze compilate (`opencv`, `numpy`, `rich`, `discord.py`).
+1. Python runtime e tutte le dipendenze compilate (`opencv`, `numpy`, `rich`).
 2. Modalità `console=True` (binario console puro, zero interfacce grafiche pesanti).
 3. Tutti i template grafici di Dokkan da `templates/glb/`.
 4. Copia di `config/settings.yaml`, cataloghi traduzioni `locales/` e guide in `docs/`.

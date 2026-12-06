@@ -21,7 +21,7 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
    - `core/`: Lifecycle, task dispatch, config/paths, i18n, updater (`core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py`, `core/updater.py`).
    - `ai/`: Deterministic team solving, passive/skill parsing, endgame retry (`ai/solver.py`, `ai/team_builder.py`, `ai/endgame/runner.py`). Keep `ai/solver.py` and `ai/team_builder.py` 100% pure — never import `ADBClient` or `Vision` into them.
    - `automation/`: Screen state machine, template matching, OCR, box scanner, stateless-per-tick tasks (`automation/game_state.py`, `automation/vision.py`, `automation/scanner/`, `automation/tasks/`).
-   - `integrations/`: External I/O (`integrations/adb_client.py`, `integrations/dokkandb_client.py`, `integrations/discord_bot.py`).
+   - `integrations/`: External I/O (`integrations/adb_client.py`, `integrations/dokkandb_client.py`).
 3. **Performance & Resource Protection**:
    - Reuse `Vision.frame_context(screen)` per tick so grayscale conversions and scaled pyramids are cached.
    - Lazily initialize RapidOCR once via `get_shared_ocr()` (`SHARED_OCR_CACHE`).

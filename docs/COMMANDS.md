@@ -54,7 +54,6 @@ You can pass arguments directly to the executable to perform specific tasks with
 | `--scan-box` | `[max_cards]` | Autonomously scans character box using on-device RapidOCR, enriches metadata via DokkanDB, and saves to `~/.dokkan-farmer/user_box.json` (debug logs in `~/.dokkan-farmer/box_scan.log`) |
 | `--ai-run` | `[stage_id]` | Starts autonomous Trial & Error loop with episodic memory against Red Zone and Blue Zone challenge bosses (default: `10101` Broly) |
 | `--team` | `[stage\|url]` | Runs deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector |
-| `--with-llm` | *none* | Opt-in to local Ollama LLM advisor and tactical generation (default: 100% deterministic) |
 | `--yes`, `-y` | *none* | Skips interactive confirmation and mission selection prompts |
 | `--dry-run` | *none* | Runs AI Endgame loop or tasks in dry-run mode (simulation without live device taps) |
 | `--force-solve` | *none* | Ignores cached winning teams and forces re-running the teambuilder solver |
@@ -62,7 +61,6 @@ You can pass arguments directly to the executable to perform specific tasks with
 | `--boost` / `--no-boost` | *none* | Enables (`--boost`) or disables (`--no-boost`) using Boost energy charges during Link Level farming |
 | `--meat` / `--no-meat` | *none* | Enables (`--meat`) or disables (`--no-meat`) balanced Aged Meat (S/M/L) stamina refill |
 | `--scrcpy` | *none* | Opens the zero-latency screen mirroring window |
-| `--discord` | *none* | Runs the bot as a background service controlled remotely via Discord |
 | `--config` | `<path>` | Path to custom configuration file (default: `config/settings.yaml`) |
 
 ### Quick Examples:
@@ -123,7 +121,6 @@ Running the executable without extra arguments enters the interactive Rich termi
 | `scan-box` | `scan-box [max]` | Scans character box in automated swipe cycles, detecting titles, rainbow stars, copies, and saves to `~/.dokkan-farmer/user_box.json` (debug logs in `~/.dokkan-farmer/box_scan.log`) |
 | `ai-run` | `ai-run [stage_id]` | Starts autonomous Trial & Error loop with combat telemetry against Red Zone and Blue Zone challenge bosses (e.g. `10101`, `20101`, `rz_broly`) |
 | `challenge` / `ai-team` | `challenge [event]` | Synthesizes optimal team compositions and rotations for event missions using AI and scanned box |
-| `discord` | `discord [setup\|start]` | Starts the interactive configuration wizard (`discord setup`) or runs the bot listener (`discord start`) |
 | `status` | `status` | Shows current bot status, statistics, and running tasks |
 | `lang` | `lang [en\|it]` | Shows or dynamically changes the bot language at runtime |
 | `pause` | `pause` | Temporarily pauses the running farming task |
@@ -136,7 +133,7 @@ Running the executable without extra arguments enters the interactive Rich termi
 
 ## 🧠 4. AI Autonomous Endgame Runner & Box Scanner (Red Zone / Blue Zone)
 
-Dokkan-EZALink-Farmer integrates a local LLM inference engine (Ollama DeepSeek-R1 / Qwen) with mathematical constraint solving and episodic memory to autonomously conquer Dokkan Battle's hardest endgame stages:
+Dokkan-EZALink-Farmer pairs mathematical constraint solving (`DokkanConstraintSolver`) with episodic memory to autonomously conquer Dokkan Battle's hardest endgame stages:
 
 ### 1. Character Box Scan (`scan-box`):
 Performs on-device RapidOCR scans of your character box, queries DokkanDB to enrich passives, leader skills, and link skills, and saves the inventory to `~/.dokkan-farmer/user_box.json` while continuously capturing debug logs in `~/.dokkan-farmer/box_scan.log`.
@@ -173,73 +170,6 @@ dokkan-farmer ai-run --stage 10101
 
 ---
 
-## 🤖 5. Remote Control via Discord
-
-Dokkan-EZALink-Farmer comes with an integrated Discord bot allowing you to fully monitor and control farming sessions remotely using Slash Commands (`/status`, `/screenshot`, `/eza`, `/link`, etc.).
-
-### ⚡ Interactive Setup Wizard (Recommended Method):
-
-You do NOT need to edit YAML files manually! You can set up your Discord bot in seconds through the interactive wizard:
-
-1. **From the Interactive CLI Console:**
-   ```text
-   dokkan-farmer> discord setup
-   ```
-2. **Or from the Terminal / Command Prompt:**
-   ```bash
-   # With Python:
-   python -m dokkan_eza_link_farmer --discord
-
-   # With standalone executable (macOS / Linux):
-   ./Launch-Dokkan-EZALink --discord
-   ```
-   If not yet configured, the setup wizard will launch automatically and prompt you to input:
-   - **Bot Token**: Your bot token copied from the Discord Developer Portal
-   - **Channel ID**: The text channel ID for status messages and screenshots
-   - **User ID (optional)**: Your Discord User ID to restrict commands strictly to yourself
-
-   The wizard validates and persists these credentials automatically.
-
-> 📖 For a complete step-by-step tutorial on creating your bot application on Discord Developer Portal in under 2 minutes, see the [Discord Setup Guide](DISCORD_SETUP.md).
-
-### 🚀 Starting the Discord Bot:
-
-Once configured, run the Discord bot anytime:
-- From the interactive console: type `discord start`
-- From the command line: pass the `--discord` flag (`.\Launch-Dokkan-EZALink.bat --discord` on Windows or `./Launch-Dokkan-EZALink --discord` on macOS/Linux)
-
-### 🎮 Available Discord Slash Commands:
-- `/status`: Displays an embed card with connected device, completed runs, active state, and Zeni / Platinum Statue statistics.
-- `/screenshot`: Captures phone display and sends a real-time screenshot directly to Discord.
-- `/eza [target_level]`: Initiates automated EZA navigation and continuous climb to target level (default: 999).
-- `/link [runs] [stage] [filter_rarity] [boost]`: Starts automated Link Leveling with selectable stage (`Area 39 Stage 3`, `Area 35 Stage 1`, `Chamber of Spirit and Time`), cumulative rarity filters (`UR + LR`, `UR`, `LR`), automatic "Attempt Again" rapid restart looping, and single-setup Run 1 filter optimization.
-- `/stop`: Aborts the current running task remotely and safely.
-- `/pause` / `/resume`: Pauses or resumes automation.
-- `/scrcpy [start/stop]`: Controls the screen mirroring window on the host computer.
-
----
-
-## 🧠 5. AI Team & Mission Solver (Universal Models)
-
-Dokkan-EZALink-Farmer integrates local and remote LLM reasoning to solve challenge event missions (Red Zone, Supreme Magnificent Battle) and optimize team rotations.
-
-### 🌟 Officially Supported Universal Models (PC & Mac):
-
-| Model Name | Model Family | Key Capabilities | Best For |
-|---|---|---|---|
-| **`deepseek-r1:7b`** | `deepseek_r1` | Full step-by-step Chain of Thought (`<think>`) reasoning, multi-phase boss mechanics analysis | **Recommended for PC (RTX 3060 Ti) & Mac (Apple Silicon M2)** |
-| **`qwen2.5:7b`** | `qwen` | Direct structured Markdown output, immediate tactical breakdown | High-speed direct analysis on PC & Mac |
-| **`qwen2.5:3b`** | `qwen` | Ultra-compact (2GB VRAM), zero CPU/battery pressure | MacBook Air M2 on battery saving mode |
-
-### 🛠️ Switching Models via CLI:
-From the interactive console:
-```text
-dokkan-farmer> ai switch
-```
-Select between the 3 universal models or enter a custom model name.
-
----
-
 ## 🛠️ 5. Compiling Standalone Executables (`build_exe.py`)
 
 If you modify the source code and wish to recompile the `dist/Launch-Dokkan-EZALink` distribution:
@@ -252,7 +182,7 @@ python build_exe.py
 python build_exe.py --onefile
 ```
 The build script automatically handles:
-1. Bundling Python runtime and all dependencies (`opencv`, `numpy`, `rich`, `discord.py`).
+1. Bundling Python runtime and all dependencies (`opencv`, `numpy`, `rich`).
 2. Setting `console=True` (strictly terminal-only, no GUI wrappers).
 3. Embedding all CV template assets from `templates/glb/`.
 4. Copying `config/settings.yaml`, translation catalogs `locales/`, and documentation files into the distribution folder.

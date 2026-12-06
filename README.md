@@ -41,8 +41,7 @@
 <p align="center">
   📖 <b>Documentation Guides:</b> 
   <a href="docs/COMMANDS.md">🇬🇧 Full Commands Guide</a> • 
-  <a href="docs/COMMANDS.it.md">🇮🇹 Guida Comandi (Italiano)</a> • 
-  <a href="docs/DISCORD_SETUP.md">💬 Discord Setup Guide</a>
+  <a href="docs/COMMANDS.it.md">🇮🇹 Guida Comandi (Italiano)</a>
 </p>
 
 ---
@@ -52,7 +51,7 @@
 - **Laser-Focused Endgame Automation**:
   - **1. Infinite Zeni via Extreme Z-Battle (EZA Lv. 999)**: Automatically climbs Z-Battles up to Level 999, farming infinite Platinum Hercule Statues (~1.5M Zeni per stage clear) with 0 Stamina cost.
   - **2. Advanced Multi-Stage Link Leveling & Deck Rotation**:
-    - **Interactive Stage Selection**: Choose between top farming locations via an interactive terminal dropdown or Discord command:
+    - **Interactive Stage Selection**: Choose between top farming locations via an interactive terminal dropdown:
       - **Area 39 Stage 3**: Great stamina-friendly option (also drops green gems) | 5 fights.
       - **Area 35 Stage 1**: Good stamina-friendly option (also drops blue gems) | 4 fights.
       - **Chamber of Spirit and Time** (*Stanza dello Spirito e del Tempo*): Daily link level event.
@@ -66,11 +65,9 @@
     - **Card Skin & Special Effect Tolerance**: Robust against animated skins, Survival Passive frames, and corner chromatic aura effects.
     - **DokkanDB Metadata & Synergy Enrichment**: Automatically fetches leader skills, passive details, categories, link skills, and optimal linking partner scores with exponential backoff retry into `~/.dokkan-farmer/cache/user_box.json`.
   - **4. Deterministic Team Builder & Challenge Mission Solver**:
-    - **100% Deterministic Default (`--with-llm` Opt-In)**: Uses `DokkanConstraintSolver` for fast, reproducible team synthesis; optionally enables local Ollama LLM tactical advice (`granite4:micro-h` in `settings.yaml`) via `--with-llm`.
+    - **100% Deterministic Solver**: Uses `DokkanConstraintSolver` for fast, reproducible team synthesis without external LLM dependencies.
     - **Smart Slot 1 Tank Detection & Rotation Optimizer**: Evaluates guard, damage reduction, stacking DEF, dodge, and Ki link synergies to build mathematically optimal main rotations (Slots 1 & 2) and floaters (Slot 3).
     - **Multi-Mission Bundling**: Automatically parses event mission constraints (e.g. Category restrictions, Rainbow typing, itemless clears) and compiles teams from the player's scanned `~/.dokkan-farmer/cache/user_box.json`.
-- **Dual-Engine Operation (Local CLI & Discord Bot)**:
-  - Operate entirely via local terminal commands or deploy the Discord bot daemon to start, pause, inspect, and receive completion alerts remotely on mobile.
 - **Autonomous ToolLocator Discovery**:
   - Probes and detects `adb` and `scrcpy` across Windows (WinGet, Scoop, Chocolatey, Program Files, Downloads), macOS (Homebrew Apple Silicon & Intel, Android SDK), and Linux with zero PATH configuration required.
 - **Multi-Instance Collision Protection**:
@@ -95,12 +92,10 @@ The bot detects and operates in both **English** and **Italian** game clients se
 | **Character Box Scanner** | Character List (Box) | Automated grid scrolling, RapidOCR recognition & DokkanDB sync | **0 STA** | Catalogues hundreds of cards, rainbow stars & copies into `~/.dokkan-farmer/cache/user_box.json` |
 | **AI Team & Mission Solver** | Red Zone / Supreme Battle Spectacle / EZA | Strategic team synthesis from scanned box | **0 STA** | Slot 1 tank selection, link synergy rotation builder & multi-mission bundling |
 | **Boost Support** | Link Level Stages | Toggles Boost on/off (`--boost` / `--no-boost`) | Normal | Maximizes link skill level-up chance |
-| **Emergency Stops** | Any Mode | Stops safely on Game Over, full box, or limit | - | Alerts user via CLI & Discord |
+| **Emergency Stops** | Any Mode | Stops safely on Game Over, full box, or limit | - | Alerts user via CLI |
 
 > [!TIP]
-> **Optional Local LLM (`--with-llm`)**: Team building is 100% deterministic by default via `DokkanConstraintSolver`. Pass `--with-llm` (or set `ai.enabled: true` in `settings.yaml`) to enable optional local Ollama tactical advice (default model: `granite4:micro-h`).
->
-> **Zero Latency Phone Mirroring**: Connect your physical Android phone with USB Debugging enabled and run `.\dist\Launch-Dokkan-EZALink.exe --scrcpy` (or `uv run Launch-Dokkan-EZALink --scrcpy`) to project your phone's screen directly onto your desktop monitor with zero latency.
+> **Zero Latency Phone Mirroring**: Connect your physical Android phone with USB Debugging enabled and run `.\dist\Launch-Dokkan-EZALink.exe --scrcpy` (or `uv run dokkan-farmer --scrcpy`) to project your phone's screen directly onto your desktop monitor with zero latency.
 
 ---
 
@@ -127,7 +122,6 @@ The bot detects and operates in both **English** and **Italian** game clients se
 | `--challenge [EVT]`| Solves challenge event missions and builds optimal team from `config/box.json` | - |
 | `--boost` / `--no-boost` | Enables or disables Boost Energy multiplier for Link Level runs | Config |
 | `--scrcpy` | Launches zero-latency Android screen mirroring window on PC | - |
-| `--discord` | Launches Discord Bot daemon for remote mobile control | - |
 | `--check-updates` | Checks official GitHub Releases for newer verified updates | - |
 | `--lang {en,it}` | Overrides interface language (`en` = English, `it` = Italian) | Auto |
 | `--config <PATH>` | Custom path to YAML configuration file | `config/settings.yaml` |
@@ -152,7 +146,6 @@ src/dokkan_eza_link_farmer/
 ├── ai/                       # Deterministic Solver, Strategy & Endgame Runner
 │   ├── boss_catalog.py       # Endgame boss stage definitions & phase metadata
 │   ├── card_models.py        # Character card, link synergy, and team data models
-│   ├── client.py             # Opt-in Ollama/OpenAI-compatible LLM client (`--with-llm`)
 │   ├── endgame/              # Autonomous trial-and-error runner & telemetry
 │   ├── mission_solver.py     # Event mission parser and constraint bundler
 │   ├── solver.py             # Deterministic mathematical constraint solver
@@ -171,8 +164,7 @@ src/dokkan_eza_link_farmer/
 │
 ├── integrations/             # External services & protocols
 │   ├── adb_client.py         # High-speed ADB socket wrapper & screencap decoder
-│   ├── dokkandb_client.py    # DokkanDB REST API client, partner analysis & caching
-│   └── discord_bot.py        # Discord.py bot with slash commands & image streaming
+│   └── dokkandb_client.py    # DokkanDB REST API client, partner analysis & caching
 │
 ├── ui/                       # Presentation layer
 │   ├── briefing.py           # Pre-run briefing & team summary presentation
