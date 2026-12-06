@@ -60,6 +60,6 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 - **Keep `ai/solver.py` pure**: Never import `ADBClient` or `Vision` into `ai/solver.py` or `ai/team_builder.py`; all solver inputs must be in-memory models (`DokkanCard`, `BossStage`).
 - **Keep `tasks/` stateless across ticks**: Task loops must derive their next action from the current `GameState` so app restarts (`auto_restart_app`) recover cleanly.
-- **Fast vs. Full Quality Gate (`scripts/quality_gate.py`)**:
-  - **Fast (`--fast`, default)**: `ruff check`, `ruff format --check`, and `pytest -m "not slow" -q` (in-memory logical tests, target `< 20s`).
-  - **Full (`--full`)**: Adds `pyright` (strict type checking) and the full `pytest` matrix including `slow` end-to-end vision/OCR tests.
+- **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
+  - **Fast (`--tier fast`)**: `ruff check`, `ruff format --check`, `pyright`, and fast in-memory `pytest` tests (SLA `< 20s`).
+  - **Release (`--tier release`)**: adds `tools/bench_solver.py`, packaging smoke check (`build_exe.py`), CI invariant tests, and `slow` end-to-end vision/OCR tests.

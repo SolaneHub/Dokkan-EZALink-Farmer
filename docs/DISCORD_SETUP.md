@@ -2,7 +2,7 @@
 
 This guide explains how to create, configure, and connect your own Discord bot to **Dokkan-EZALink-Farmer** in under 2 minutes.
 
-Works seamlessly whether you run the bot from Python source (`python main.py`) or use the launcher (`Launch-Dokkan-EZALink.bat` / `Launch-Dokkan-EZALink`).
+Works seamlessly whether you run the bot from Python source (`python -m dokkan_eza_link_farmer`) or use the launcher (`Launch-Dokkan-EZALink.bat` / `Launch-Dokkan-EZALink`).
 
 ---
 
@@ -68,7 +68,7 @@ dokkan-farmer> discord setup
 ```
 Or launch directly from terminal with:
 ```bash
-python main.py --discord
+python -m dokkan_eza_link_farmer --discord
 # or with launcher / standalone binary:
 .\Launch-Dokkan-EZALink.bat --discord
 # or: ./Launch-Dokkan-EZALink --discord (macOS/Linux)
@@ -88,7 +88,7 @@ discord:
 
 ## 🎮 Available Discord Commands
 
-Once the bot is running (`python main.py --discord` or `discord start` from console):
+Once the bot is running (`python -m dokkan_eza_link_farmer --discord` or `discord start` from console):
 
 | Command | Description |
 |---|---|

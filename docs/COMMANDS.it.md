@@ -29,7 +29,7 @@ In alternativa, puoi aprirlo da qualsiasi riga di comando:
 # Windows (PowerShell / CMD):
 .\Launch-Dokkan-EZALink.bat
 # oppure con Python:
-python main.py
+python -m dokkan_eza_link_farmer
 
 # macOS / Linux:
 ./Launch-Dokkan-EZALink
@@ -191,7 +191,7 @@ Non è necessario modificare manualmente i file YAML! Puoi configurare il bot in
 2. **Oppure da Terminale / Riga di Comando:**
    ```bash
    # Con Python:
-   python main.py --discord
+   python -m dokkan_eza_link_farmer --discord
 
    # Con il launcher (Windows):
    .\Launch-Dokkan-EZALink.bat --discord
@@ -246,16 +246,16 @@ Seleziona uno dei 3 modelli universali o inserisci un nome modello personalizzat
 
 ---
 
-## 🛠️ 5. Compilazione dell'Eseguibile Standalone (`scripts/build_dist.py`)
+## 🛠️ 5. Compilazione dell'Eseguibile Standalone (`build_exe.py`)
 
 Se modifichi il codice sorgente e desideri ricompilare il pacchetto `dist/Launch-Dokkan-EZALink`:
 
 ```bash
 # Compilazione in cartella distribuibile (--onedir)
-python scripts/build_dist.py
+python build_exe.py
 
 # Oppure compilazione in un singolo file eseguibile (--onefile)
-python scripts/build_dist.py --onefile
+python build_exe.py --onefile
 ```
 Lo script di compilazione include automaticamente:
 1. Python runtime e tutte le dipendenze compilate (`opencv`, `numpy`, `rich`, `discord.py`).

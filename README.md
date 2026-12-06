@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/SolaneHub/Dokkan-EZALink-Farmer/releases"><img src="https://img.shields.io/badge/release-v2.5.0-blue.svg" alt="Release"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python"></a>
   <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platform"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/badge/code%20style-ruff-000000.svg" alt="Code Style: Ruff"></a>
   <a href="https://github.com/microsoft/pyright"><img src="https://img.shields.io/badge/type%20checked-pyright-green.svg" alt="Type Checked: Pyright"></a>
@@ -78,7 +78,7 @@
 - **Subprocess Environment Isolation**:
   - Automatically purges PyInstaller runtime variables (`_MEIPASS`, `PYTHONPATH`) when spawning child processes, avoiding DLL conflicts with `scrcpy` and ADB.
 - **Modern Deterministic Python Packaging**:
-  - Managed strictly via [uv](https://docs.astral.sh/uv/) and Hatchling with Python 3.10+ requirement, passing `ruff` and `pyright` in `strict` mode with 0 errors and 0 warnings.
+  - Managed strictly via [uv](https://docs.astral.sh/uv/) and Hatchling with Python 3.12+ requirement, passing `ruff` and `pyright` in `strict` mode with 0 errors and 0 warnings.
 
 ---
 
@@ -107,7 +107,7 @@ The bot detects and operates in both **English** and **Italian** game clients se
 <h2 id="quick-start">🚀 Quick Start</h2>
 
 1. **Download**: Grab the pre-compiled executable [Launch-Dokkan-EZALink.exe](https://github.com/SolaneHub/Dokkan-EZALink-Farmer/releases/latest/download/Launch-Dokkan-EZALink.exe) from Releases.
-2. **Launch**: Run `Launch-Dokkan-EZALink.exe` (or use `main.py` in developer mode).
+2. **Launch**: Run `Launch-Dokkan-EZALink.exe` (or `uv run python -m dokkan_eza_link_farmer` in developer mode).
 3. **Connect Device**: Start your emulator (BlueStacks, LDPlayer, MuMu 12) or plug in your phone via USB with USB Debugging enabled. The bot detects it automatically!
 
 ---
@@ -200,7 +200,7 @@ If your antivirus or Windows SmartScreen displays an alert, here is exactly why 
 #### 1. Why `Launch-Dokkan-EZALink.exe` shows heuristic detections:
 - **Microsoft Defender (`Trojan:Win32/Wacatac.B!ml`)**:
   - The **`!ml`** suffix stands explicitly for **Machine Learning** — this is an automated cloud heuristic guess, not a known virus signature match.
-  - `Launch-Dokkan-EZALink` is packaged using **PyInstaller**, which bundles Python 3.11 and dependencies into a self-extracting executable. Because some malware authors also package malicious scripts using packers, automated cloud ML heuristics frequently misclassify fresh, unsigned PyInstaller binaries under generic names like `Wacatac.B!ml`.
+  - `Launch-Dokkan-EZALink` is packaged using **PyInstaller**, which bundles Python 3.12 and dependencies into a self-extracting executable. Because some malware authors also package malicious scripts using packers, automated cloud ML heuristics frequently misclassify fresh, unsigned PyInstaller binaries under generic names like `Wacatac.B!ml`.
 - **Static AI / Generic Scanners** (`SentinelOne: Static AI - Suspicious PE`, `Bkav Pro`):
   - These engines flag the binary due to legitimate Windows API calls: creating a named Windows mutex (used to enforce a single running instance on ADB sockets) and opening ADB loopback sockets.
 - **Lack of Expensive EV Code-Signing Certificate**:
@@ -228,7 +228,7 @@ If you prefer not to use pre-compiled binaries, you can inspect the full source 
 git clone https://github.com/SolaneHub/Dokkan-EZALink-Farmer.git
 cd Dokkan-EZALink-Farmer
 uv sync
-uv run python scripts/build_dist.py
+uv run python build_exe.py
 ```
 Or run the Python application directly without compilation:
 ```bash
@@ -245,7 +245,7 @@ uv run python -m dokkan_eza_link_farmer
 <br>
 
 ### 1. Requirements
-- Python 3.10+
+- Python 3.12+
 - [uv](https://docs.astral.sh/uv/) (recommended package and project manager)
 
 ### 2. Setup Virtual Environment
@@ -270,7 +270,7 @@ uv run pytest
 
 ### 4. Build Standalone Executable Locally
 ```bash
-uv run python scripts/build_dist.py
+uv run python build_exe.py
 ```
 The compiled binary will be placed in `dist/Launch-Dokkan-EZALink.exe`.
 
@@ -296,7 +296,7 @@ We welcome bug reports, feature suggestions, and questions from the community! I
 3. **Provide Context**: When reporting a bug, please include:
    - Application version (e.g. `v1.0.4`)
    - Target device / emulator (BlueStacks 5, LDPlayer 9, physical phone)
-   - Doctor diagnostics log (`Launch-Dokkan-EZALink.exe --doctor` or `python main.py --doctor`)
+   - Doctor diagnostics log (`Launch-Dokkan-EZALink.exe --doctor` or `uv run python -m dokkan_eza_link_farmer --doctor`)
    - Operating system version
    - Clear steps to reproduce and any relevant screenshots
 

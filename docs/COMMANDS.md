@@ -29,7 +29,7 @@ Alternatively, you can run it from any shell / terminal (PowerShell, CMD, bash, 
 # Windows (PowerShell / CMD):
 .\Launch-Dokkan-EZALink.bat
 # or with Python directly:
-python main.py
+python -m dokkan_eza_link_farmer
 
 # macOS / Linux:
 ./Launch-Dokkan-EZALink
@@ -188,7 +188,7 @@ You do NOT need to edit YAML files manually! You can set up your Discord bot in 
 2. **Or from the Terminal / Command Prompt:**
    ```bash
    # With Python:
-   python main.py --discord
+   python -m dokkan_eza_link_farmer --discord
 
    # With standalone executable (macOS / Linux):
    ./Launch-Dokkan-EZALink --discord
@@ -240,16 +240,16 @@ Select between the 3 universal models or enter a custom model name.
 
 ---
 
-## 🛠️ 5. Compiling Standalone Executables (`scripts/build_dist.py`)
+## 🛠️ 5. Compiling Standalone Executables (`build_exe.py`)
 
 If you modify the source code and wish to recompile the `dist/Launch-Dokkan-EZALink` distribution:
 
 ```bash
 # Compile standalone distribution directory (--onedir)
-python scripts/build_dist.py
+python build_exe.py
 
 # Or compile into a single standalone executable (--onefile)
-python scripts/build_dist.py --onefile
+python build_exe.py --onefile
 ```
 The build script automatically handles:
 1. Bundling Python runtime and all dependencies (`opencv`, `numpy`, `rich`, `discord.py`).
