@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.0.0] - 2026-12-06
+
+### Breaking Changes
+- **Removed Local LLM Advisor (`ai.client`, `ai.llm_advisor`, `ai.team_builder`, `core.bot_engine`, `ui/`, `__main__`, `settings.yaml`)**: removed `DokkanAIClient`, `AIConfig`, `--with-llm`/`--ai-tactics`/`--llm` flags, `status`/`config` AI subcommands, and the `ai:` config section in favor of the deterministic TeamBuilder and `endgame.max_attempts: 5`. Moved `FailureReport` to `ai.endgame.telemetry`.
+- **Removed Discord Bot Integration (`integrations.discord_bot`, `pyproject.toml`, `docs/DISCORD_SETUP*.md`, `settings.yaml`)**: dropped `discord_bot.py`, `run_discord_bot`, the `discord` optional dependency extra, `discord:` settings section, and Discord setup guides.
+- **CLI Entrypoints Cleanup (`pyproject.toml`)**: removed legacy `Launch-Dokkan-EZALink` and `dokkan-eza-link` script aliases, standardizing on `dokkan-farmer`.
+
+### Architecture, Isolation & Testing
+- **5-Layer Isolation & Dataclass Slots (`ai.dokkandb_parser`, `automation.scanner.box_storage`, `integrations.dokkandb_client`, `ai.endgame.runner`, `automation.scanner.session_context`, `automation.stamina_meat`)**: moved `parse_category_leader`/`build_category_leaders_map` to `ai.dokkandb_parser` and `get_user_box_card_ids` to `automation.scanner.box_storage`; enabled `@dataclass(slots=True)` on `EndgameResult` and `ScanSessionContext`.
+- **Expanded Invariants & Slow E2E Endgame Suite (`tests/ci/test_architectural_invariants.py`, `tests/e2e/test_e2e_endgame_slow.py`, `tests/`)**: added AST isolation gates for `ui/`, `ai/`, and `automation/`, locale key parity and `settings.yaml` contract tests, new slow E2E `EndgameRunner` behavioral tests, and aligned all suites with the deterministic pipeline.
+- **Packaging, CI & Docs (`build_exe.py`, `.github/workflows/ci.yml`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `docs/COMMANDS*.md`)**: pruned removed hidden imports/docs from PyInstaller packaging, simplified CI smoke checks, and updated architecture and CLI references.
+
 ## [v2.8.0] - 2026-12-06
 
 ### Architecture & Storage Refactoring
