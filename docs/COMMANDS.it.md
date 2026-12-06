@@ -7,7 +7,7 @@
 > ⚠️ **FUNZIONALITÀ ENDGAME SPECIALIZZATE:**  
 > 1. **Extreme Z-Battle (EZA fino a Lv. 999):** Scalata automatica e farming infinito di Statue di Mister Satan di Platino (~1.5M Zeni a vittoria).
 > 2. **Stanza dello Spirito e del Tempo / Quest Link Leveling:** Link Level farming ad alta velocità con ricambio continuo e automatico del team.
-> 3. **Scanner Autonomo del Box Personaggi:** Catalogazione OCR on-device del box in `config/box.json` arricchita con DokkanDB.
+> 3. **Scanner Autonomo del Box Personaggi:** Catalogazione OCR on-device del box in `~/.dokkan-farmer/user_box.json` arricchita con DokkanDB.
 > 4. **AI Team Builder & Risolutore Missioni:** Risoluzione strategica delle missioni (DeepSeek/Qwen) e ottimizzazione matematica delle rotazioni.
 
 ---
@@ -53,8 +53,14 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 | `--lr` | *nessuno* | Filtra il box dei personaggi per rarità LR durante il Link Level farming (cumulabile con `--ur`) |
 | `--scan-box` | `[max_cards]` | Esegue la scansione autonoma del box tramite RapidOCR on-device, sincronizza e arricchisce i dati da DokkanDB, salvando in `~/.dokkan-farmer/user_box.json` e registrando i log di debug in `~/.dokkan-farmer/box_scan.log` |
 | `--ai-run` | `[stage_id]` | Avvia il loop autonomo di Trial & Error con memoria episodica contro i boss di Red Zone e Blue Zone (default: `10101` Broly) |
-| `--challenge` | `[nome_evento]`| Analizza le missioni dell'evento con l'AI e genera la composizione ottimale del team attingendo da `config/box.json` |
+| `--team` | `[stage\|url]` | Avvia il Team Builder deterministico per un URL DokkanDB, evento/stage, alias o selettore interattivo |
+| `--with-llm` | *nessuno* | Attiva l'advisor LLM locale (Ollama) per tattiche avanzate (default: 100% deterministico) |
+| `--yes`, `-y` | *nessuno* | Salta le conferme interattive e i prompt di selezione missioni |
+| `--dry-run` | *nessuno* | Esegue il loop AI Endgame o i task in modalità dry-run (simulazione senza tap sul dispositivo) |
+| `--force-solve` | *nessuno* | Ignora i team vincenti in cache e forza il ricalcolo del solver |
+| `--challenge` | `[nome_evento]`| Analizza le missioni dell'evento con l'AI e genera la composizione ottimale del team attingendo da `~/.dokkan-farmer/user_box.json` |
 | `--boost` / `--no-boost` | *nessuno* | Attiva (`--boost`) o disattiva forzatamente (`--no-boost`) l'uso delle cariche Boost durante il Link Level farming |
+| `--meat` / `--no-meat` | *nessuno* | Attiva (`--meat`) o disattiva (`--no-meat`) il ripristino stamina bilanciato con Aged Meat (S/M/L) |
 | `--scrcpy` | *nessuno* | Apre la finestra di mirroring a latenza zero dello schermo del telefono |
 | `--discord` | *nessuno* | Avvia il bot in background collegato a Discord per il controllo remoto |
 | `--config` | `<percorso>` | Specifica un file di configurazione personalizzato (default: `config/settings.yaml`) |
@@ -87,7 +93,7 @@ dokkan-farmer ai-run --stage 20101
 # Esegui il Link Leveling filtrando solo le carte LR:
 ./Launch-Dokkan-EZALink --link --lr
 
-# Scansiona l'intero box di carte e aggiorna config/box.json:
+# Scansiona l'intero box di carte e aggiorna ~/.dokkan-farmer/user_box.json:
 ./Launch-Dokkan-EZALink --scan-box
 
 # Scansiona le prime 100 carte del box:

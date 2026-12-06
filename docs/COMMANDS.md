@@ -7,7 +7,7 @@
 > ⚠️ **SPECIALIZED ENDGAME CAPABILITIES:**  
 > 1. **Extreme Z-Battle (EZA Lv. 999):** Auto-climbing and infinite Platinum Hercule Statue (Zeni) farming.
 > 2. **Chamber of Spirit and Time / Quest Link Leveling:** High-speed Link Level grinding with automatic team deck replenishment.
-> 3. **Autonomous Character Box Scanner:** Full on-device RapidOCR box cataloging into `config/box.json` with DokkanDB sync.
+> 3. **Autonomous Character Box Scanner:** Full on-device RapidOCR box cataloging into `~/.dokkan-farmer/user_box.json` with DokkanDB sync.
 > 4. **AI Team Builder & Challenge Solver:** DeepSeek/Qwen strategic mission solving and mathematically optimal rotation planning.
 
 ---
@@ -53,8 +53,14 @@ You can pass arguments directly to the executable to perform specific tasks with
 | `--lr` | *none* | Filters character box for LR rarity unmaxed cards during Link Level farming (can combine with `--ur`) |
 | `--scan-box` | `[max_cards]` | Autonomously scans character box using on-device RapidOCR, enriches metadata via DokkanDB, and saves to `~/.dokkan-farmer/user_box.json` (debug logs in `~/.dokkan-farmer/box_scan.log`) |
 | `--ai-run` | `[stage_id]` | Starts autonomous Trial & Error loop with episodic memory against Red Zone and Blue Zone challenge bosses (default: `10101` Broly) |
-| `--challenge` | `[event_name]` | Analyzes challenge event missions using AI and builds optimal team compositions from `config/box.json` |
+| `--team` | `[stage\|url]` | Runs deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector |
+| `--with-llm` | *none* | Opt-in to local Ollama LLM advisor and tactical generation (default: 100% deterministic) |
+| `--yes`, `-y` | *none* | Skips interactive confirmation and mission selection prompts |
+| `--dry-run` | *none* | Runs AI Endgame loop or tasks in dry-run mode (simulation without live device taps) |
+| `--force-solve` | *none* | Ignores cached winning teams and forces re-running the teambuilder solver |
+| `--challenge` | `[event_name]` | Analyzes challenge event missions using AI and builds optimal team compositions from `~/.dokkan-farmer/user_box.json` |
 | `--boost` / `--no-boost` | *none* | Enables (`--boost`) or disables (`--no-boost`) using Boost energy charges during Link Level farming |
+| `--meat` / `--no-meat` | *none* | Enables (`--meat`) or disables (`--no-meat`) balanced Aged Meat (S/M/L) stamina refill |
 | `--scrcpy` | *none* | Opens the zero-latency screen mirroring window |
 | `--discord` | *none* | Runs the bot as a background service controlled remotely via Discord |
 | `--config` | `<path>` | Path to custom configuration file (default: `config/settings.yaml`) |

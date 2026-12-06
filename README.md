@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SolaneHub/Dokkan-EZALink-Farmer/releases"><img src="https://img.shields.io/badge/release-v1.1.0-blue.svg" alt="Release"></a>
+  <a href="https://github.com/SolaneHub/Dokkan-EZALink-Farmer/releases"><img src="https://img.shields.io/badge/release-v2.4.0-blue.svg" alt="Release"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python"></a>
   <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platform"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/badge/code%20style-ruff-000000.svg" alt="Code Style: Ruff"></a>
@@ -64,11 +64,11 @@
     - **Calibrated Physical Row Pitch & Micro-Alignment**: Exact `253.0px` row spacing and multi-anchor tracking to guarantee 0 missed or duplicated cards across hundreds of swipe cycles.
     - **Rainbow Star & Hidden Potential Detection**: Chromatic HSV/RGB analysis detects 100% Rainbow stars and tracks multiple character copies.
     - **Card Skin & Special Effect Tolerance**: Robust against animated skins, Survival Passive frames, and corner chromatic aura effects.
-    - **DokkanDB Metadata & Synergy Enrichment**: Automatically fetches leader skills, passive details, categories, link skills, and optimal linking partner scores with exponential backoff retry into `config/box.json`.
-  - **4. AI-Powered Team Builder & Challenge Mission Solver**:
-    - **Multi-Provider LLM Integration**: Leverages DeepSeek (R1 / V3) or Qwen (2.5) via Ollama or OpenAI-compatible endpoints, complete with `<think>` tag extraction and heuristic fallback solver.
+    - **DokkanDB Metadata & Synergy Enrichment**: Automatically fetches leader skills, passive details, categories, link skills, and optimal linking partner scores with exponential backoff retry into `~/.dokkan-farmer/cache/user_box.json`.
+  - **4. Deterministic Team Builder & Challenge Mission Solver**:
+    - **100% Deterministic Default (`--with-llm` Opt-In)**: Uses `DokkanConstraintSolver` for fast, reproducible team synthesis; optionally enables local Ollama LLM tactical advice (`granite4:micro-h` in `settings.yaml`) via `--with-llm`.
     - **Smart Slot 1 Tank Detection & Rotation Optimizer**: Evaluates guard, damage reduction, stacking DEF, dodge, and Ki link synergies to build mathematically optimal main rotations (Slots 1 & 2) and floaters (Slot 3).
-    - **Multi-Mission Bundling**: Automatically parses event mission constraints (e.g. Category restrictions, Rainbow typing, itemless clears) and compiles teams from the player's scanned `config/box.json`.
+    - **Multi-Mission Bundling**: Automatically parses event mission constraints (e.g. Category restrictions, Rainbow typing, itemless clears) and compiles teams from the player's scanned `~/.dokkan-farmer/cache/user_box.json`.
 - **Dual-Engine Operation (Local CLI & Discord Bot)**:
   - Operate entirely via local terminal commands or deploy the Discord bot daemon to start, pause, inspect, and receive completion alerts remotely on mobile.
 - **Autonomous ToolLocator Discovery**:
@@ -78,7 +78,7 @@
 - **Subprocess Environment Isolation**:
   - Automatically purges PyInstaller runtime variables (`_MEIPASS`, `PYTHONPATH`) when spawning child processes, avoiding DLL conflicts with `scrcpy` and ADB.
 - **Modern Deterministic Python Packaging**:
-  - Managed strictly via [uv](https://docs.astral.sh/uv/) and Hatchling with Python 3.10+ requirement, passing `ruff` and `pyright` in standard mode with 0 errors and 0 warnings.
+  - Managed strictly via [uv](https://docs.astral.sh/uv/) and Hatchling with Python 3.10+ requirement, passing `ruff` and `pyright` in `strict` mode with 0 errors and 0 warnings.
 
 ---
 
@@ -92,16 +92,13 @@ The bot detects and operates in both **English** and **Italian** game clients se
 | **Link Leveling (Quest 39-3)** | Quest Story Area 39 Stage 3 | 5 Auto-Battles, drops Green Incredible Gems | 25-40 STA | Cumulative `--ur`/`--lr` filters, swaps maxed units, loops via Attempt Again |
 | **Link Leveling (Quest 35-1)** | Quest Story Area 35 Stage 1 | 4 Auto-Battles, drops Blue Incredible Gems | 25-40 STA | Cumulative `--ur`/`--lr` filters, swaps maxed units, loops via Attempt Again |
 | **Link Leveling (Chamber)** | *Chamber of Spirit and Time* (Event) | Clears *1. Saiyan Training* (SUPER) | 40 STA | Enforces *Released* + *Level Up Possible* & auto-refills |
-| **Character Box Scanner** | Character List (Box) | Automated grid scrolling, RapidOCR recognition & DokkanDB sync | **0 STA** | Catalogues hundreds of cards, rainbow stars & copies into `config/box.json` |
+| **Character Box Scanner** | Character List (Box) | Automated grid scrolling, RapidOCR recognition & DokkanDB sync | **0 STA** | Catalogues hundreds of cards, rainbow stars & copies into `~/.dokkan-farmer/cache/user_box.json` |
 | **AI Team & Mission Solver** | Red Zone / Supreme Battle Spectacle / EZA | Strategic team synthesis from scanned box | **0 STA** | Slot 1 tank selection, link synergy rotation builder & multi-mission bundling |
 | **Boost Support** | Link Level Stages | Toggles Boost on/off (`--boost` / `--no-boost`) | Normal | Maximizes link skill level-up chance |
 | **Emergency Stops** | Any Mode | Stops safely on Game Over, full box, or limit | - | Alerts user via CLI & Discord |
 
 > [!TIP]
-> **Universal AI Models for PC & Mac**: The AI Team & Mission Solver supports 3 native universal models via Ollama:
-> 1. `deepseek-r1:7b` — Deep tactical Chain-of-Thought reasoning (Recommended for PC NVIDIA RTX & Mac Apple Silicon M2).
-> 2. `qwen2.5:7b` — Direct, high-speed structured responses and rotation tables.
-> 3. `qwen2.5:3b` — Ultra-lightweight and battery-efficient for MacBook Air M2.
+> **Optional Local LLM (`--with-llm`)**: Team building is 100% deterministic by default via `DokkanConstraintSolver`. Pass `--with-llm` (or set `ai.enabled: true` in `settings.yaml`) to enable optional local Ollama tactical advice (default model: `granite4:micro-h`).
 >
 > **Zero Latency Phone Mirroring**: Connect your physical Android phone with USB Debugging enabled and run `.\dist\Launch-Dokkan-EZALink.exe --scrcpy` (or `uv run Launch-Dokkan-EZALink --scrcpy`) to project your phone's screen directly onto your desktop monitor with zero latency.
 
@@ -152,20 +149,22 @@ src/dokkan_eza_link_farmer/
 │   ├── system_tools.py       # ToolLocator (ADB/scrcpy), paths, and SingleInstanceMutex
 │   └── updater.py            # Cryptographic updater, SHA-256 verifier & process isolator
 │
-├── ai/                       # AI Strategy & Optimization Engine
-│   ├── ai_client.py          # Multi-LLM provider client (DeepSeek-R1/V3, Qwen 2.5, Ollama)
-│   ├── dokkan_models.py      # Character card, link synergy, and team data models
+├── ai/                       # Deterministic Solver, Strategy & Endgame Runner
+│   ├── boss_catalog.py       # Endgame boss stage definitions & phase metadata
+│   ├── card_models.py        # Character card, link synergy, and team data models
+│   ├── client.py             # Opt-in Ollama/OpenAI-compatible LLM client (`--with-llm`)
+│   ├── endgame/              # Autonomous trial-and-error runner & telemetry
 │   ├── mission_solver.py     # Event mission parser and constraint bundler
-│   ├── rotation_optimizer.py # Mathematical Slot 1/2 rotation & floater optimizer
+│   ├── solver.py             # Deterministic mathematical constraint solver
 │   └── team_builder.py       # Strategic team builder synthesizing box & synergy models
 │
 ├── automation/               # Game state detection, computer vision & tasks
 │   ├── game_state.py         # State machine enum & multi-scale UI detector
+│   ├── scanner/              # Modular box scanner (banner, catalog, filter, storage)
 │   ├── vision.py             # OpenCV template matching, fuzzy matching & OCR helpers
 │   └── tasks/                # Automation task implementations
 │       ├── base_task.py      # Abstract thread-safe task base class
 │       ├── box_scanner.py    # Autonomous Character Box Scanner & DokkanDB sync
-│       ├── challenge_task.py # AI Challenge & Mission team solver task
 │       ├── eza_farm.py       # EZA 999 Zeni climbing task
 │       ├── link_level_farm.py# Multi-stage Link Leveling & deck rotation task
 │       └── stage_farm.py     # Continuous stage auto-clearing until stamina depleted
@@ -176,7 +175,11 @@ src/dokkan_eza_link_farmer/
 │   └── discord_bot.py        # Discord.py bot with slash commands & image streaming
 │
 ├── ui/                       # Presentation layer
-│   └── cli.py                # Rich interactive color terminal console & setup wizards
+│   ├── briefing.py           # Pre-run briefing & team summary presentation
+│   ├── cli.py                # Rich interactive color terminal console
+│   ├── formatters.py         # Terminal table & status formatters
+│   ├── panels.py             # Rich UI panels
+│   └── wizards.py            # Interactive setup & configuration wizards
 │
 └── assets/                   # Static resources
     ├── config/settings.yaml  # Default configuration
@@ -225,7 +228,7 @@ If you prefer not to use pre-compiled binaries, you can inspect the full source 
 git clone https://github.com/SolaneHub/Dokkan-EZALink-Farmer.git
 cd Dokkan-EZALink-Farmer
 uv sync
-uv run python build_exe.py
+uv run python scripts/build_dist.py
 ```
 Or run the Python application directly without compilation:
 ```bash
@@ -267,7 +270,7 @@ uv run pytest
 
 ### 4. Build Standalone Executable Locally
 ```bash
-uv run python build_exe.py
+uv run python scripts/build_dist.py
 ```
 The compiled binary will be placed in `dist/Launch-Dokkan-EZALink.exe`.
 
