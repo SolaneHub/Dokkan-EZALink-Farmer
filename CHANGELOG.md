@@ -1,5 +1,21 @@
 # Changelog
 
+## [v2.5.0] - 2026-12-06
+
+### Added
+- **Modular AI Subsystems (`ai.skill_parser`, `ai.skill_tag_parser`, `ai.passive_text_rules`, `ai.category_catalog`, `ai._coerce`, `ai.solver_gimmicks`, `ai.solver_pool`, `ai.solver_scoring`)**: Decomposed skill parsing, passive text rules, category catalog, type coercion, and solver gimmicks/pool/scoring into focused modules.
+- **Typed Protocols (`core`, `automation`, `integrations`)**: Added `VisionProtocol`, `ADBProtocol`, and `BotEngineProtocol` for decoupled, strictly typed interfaces across UI, automation, and engine layers.
+- **Architecture Documentation & CI Matrix (`ARCHITECTURE.md`, `.github/workflows/ci.yml`)**: Added `ARCHITECTURE.md` and expanded the CI matrix for cross-platform Windows and macOS verification.
+
+### Changed
+- **Unified Settings Schema v3 (`assets/config/settings.yaml`)**: Unified configuration under `schema_version: 3`.
+- **Packaging & Quality Runners (`scripts/build_dist.py`, `scripts/quality_gate.py`, `scripts/test_runner.py`)**: Updated PyInstaller hidden imports for the modular AI layout and deduplicated test/quality runner logic.
+- **UI, CLI, Documentation & Tests (`ui/`, `docs/`, `README.md`, `tests/`)**: Aligned briefings, wizards, formatters, CLI command references, and all test suites with the modular architecture and typed protocols.
+
+### Removed
+- **Legacy Modules & Build Script (`ai/models.py`, `automation/tasks/challenge_task.py`, `build_exe.py`)**: Removed monolithic/legacy modules and the deprecated root build script.
+- **Obsolete Offline Datasets & Generators (`data/*.json`, `tools/`)**: Removed obsolete offline card datasets (`cards_tactical_matrix.json`, `damage_simulation_benchmarks.json`, `dokkan_cards_post_10th_anniversary.json`), legacy generator scripts, and corresponding obsolete tests.
+
 ## [v2.4.0] - 2026-12-05
 
 ### Added

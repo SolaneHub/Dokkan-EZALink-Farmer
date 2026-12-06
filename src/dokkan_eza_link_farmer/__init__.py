@@ -20,7 +20,7 @@ from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 __author__ = "SolaneHub"
 
 
