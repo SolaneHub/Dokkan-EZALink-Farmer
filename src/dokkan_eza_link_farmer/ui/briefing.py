@@ -2,14 +2,140 @@ from __future__ import annotations
 
 from typing import Any
 
-from rich.console import Console
+from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from dokkan_eza_link_farmer.ai.boss_models import DIFFICULTY_NAMES
+from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
 from dokkan_eza_link_farmer.core.i18n import get_language, t
+from dokkan_eza_link_farmer.ui.formatters import (
+    element_color,
+    render_team_summary_table_rich,
+    rich_formatted_name,
+)
+
+
+def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Panel:
+    """Renders a rich panel of complete stage intelligence: Battles, HP, ATK, Actions, Immunities, and Stacking."""
+    lang = language or get_language()
+    is_it = lang == "it"
+    total_battles = getattr(boss_stage, "total_battles", 1)
+    is_multi_battle = getattr(boss_stage, "is_multi_battle", False)
+    phases = getattr(boss_stage, "phases", [])
+
+    if is_it:
+        battle_word = "Battaglie" if total_battles > 1 else "Battaglia"
+        title = (
+            f"🎯 Stage Intelligence: {boss_stage.event_name} - "
+            f"{boss_stage.stage_name} ({total_battles} {battle_word})"
+        )
+    else:
+        battle_word = "Battles" if total_battles > 1 else "Battle"
+        title = (
+            f"🎯 Stage Intelligence: {boss_stage.event_name} - "
+            f"{boss_stage.stage_name} ({total_battles} {battle_word})"
+        )
+
+    table = Table(
+        title=title, show_header=True, header_style="bold magenta", padding=(0, 1), expand=True
+    )
+    table.add_column("Fase" if is_it else "Phase", style="bold cyan", min_width=10, no_wrap=True)
+    table.add_column(
+        "Boss Nemico" if is_it else "Boss Enemy", style="bold", ratio=3, min_width=14, no_wrap=False
+    )
+    table.add_column("HP", justify="right", style="green", min_width=5, no_wrap=True)
+    table.add_column("ATK / Super", justify="right", style="yellow", min_width=11, no_wrap=False)
+    table.add_column("Azioni" if is_it else "Actions", justify="center", min_width=5, no_wrap=True)
+    table.add_column(
+        "Gimmick & Immunità" if is_it else "Gimmicks & Immunities",
+        style="white",
+        ratio=3,
+        min_width=14,
+        no_wrap=False,
+    )
+    table.add_column("Stacking DEF", justify="center", min_width=8, no_wrap=False)
+
+    for p in phases:
+        phase_label = (
+            f"B{getattr(p, 'battle_index', 1)} - R{getattr(p, 'round_index', 1)} "
+            f"(F{getattr(p, 'phase_index', 1)})"
+        )
+        elem_name = getattr(p, "element_name", "")
+        elem_style = element_color(getattr(p, "element", 0), elem_name)
+
+        if getattr(p, "is_multi_enemy", False):
+            e_cnt = getattr(p, "enemy_count", len(getattr(p, "bosses", [])))
+            boss_text = Text()
+            enemies_label = "Nemici" if is_it else "Enemies"
+            boss_text.append(f"👥 {e_cnt} {enemies_label} ({elem_name})\n", style="bold cyan")
+            bosses = getattr(p, "bosses", [])
+            for idx, b in enumerate(bosses):
+                b_style = element_color(getattr(b, "element", 0), getattr(b, "type_name", ""))
+                boss_text.append(f"• [{b.type_name}] {b.name}", style=b_style)
+                if idx < len(bosses) - 1:
+                    boss_text.append("\n")
+        else:
+            b = p.bosses[0] if getattr(p, "bosses", None) else None
+            b_name = b.name if b else "Boss"
+            boss_text = Text(f"[{elem_name}] {b_name}", style=elem_style)
+
+        hp_val = getattr(p, "hp", 0)
+        atk_val = getattr(p, "atk", 0)
+        sa_val = getattr(p, "estimated_sa_damage", 0)
+        act_val = getattr(p, "actions_per_turn", 0)
+        skills = getattr(p, "special_skills", [])
+
+        hp_str = (
+            f"{hp_val / 1_000_000:.0f}M"
+            if hp_val >= 1_000_000
+            else (f"{hp_val:,}" if hp_val else "-")
+        )
+        atk_str = f"{atk_val / 1_000:.0f}k / ~{sa_val / 1_000_000:.1f}M" if atk_val else "-"
+        act_str = f"{act_val}/t" if act_val else "-"
+        gimmicks_str = ", ".join(skills) if skills else ("Nessuna" if is_it else "None")
+
+        p_idx = getattr(p, "phase_index", 1)
+        is_new = getattr(p, "is_new_battle", False)
+        if p_idx == 1:
+            stack_text = Text("Inizio (0)" if is_it else "Start (0)", style="dim")
+        elif is_new:
+            stack_text = Text("⚠️ Reset a 0!" if is_it else "⚠️ Reset to 0!", style="bold red")
+        else:
+            stack_text = Text("Mantiene" if is_it else "Keeps", style="bold green")
+
+        table.add_row(
+            phase_label,
+            boss_text,
+            hp_str,
+            atk_str,
+            act_str,
+            gimmicks_str,
+            stack_text,
+        )
+
+    content: Any
+    if is_multi_battle:
+        warning_text = (
+            "[bold yellow]⚠️ NOTA MULTI-BATTAGLIA:[/bold yellow] "
+            "[bold red]Lo Stacking di ATK e DEF si AZZERA all'inizio di ciascuna nuova battaglia "
+            "(i buff accumulati NON si trasferiscono tra Battaglia 1, 2 e 3)![/bold red]\n"
+            "[dim]Le rotazioni A e B sono coppie d'ancoraggio sinergiche: puoi e devi adattarle "
+            "dinamicamente in base ai tipi e agli attacchi di ogni fase.[/dim]\n"
+        )
+        content = Group(warning_text, table)
+    else:
+        content = table
+
+    diff_val = getattr(boss_stage, "difficulty_name", getattr(boss_stage, "difficulty", 1))
+    return Panel(
+        content,
+        title=title,
+        subtitle=f"[dim]Fasi totali: {len(phases)} | Difficoltà: {diff_val}[/dim]",
+        border_style="cyan",
+    )
 
 
 def render_stage_boss_info(
@@ -155,7 +281,7 @@ def render_endgame_result(res: Any, console: Console | None = None) -> None:
         winning_team = getattr(res, "winning_team", []) or []
         if winning_team:
             winning_cards_str = ", ".join(
-                f"[{getattr(card, 'element_color', 'white')}][{getattr(card, 'element_name', '')}] {getattr(card, 'name', '')}[/]"
+                f"[{element_color(getattr(card, 'element', 0) if isinstance(getattr(card, 'element', 0), int) else 0, getattr(card, 'element_name', '') if isinstance(getattr(card, 'element_name', ''), str) else '')}][{getattr(card, 'element_name', '')}] {getattr(card, 'name', '')}[/]"
                 for card in winning_team
             )
         else:
@@ -174,20 +300,12 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
     def _fmt_phase(p: Any) -> str:
         if isinstance(p, dict):
             en = str(p.get("element_name") or p.get("type_name") or "Boss")
+            el = int(p.get("element") or 0)
         else:
             en = str(getattr(p, "element_name", None) or "Boss")
-        u = en.upper()
-        if "AGL" in u:
-            return f"[bold cyan]{en}[/bold cyan]"
-        if "TEQ" in u:
-            return f"[bold green]{en}[/bold green]"
-        if "INT" in u:
-            return f"[bold magenta]{en}[/bold magenta]"
-        if "STR" in u:
-            return f"[bold red]{en}[/bold red]"
-        if "PHY" in u:
-            return f"[bold yellow]{en}[/bold yellow]"
-        return en
+            el = int(getattr(p, "element", 0) or 0)
+        color = element_color(el, en)
+        return f"[{color}]{en}[/{color}]" if color != "bold white" else en
 
     def _get_flag(p: Any, flag: str) -> bool:
         if isinstance(p, dict):
@@ -254,10 +372,6 @@ def render_team_presentation(
         get_recommended_support_items,
         get_recommended_support_memory,
     )
-    from dokkan_eza_link_farmer.ai.team_builder import (
-        render_stage_intel_rich,
-        render_team_summary_table_rich,
-    )
 
     # 0. Complete Stage Intelligence (Battles, HP, ATK, Actions, Immunities, Stacking Status)
     stage_obj = getattr(rec, "boss_stage", None)
@@ -289,12 +403,18 @@ def render_team_presentation(
     )
 
     # 2. Rotations Breakdown Table with Dokkan Colors (7 combat units: Rot A, Rot B, Floaters)
+    def _render_card_name(card_obj: Any) -> Any:
+        if card_obj is None:
+            return "None"
+        if isinstance(getattr(card_obj, "element_name", None), str) or (
+            isinstance(getattr(card_obj, "element", None), int)
+            and not isinstance(getattr(card_obj, "element", None), bool)
+        ):
+            return rich_formatted_name(card_obj)
+        return str(getattr(card_obj, "name", card_obj))
+
     def _get_card_badge(card: Any, leader: Any, friend: Any, is_floater: bool = False) -> Any:
-        base = (
-            card.rich_formatted_name()
-            if hasattr(card, "rich_formatted_name")
-            else str(getattr(card, "name", card))
-        )
+        base = _render_card_name(card)
         loc_label = t("cli.briefing.floater") if is_floater else t("cli.briefing.rotation")
         # 1. Distinguish between Friend Leader and Player Leader even if card.id == friend.id
         if getattr(card, "is_friend_leader", False) or (friend is not None and card is friend):
@@ -323,9 +443,7 @@ def render_team_presentation(
             tags.append(t("cli.briefing.tag_guard"))
 
         # Evaluate dynamic team-conditional DR
-        team_def = {}
-        if team and hasattr(card, "calculate_team_conditional_defense"):
-            team_def = card.calculate_team_conditional_defense(team)
+        team_def = calculate_team_conditional_defense(card, team) if team else {}
 
         base_dr = getattr(card, "damage_reduction_percent", 0)
         team_dr = team_def.get("dr", base_dr)
@@ -547,11 +665,7 @@ def render_team_presentation(
             cand_card = getattr(cand, "card", None)
             if not reason_str and cand_card and getattr(cand_card, "categories", None):
                 reason_str = ", ".join(cand_card.categories[:3])
-            c_name = (
-                cand_card.rich_formatted_name()
-                if cand_card is not None and hasattr(cand_card, "rich_formatted_name")
-                else str(getattr(cand_card, "name", cand_card))
-            )
+            c_name = _render_card_name(cand_card) if cand_card is not None else str(cand_card)
             score_val = getattr(cand, "score", 0.0)
             score_str = (
                 f"{score_val:.1f}" if isinstance(score_val, (int, float)) else str(score_val)
@@ -609,8 +723,14 @@ def render_linking_partners(
 
     for idx, (p_card, score, shared) in enumerate(partners, 1):
         p_name = (
-            p_card.rich_formatted_name()
-            if hasattr(p_card, "rich_formatted_name")
+            rich_formatted_name(p_card)
+            if (
+                isinstance(getattr(p_card, "element_name", None), str)
+                or (
+                    isinstance(getattr(p_card, "element", None), int)
+                    and not isinstance(getattr(p_card, "element", None), bool)
+                )
+            )
             else str(getattr(p_card, "name", p_card))
         )
         table.add_row(

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from rich.console import Console
 
-    from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+    from dokkan_eza_link_farmer.core.bot_engine import BotEngineProtocol
 
 from dokkan_eza_link_farmer.ai.boss_models import (
     DIFFICULTY_NAMES,
@@ -205,7 +205,7 @@ def _resolve_stage_by_diff(stages: list[dict[str, Any]], diff_spec: Any) -> dict
 
 
 def handle_eza_interactive(
-    engine: BotEngine, console: Console, args: list[str] | None = None
+    engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
     """Handles EZA command: declarative flag execution or interactive DokkanDB selection."""
     args = list(args) if args else []
@@ -273,7 +273,7 @@ def handle_eza_interactive(
 
         if action == "select":
             console.print(f"[cyan]{t('cli.dokkandb.fetching')}[/cyan]")
-            events = engine.dokkandb.get_zbattles()
+            events: list[dict[str, Any]] = engine.dokkandb.get_zbattles()
             if not events:
                 console.print(
                     f"[red]{t('cli.dokkandb.fetch_error', error='No events returned')}[/red]"
@@ -326,7 +326,7 @@ def handle_eza_interactive(
 
 
 def handle_link_interactive(
-    engine: BotEngine, console: Console, args: list[str] | None = None
+    engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
     """Handles Link Leveling command: declarative flag execution or interactive wizard."""
     args = list(args) if args else []
@@ -467,7 +467,7 @@ def handle_link_interactive(
 
 
 def handle_stage_farm_interactive(
-    engine: BotEngine, console: Console, args: list[str] | None = None
+    engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
     """Handles stage auto-clearing command: repeats stage until stamina depleted or runs reached."""
     args = list(args) if args else []
@@ -538,7 +538,7 @@ def handle_stage_farm_interactive(
 
 
 def handle_challenge_interactive(
-    engine: BotEngine, console: Console, args: list[str] | None = None
+    engine: BotEngineProtocol, console: Console, args: list[str] | None = None
 ) -> None:
     """Interactive Challenge Event selector, Stage selector & Multi-mission Solver."""
     from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler, MissionParser
@@ -546,15 +546,37 @@ def handle_challenge_interactive(
     with _ui_boundary(console):
         args_list = list(args) if args else []
         show_all = any(str(a).lower() in ("--all", "--closed", "-a") for a in args_list)
+        with_llm = any(str(a).lower() in ("--with-llm", "--ai-tactics", "--llm") for a in args_list)
+        dry_run = any(str(a).lower() in ("--dry-run", "--dry") for a in args_list)
+        force_solve = any(str(a).lower() in ("--force-solve", "--force") for a in args_list)
+        skip_missions = any(str(a).lower() == "--no-missions" for a in args_list)
+        ignored_standalone = {
+            "-y",
+            "--yes",
+            "--all",
+            "--closed",
+            "-a",
+            "--challenge",
+            "-c",
+            "--with-llm",
+            "--ai-tactics",
+            "--llm",
+            "--dry-run",
+            "--dry",
+            "--force-solve",
+            "--force",
+            "--no-missions",
+        }
         raw_query_args = [
             a.split("=", 1)[1] if str(a).lower().startswith(("--challenge=", "-c=")) else a
             for a in args_list
-            if str(a).lower() not in ("-y", "--yes", "--all", "--closed", "-a", "--challenge", "-c")
+            if str(a).lower() not in ignored_standalone
             and not str(a).lower().startswith(("--challenge=", "-c="))
         ]
 
         explicit_stage: int | None = None
         explicit_diff: str | int | None = None
+        max_attempts: int | None = None
         query_args: list[str] = []
         skip_next = False
         for idx, a in enumerate(raw_query_args):
@@ -572,6 +594,17 @@ def handle_challenge_interactive(
                 val_str = low_a.split("=", 1)[1]
                 if val_str.isdigit():
                     explicit_stage = int(val_str)
+                    continue
+            elif low_a == "--max-attempts" and idx + 1 < len(raw_query_args):
+                val_str = str(raw_query_args[idx + 1])
+                if val_str.isdigit():
+                    max_attempts = int(val_str)
+                    skip_next = True
+                    continue
+            elif low_a.startswith("--max-attempts="):
+                val_str = low_a.split("=", 1)[1]
+                if val_str.isdigit():
+                    max_attempts = int(val_str)
                     continue
             elif low_a in ("--difficulty", "--diff", "-d") and idx + 1 < len(raw_query_args):
                 explicit_diff = str(raw_query_args[idx + 1]).lower()
@@ -735,9 +768,10 @@ def handle_challenge_interactive(
             target_diff = _extract_stage_difficulty(matched_s)
             target_stage_name = quests[0].get("quest_name")
 
+        boss_info: dict[str, Any] | None = None
         if target_stage_id and ev_id:
             boss_info = engine.dokkandb.get_stage_boss_info(ev_id, target_stage_id)
-            if boss_info and boss_info.get("phases"):
+            if isinstance(boss_info, dict) and boss_info.get("phases"):
                 render_stage_boss_info(
                     boss_info,
                     target_stage_name=target_stage_name,
@@ -745,22 +779,55 @@ def handle_challenge_interactive(
                     console=console,
                 )
 
-        raw_missions = engine.dokkandb.get_challenge_missions(
-            ev_name, stage_num=target_stage_num if target_stage_num > 0 else None, event_id=ev_id
-        )
-        missions = [MissionParser.parse(m) for m in raw_missions]
-        batches = MissionBundler.bundle_missions(
-            missions, target_stage=target_stage_num if target_stage_num > 0 else None
-        )
-        saved = max(0, len(missions) - len(batches))
-        render_mission_batches(
-            batches,
-            ev_name=ev_name,
-            target_stage_num=target_stage_num,
-            saved=saved,
-            total_missions=len(missions),
-            console=console,
-        )
+        batches = []
+        if not skip_missions:
+            raw_missions = engine.dokkandb.get_challenge_missions(
+                ev_name,
+                stage_num=target_stage_num if target_stage_num > 0 else None,
+                event_id=ev_id,
+            )
+            missions = [MissionParser.parse(m) for m in raw_missions]
+            stage_filter = target_stage_num if target_stage_num > 0 else None
+            batches = MissionBundler.bundle_missions(missions, target_stage=stage_filter)
+            saved = max(0, len(missions) - len(batches))
+            render_mission_batches(
+                batches,
+                ev_name=ev_name,
+                target_stage_num=target_stage_num,
+                saved=saved,
+                total_missions=len(missions),
+                console=console,
+            )
+            if not auto_confirm:
+                restricted = [
+                    m for m in missions if m.applies_to_stage(stage_filter) and m.is_restricted
+                ]
+                if restricted:
+                    m_choices = [
+                        questionary.Choice(title=f"🎯 {m.display_title}", value=m)
+                        for m in restricted
+                    ]
+                    selected_missions = questionary.checkbox(
+                        t("cli.challenge.prompt_missions"),
+                        choices=m_choices,
+                        use_arrow_keys=True,
+                        use_jk_keys=False,
+                    ).ask()
+                    if selected_missions is None:
+                        console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                        return
+                    if selected_missions:
+                        batches = MissionBundler.bundle_missions(
+                            selected_missions, target_stage=stage_filter
+                        )
+                        summary_txt = " | ".join(b.summary for b in batches)
+                        console.print(
+                            Panel.fit(
+                                f"[bold green]{t('cli.challenge.mission_targeting_enabled', summary=summary_txt)}[/bold green]\n"
+                                f"[dim]{t('cli.challenge.mission_targeting_hint')}[/dim]",
+                                border_style="green",
+                            )
+                        )
 
         if not auto_confirm:
             start = questionary.confirm(t("cli.challenge.start_confirm"), default=True).ask()
@@ -777,24 +844,52 @@ def handle_challenge_interactive(
         console.print(
             f"[bold green]{t('cli.challenge.starting', name=ev_name, stage=stage_str)}[/bold green]"
         )
-        if not engine.adb.is_connected():
+        if not dry_run and not engine.adb.is_connected():
             try:
                 engine.connect()
             except Exception as e:
                 console.print(f"[yellow]{t('cli.scan_box.connect_error', error=e)}[/yellow]")
 
-        engine.start_challenge_farm(
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
+
+        if isinstance(boss_info, dict) and boss_info.get("phases"):
+            boss_payload = dict(boss_info)
+            boss_payload.setdefault("stage_id", target_stage_id or 0)
+            boss_payload.setdefault("event_id", ev_id)
+            boss_payload.setdefault(
+                "stage_name",
+                target_stage_name or f"Stage {target_stage_num or 1}",
+            )
+            boss_payload.setdefault("event_name", ev_name)
+            boss_payload["difficulty"] = target_diff
+            boss_stage = BossStage.from_dokkandb(boss_payload)
+        else:
+            boss_stage = BossStage(
+                stage_id=target_stage_id or 0,
+                event_id=ev_id,
+                stage_name=target_stage_name or f"Stage {target_stage_num or 1}",
+                event_name=ev_name,
+                difficulty=target_diff,
+                phases=[],
+            )
+
+        engine.start_ai_endgame(
+            stage_identifier=boss_stage,
+            max_attempts=max_attempts,
+            dry_run=dry_run,
+            force_solve=force_solve,
+            mission_batches=batches or None,
+            use_ai_advisor=with_llm,
+            generate_tactics=with_llm,
             target_event=selected_event,
             stage_num=target_stage_num or 1,
-            stage_id=target_stage_id,
-            stage_name=target_stage_name,
             preferred_difficulty=diff_str.lower(),
             difficulty=target_diff,
         )
 
 
 def handle_box_scan_interactive(
-    engine: BotEngine,
+    engine: BotEngineProtocol,
     console: Console,
     args: list[str] | None = None,
     log_file: str | None = None,
@@ -886,11 +981,11 @@ def handle_box_scan_interactive(
 
 
 def select_challenge_boss_stage(
-    engine: BotEngine, console: Console, active_only: bool = True
+    engine: BotEngineProtocol, console: Console, active_only: bool = True
 ) -> Any:
     """Interactively prompts the user to select an endgame stage from DokkanDB."""
     with _ui_boundary(console):
-        from dokkan_eza_link_farmer.ai.models import BossStage
+        from dokkan_eza_link_farmer.ai.boss_models import BossStage
 
         console.print(f"[dim]{t('cli.challenge.loading')}[/dim]")
         events = engine.dokkandb.get_challenge_events(active_only=active_only)
@@ -1038,10 +1133,11 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
         return batch
 
 
-def ai_find_partners(engine: BotEngine, console: Console, query: str = "") -> None:
+def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "") -> None:
     """Finds top linking partners for a card using DokkanDB and synergy scoring."""
     with _ui_boundary(console):
-        from dokkan_eza_link_farmer.ai.models import DokkanCard
+        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+        from dokkan_eza_link_farmer.ai.synergy import find_best_partners_for_card
 
         if not query:
             query = questionary.text(t("cli.ai.query_prompt")).ask()
@@ -1079,14 +1175,12 @@ def ai_find_partners(engine: BotEngine, console: Console, query: str = "") -> No
             for raw in catalog[:300]
             if int(raw.get("id") or 0) != target_card.id
         ]
-        partners = engine.team_builder.find_best_partners_for_card(
-            target_card, candidate_pool, top_k=7
-        )
+        partners = find_best_partners_for_card(target_card, candidate_pool, top_k=7)
         render_linking_partners(target_card, partners, console=console)
 
 
 def ai_build_team_for_stage(
-    engine: BotEngine,
+    engine: BotEngineProtocol,
     console: Console,
     stage: Any,
     on_render: Callable[..., Any] | None = None,
@@ -1096,7 +1190,7 @@ def ai_build_team_for_stage(
 ) -> None:
     """Solves and optimizes the best team against a specific Challenge BossStage using the AI Teambuilder."""
     with _ui_boundary(console):
-        from dokkan_eza_link_farmer.ai.models import DokkanCard
+        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
         render_ai_stage_synthesis_header(stage, console=console)
         mission_batch = (
@@ -1138,7 +1232,7 @@ def ai_build_team_for_stage(
 
 
 def ai_build_team(
-    engine: BotEngine,
+    engine: BotEngineProtocol,
     console: Console,
     query: str = "",
     on_build_for_stage: Callable[..., Any] | None = None,
@@ -1151,7 +1245,8 @@ def ai_build_team(
     """Builds an optimized team and optional LLM/deterministic tactical breakdown."""
     with _ui_boundary(console):
         from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
-        from dokkan_eza_link_farmer.ai.models import DokkanCard
+        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+        from dokkan_eza_link_farmer.ai.synergy import find_best_partners_for_card
 
         if not query:
             build_mode = questionary.select(
@@ -1239,9 +1334,7 @@ def ai_build_team(
             for raw in catalog[:400]
             if int(raw.get("id") or 0) != leader_card.id
         ]
-        top_partners = engine.team_builder.find_best_partners_for_card(
-            leader_card, candidate_pool, top_k=5
-        )
+        top_partners = find_best_partners_for_card(leader_card, candidate_pool, top_k=5)
         sub_units = [p[0] for p in top_partners]
         while len(sub_units) < 5 and candidate_pool:
             sub_units.append(candidate_pool.pop(0))
@@ -1254,14 +1347,14 @@ def ai_build_team(
 
 
 def ai_configure_model(
-    engine: BotEngine,
+    engine: BotEngineProtocol,
     console: Console,
     model_choice: str | None = None,
     on_status: Callable[[], Any] | None = None,
 ) -> None:
     """Configures the selected local AI model (e.g. llama3.2:3b, qwen2.5:3b, gemma2:2b, phi4-mini)."""
     from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-    from dokkan_eza_link_farmer.ai.models import AIConfig, AIModelFamily, SupportedAIModel
+    from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig, AIModelFamily, SupportedAIModel
     from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
     if not model_choice:
@@ -1296,9 +1389,6 @@ def ai_configure_model(
     engine.config["ai"]["enabled"] = True
     engine.config["ai"]["model_family"] = family
     engine.config["ai"]["model_name"] = model_name
-    if "ai_teambuilder" not in engine.config:
-        engine.config["ai_teambuilder"] = {}
-    engine.config["ai_teambuilder"]["ollama_model"] = model_name
     engine.save_config()
 
     engine.ai_config = AIConfig.from_dict(engine.config.get("ai"))
@@ -1313,7 +1403,7 @@ def ai_configure_model(
 
 
 def handle_ai_interactive(
-    engine: BotEngine,
+    engine: BotEngineProtocol,
     console: Console,
     args: list[str] | None = None,
     on_status: Callable[[], Any] | None = None,

@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.prompt import Prompt
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+    from dokkan_eza_link_farmer.core.bot_engine import BotEngineProtocol
 
 from dokkan_eza_link_farmer.core.i18n import get_available_languages, get_language, set_language, t
 from dokkan_eza_link_farmer.ui import briefing, panels, wizards
@@ -44,7 +44,7 @@ def _resolve_boss_stage(
     dokkandb: Any, target_stage: Any, difficulty: int | str | None = None
 ) -> Any | None:
     from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
-    from dokkan_eza_link_farmer.ai.models import BossStage
+    from dokkan_eza_link_farmer.ai.boss_models import BossStage
 
     if isinstance(target_stage, BossStage):
         return target_stage
@@ -92,7 +92,7 @@ def _resolve_boss_stage(
 class TerminalCLI:
     """Rich interactive Terminal Command Interface for Dokkan-EZALink-Farmer."""
 
-    def __init__(self, engine: BotEngine, args: list[str] | None = None) -> None:
+    def __init__(self, engine: BotEngineProtocol, args: list[str] | None = None) -> None:
         self.engine = engine
         cols_raw = os.environ.get("COLUMNS", "").strip()
         if cols_raw.isdigit() and int(cols_raw) >= 40:
@@ -235,7 +235,7 @@ class TerminalCLI:
             val = _get_flag_val(f_list, "--challenge", "-c")
             if val and val not in sub:
                 sub.insert(0, val)
-            if sub and "-y" not in [a.lower() for a in sub]:
+            if any(not a.startswith("-") for a in sub) and "-y" not in [a.lower() for a in sub]:
                 sub.append("-y")
             self.handle_challenge_interactive(sub)
             return True
@@ -344,15 +344,21 @@ class TerminalCLI:
             mission_batch=mission_batch,
             console=self.console,
         )
-        res = self.engine.run_ai_endgame_sync(
-            stage_identifier=stage,
-            dry_run=dry_run,
-            force_solve=force_solve,
-            mission_batch=mission_batch,
-            max_attempts=max_attempts,
-            use_ai_advisor=use_ai_advisor,
-            generate_tactics=generate_tactics,
-        )
+        endgame_sync_kwargs: dict[str, Any] = {
+            "stage_identifier": stage,
+            "dry_run": dry_run,
+            "force_solve": force_solve,
+            "mission_batch": mission_batch,
+            "max_attempts": max_attempts,
+            "use_ai_advisor": use_ai_advisor,
+            "generate_tactics": generate_tactics,
+        }
+        if getattr(stage, "stage_id", 0) >= 1_000_000:
+            endgame_sync_kwargs["difficulty"] = getattr(stage, "difficulty", None)
+            diff_name = getattr(stage, "difficulty_name", "")
+            if diff_name:
+                endgame_sync_kwargs["preferred_difficulty"] = diff_name.lower()
+        res = self.engine.run_ai_endgame_sync(**endgame_sync_kwargs)
         briefing.render_endgame_result(res, console=self.console)
 
     def handle_enrich_box(self, args: list[str] | None = None) -> None:
@@ -376,10 +382,13 @@ class TerminalCLI:
         except Exception as e:
             self.console.print(f"[bold red]{t('cli.enrich_box.error', error=e)}[/bold red]")
 
-    def _select_challenge_boss_stage(self, active_only: bool = True) -> Any:
+    def select_challenge_boss_stage(self, active_only: bool = True) -> Any:
         return wizards.select_challenge_boss_stage(
             self.engine, self.console, active_only=active_only
         )
+
+    def _select_challenge_boss_stage(self, active_only: bool = True) -> Any:
+        return self.select_challenge_boss_stage(active_only=active_only)
 
     def _prompt_stage_missions(self, stage: Any) -> Any | None:
         return wizards.prompt_stage_missions(stage, self.engine.dokkandb, self.console)
@@ -401,12 +410,17 @@ class TerminalCLI:
             prompt_missions=prompt_missions,
         )
 
-    def _render_team_presentation(
+    def render_team_presentation(
         self, rec: Any, title: str = "", shortlist: list[Any] | None = None
     ) -> None:
         briefing.render_team_presentation(
             rec, console=self.console, title=title, shortlist=shortlist
         )
+
+    def _render_team_presentation(
+        self, rec: Any, title: str = "", shortlist: list[Any] | None = None
+    ) -> None:
+        self.render_team_presentation(rec, title=title, shortlist=shortlist)
 
     def handle_ai_interactive(self, args: list[str] | None = None) -> None:
         """Interactive AI Team Builder & Tactical Advisor (Qwen / DeepSeek-R1)."""

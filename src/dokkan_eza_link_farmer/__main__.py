@@ -366,6 +366,8 @@ def main() -> None:
                     print(f"[Warning] Device connection: {e}")
 
             cli = TerminalCLI(engine)
+            if getattr(args, "auto_confirm", False):
+                cli.cli_args = ["-y"]
             kwargs: dict[str, Any] = {
                 "dry_run": is_dry,
                 "max_attempts": args.max_attempts,
@@ -382,10 +384,12 @@ def main() -> None:
             return
 
         if cmd in ("challenge", "redzone", "smb") or args.challenge is not None:
-            try:
-                engine.connect()
-            except Exception as e:
-                print(f"[Warning] Device connection: {e}")
+            is_dry = bool(args.dry_run or ("--dry-run" in (args.subcommand_args or [])))
+            if not is_dry:
+                try:
+                    engine.connect()
+                except Exception as e:
+                    print(f"[Warning] Device connection: {e}")
             cli = TerminalCLI(engine)
             sub_args = (
                 list(args.subcommand_args)
@@ -398,7 +402,28 @@ def main() -> None:
                 and not any(a.startswith("--stage=") for a in sub_args)
             ):
                 sub_args.extend(["--stage", str(args.stage).strip()])
-            if sub_args and "-y" not in sub_args and "--yes" not in sub_args:
+            if getattr(args, "with_llm", False) and not any(
+                a in sub_args for a in ("--with-llm", "--ai-tactics", "--llm")
+            ):
+                sub_args.append("--with-llm")
+            if is_dry and "--dry-run" not in sub_args:
+                sub_args.append("--dry-run")
+            if getattr(args, "force_solve", False) and not any(
+                a in sub_args for a in ("--force-solve", "--force")
+            ):
+                sub_args.append("--force-solve")
+            if args.max_attempts is not None and not any(
+                a == "--max-attempts" or a.startswith("--max-attempts=") for a in sub_args
+            ):
+                sub_args.extend(["--max-attempts", str(args.max_attempts)])
+            if (
+                (
+                    any(not a.startswith("-") for a in sub_args)
+                    or getattr(args, "auto_confirm", False)
+                )
+                and "-y" not in sub_args
+                and "--yes" not in sub_args
+            ):
                 sub_args.append("-y")
             cli.handle_challenge_interactive(sub_args)
             if engine.is_task_running():
