@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
+import threading
 import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import requests
 
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +57,22 @@ class DokkanDBClient:
         "Accept": "application/json, image/*, */*",
     }
 
+    _rate_limit_until: ClassVar[float] = 0.0
+    _rate_limit_lock: ClassVar[threading.Lock] = threading.Lock()
+
+    @classmethod
+    def set_rate_limit_cooldown(cls, seconds: float) -> None:
+        """Sets a cooperative cooldown across all threads and coroutines when HTTP 429 is hit."""
+        with cls._rate_limit_lock:
+            cls._rate_limit_until = max(cls._rate_limit_until, time.time() + seconds)
+
+    @classmethod
+    def get_rate_limit_cooldown(cls) -> float:
+        """Returns remaining seconds for active rate limit cooldown, or 0.0."""
+        with cls._rate_limit_lock:
+            remaining = cls._rate_limit_until - time.time()
+            return max(0.0, remaining)
+
     def __init__(self, cache_dir: str | None = None, cache_ttl_seconds: int = 43200) -> None:
         if cache_dir is None:
             # Default to user home directory to keep application/distribution directory completely clean
@@ -92,8 +110,7 @@ class DokkanDBClient:
         parent = os.path.dirname(cache_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(cache_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        atomic_write_json(cache_path, data)
 
     def _fetch_cached_json(
         self,
@@ -172,8 +189,10 @@ class DokkanDBClient:
                             et = et.replace(tzinfo=UTC)
                         if st <= now <= et:
                             is_open = True
-                    except Exception:
-                        pass
+                    except (ValueError, TypeError) as e:
+                        logger.debug(
+                            f"Invalid zbattle date window ({st_str!r}, {et_str!r}) for id={item.get('id')}: {e}"
+                        )
 
             item_copy = dict(item)
             item_copy["is_currently_open"] = is_open
@@ -258,6 +277,149 @@ class DokkanDBClient:
             logger.debug(f"Failed downloading banner from {url}: {e}")
         return None
 
+    def download_thumbnail(self, url: str, target_path: str, timeout: int = 10) -> bool:
+        """Downloads a character thumbnail from Supabase CDN to target_path."""
+        try:
+            r = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=timeout)
+            if r.status_code == 200 and len(r.content) > 100:
+                parent = os.path.dirname(target_path)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                with open(target_path, "wb") as f:
+                    f.write(r.content)
+                return True
+        except Exception as e:
+            logger.debug(f"Failed downloading thumbnail from {url}: {e}")
+        return False
+
+    def fetch_catalog_chunk(
+        self, chunk_id: int, region: str = "glb", timeout: int = 25
+    ) -> list[dict[str, Any]] | None:
+        """Fetches a single cards-catalog-with-transformations chunk from DokkanDB."""
+        url = f"{self._get_api_url('cards-catalog-with-transformations', region=region)}?chunk={chunk_id}"
+        try:
+            resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=timeout)
+            if resp.status_code == 404:
+                return None
+            resp.raise_for_status()
+            data = resp.json()
+            if not data or not isinstance(data, list):
+                return None
+        except Exception:
+            if chunk_id > 2:
+                logger.debug(f"Finished downloading catalog at chunk {chunk_id}")
+            else:
+                logger.exception(f"Failed to fetch chunk {chunk_id} from {url}")
+            return None
+        else:
+            return data
+
+    def fetch_all_catalog_chunks(
+        self, region: str = "glb", max_chunks: int = 20, timeout: int = 25
+    ) -> list[dict[str, Any]]:
+        """Fetches all available cards-catalog-with-transformations chunks until exhausted."""
+        combined: list[dict[str, Any]] = []
+        for chunk_id in range(1, max_chunks + 1):
+            data = self.fetch_catalog_chunk(chunk_id, region=region, timeout=timeout)
+            if not data:
+                break
+            combined.extend(data)
+            logger.info(f"Downloaded chunk {chunk_id}: {len(data)} cards.")
+        return combined
+
+    def fetch_card_detail_with_retry(
+        self,
+        card_id: int,
+        region: str = "glb",
+        *,
+        has_cached_fallback: bool = False,
+        max_retries: int = 3,
+        timeout: int = 12,
+    ) -> dict[str, Any] | None:
+        """Fetches deep card details (/api/card?code={id}) with 429 retry/backoff and alt-ID fallback."""
+        url = f"{self._get_api_url('card', region=region)}?code={card_id}"
+        for attempt in range(max_retries + 1):
+            cooldown = self.get_rate_limit_cooldown()
+            if cooldown > 0:
+                if has_cached_fallback:
+                    return None
+                time.sleep(cooldown)
+
+            try:
+                resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=timeout)
+                if resp.status_code == 429:
+                    retry_after_str = resp.headers.get("Retry-After")
+                    if retry_after_str and retry_after_str.strip().isdigit():
+                        backoff = float(retry_after_str.strip())
+                    else:
+                        backoff = 2.0 * (2**attempt) + random.uniform(0.2, 0.6)  # noqa: S311
+
+                    self.set_rate_limit_cooldown(backoff)
+                    if attempt < max_retries and not has_cached_fallback:
+                        logger.warning(
+                            f"DokkanDB rate limited (429) for card {card_id}. "
+                            f"Backing off for {backoff:.1f}s (attempt {attempt + 1}/{max_retries})..."
+                        )
+                        time.sleep(backoff)
+                        continue
+                    if has_cached_fallback:
+                        logger.info(
+                            f"DokkanDB rate limited (429) for card {card_id}; smoothly utilizing existing disk cache."
+                        )
+                        return None
+                    logger.warning(
+                        f"DokkanDB rate limit (429) for card {card_id} could not be resolved after {max_retries} retries."
+                    )
+                    return None
+
+                resp.raise_for_status()
+                data = resp.json()
+                card_info = (
+                    data[0]
+                    if isinstance(data, list) and data
+                    else (data if isinstance(data, dict) else None)
+                )
+                if not card_info:
+                    cid_str = str(card_id)
+                    if len(cid_str) > 1 and cid_str[-1] not in ("0", "1"):
+                        for fallback_last in ("1", "0"):
+                            alt_code = int(cid_str[:-1] + fallback_last)
+                            alt_url = f"{self._get_api_url('card', region=region)}?code={alt_code}"
+                            try:
+                                alt_resp = requests.get(
+                                    alt_url, headers=self.DEFAULT_HEADERS, timeout=8
+                                )
+                                if alt_resp.status_code == 200:
+                                    alt_data = alt_resp.json()
+                                    cand = (
+                                        alt_data[0]
+                                        if isinstance(alt_data, list) and alt_data
+                                        else (alt_data if isinstance(alt_data, dict) else None)
+                                    )
+                                    if cand:
+                                        card_info = dict(cand)
+                                        card_info["id"] = card_id
+                                        break
+                            except (requests.exceptions.RequestException, ValueError) as e:
+                                logger.debug(f"Alternate card lookup failed for {alt_url}: {e}")
+            except requests.exceptions.RequestException as e:
+                if attempt < max_retries and not has_cached_fallback:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                if has_cached_fallback:
+                    logger.debug(
+                        f"Network error fetching card {card_id} ({e}); using cached version."
+                    )
+                    return None
+                logger.exception(f"Error fetching card detail for {card_id} ({url})")
+                return None
+            except Exception:
+                logger.exception(f"Error processing card detail for {card_id} ({url})")
+                return None
+            else:
+                return card_info
+        return None
+
     def get_link_level_events(
         self, region: str = "glb", active_only: bool = False
     ) -> list[dict[str, Any]]:
@@ -301,8 +463,10 @@ class DokkanDBClient:
                             et = et.replace(tzinfo=UTC)
                         if st <= now <= et:
                             is_open = True
-                    except Exception:
-                        pass
+                    except (ValueError, TypeError) as e:
+                        logger.debug(
+                            f"Invalid link-level event date window ({st_str!r}, {et_str!r}) for id={ev.get('id')}: {e}"
+                        )
 
             item = dict(ev)
             item["is_currently_open"] = is_open
@@ -400,8 +564,10 @@ class DokkanDBClient:
                                 challenge_cats.update(parsed["area_category_ids"])
                             elif isinstance(parsed, list):
                                 challenge_cats.update(parsed)
-                        except Exception:
-                            pass
+                        except (json.JSONDecodeError, TypeError) as e:
+                            logger.warning(
+                                f"Failed parsing challenge area_category_ids ({raw_cat_ids!r}): {e}"
+                            )
                     elif isinstance(raw_cat_ids, list):
                         challenge_cats.update(raw_cat_ids)
                     elif isinstance(raw_cat_ids, dict) and "area_category_ids" in raw_cat_ids:
@@ -442,8 +608,10 @@ class DokkanDBClient:
                         is_open = True
                     elif et < now and active_status not in ("normal", "portal"):
                         is_open = False
-                except Exception:
-                    pass
+                except (ValueError, TypeError) as e:
+                    logger.debug(
+                        f"Invalid challenge event date window ({st_str!r}, {et_str!r}) for id={ev.get('id')}: {e}"
+                    )
 
             item = dict(ev)
             item["is_currently_open"] = is_open
@@ -656,8 +824,8 @@ class DokkanDBClient:
                             card["special_descriptions_eza"] = (
                                 full_card.get("special_descriptions_eza") or []
                             )
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed enriching enemy card {cid} (region={region}): {e}")
 
         skills_list: list[Any] = self.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
         skills_map = {s.get("id"): s for s in skills_list if isinstance(s, dict) and "id" in s}
@@ -938,16 +1106,15 @@ class DokkanDBClient:
 
         if combined:
             self._ensure_dirs()
-            with open(cache_file, "w", encoding="utf-8") as f:
-                json.dump(combined, f, ensure_ascii=False, indent=2)
+            atomic_write_json(cache_file, combined)
             return combined
 
         if os.path.exists(cache_file):
             try:
                 with open(cache_file, encoding="utf-8") as f:
                     return json.load(f)
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError) as e:
+                logger.warning(f"Failed reading cached catalog {cache_file}: {e}")
         return []
 
     def get_playable_catalog(
@@ -978,7 +1145,10 @@ class DokkanDBClient:
             for raw in raw_catalog:
                 try:
                     card_id = int(raw.get("id") or raw.get("card_id") or 0)
-                except (TypeError, ValueError):
+                except (TypeError, ValueError) as e:
+                    logger.debug(
+                        f"Skipping catalog entry with invalid card id {raw.get('id')!r}: {e}"
+                    )
                     continue
                 if card_id <= 0 or (4_000_000 <= card_id < 5_000_000):
                     continue
@@ -1069,8 +1239,7 @@ class DokkanDBClient:
                 time.sleep(0.5)
             else:
                 if card_info:
-                    with open(cache_file, "w", encoding="utf-8") as f:
-                        json.dump(card_info, f, ensure_ascii=False, indent=2)
+                    atomic_write_json(cache_file, card_info)
                 return card_info
 
         if os.path.exists(cache_file):
@@ -1132,8 +1301,7 @@ class DokkanDBClient:
             else:
                 if result is not None:
                     os.makedirs(os.path.dirname(cache_file), exist_ok=True)
-                    with open(cache_file, "w", encoding="utf-8") as f:
-                        json.dump(result, f, ensure_ascii=False, indent=2)
+                    atomic_write_json(cache_file, result)
                 return result
 
         if os.path.exists(cache_file):
@@ -1225,8 +1393,7 @@ class DokkanDBClient:
                     logger.exception(f"Error fetching link skills batch {ids_param}")
             if updated:
                 os.makedirs(self.cache_dir, exist_ok=True)
-                with open(cache_file, "w", encoding="utf-8") as f:
-                    json.dump(cached, f, ensure_ascii=False, indent=2)
+                atomic_write_json(cache_file, cached)
 
         return {lid: cached[str(lid)] for lid in clean_ids if str(lid) in cached}
 
@@ -1273,8 +1440,10 @@ class DokkanDBClient:
                     if ev_clean == title or ev_clean in title or title in ev_clean:
                         event_id = ev.get("id")
                         break
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(
+                    f"Failed resolving event_id for {event_name!r} (region={region}): {e}"
+                )
 
         # 1. Direct event missions if event_id is available
         if event_id:

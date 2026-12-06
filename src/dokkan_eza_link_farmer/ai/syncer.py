@@ -6,12 +6,8 @@ import asyncio
 import json
 import logging
 import os
-import random
-import threading
 import time
 from typing import Any, ClassVar
-
-import requests
 
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_card_from_dokkandb
@@ -21,7 +17,7 @@ from dokkan_eza_link_farmer.ai.passive_parser import (
     parse_sa_tags,
     parse_team_conditional_buffs,
 )
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 from dokkan_eza_link_farmer.integrations.dokkandb_client import (
     DOKKANDB_API_BASE_URL,
     SUPABASE_CHAR_THUMB_URL_TEMPLATE,
@@ -45,23 +41,21 @@ class DokkanSyncer:
 
     DEFAULT_HEADERS: ClassVar[dict[str, str]] = DokkanDBClient.DEFAULT_HEADERS
 
-    _rate_limit_until: float = 0.0
-    _rate_limit_lock: threading.Lock = threading.Lock()
-
     @classmethod
     def _set_rate_limit_cooldown(cls, seconds: float) -> None:
         """Sets a cooperative cooldown across all threads and coroutines when HTTP 429 is hit."""
-        with cls._rate_limit_lock:
-            cls._rate_limit_until = max(cls._rate_limit_until, time.time() + seconds)
+        DokkanDBClient.set_rate_limit_cooldown(seconds)
 
     @classmethod
     def _get_rate_limit_cooldown(cls) -> float:
         """Returns remaining seconds for active rate limit cooldown, or 0.0."""
-        with cls._rate_limit_lock:
-            remaining = cls._rate_limit_until - time.time()
-            return max(0.0, remaining)
+        return DokkanDBClient.get_rate_limit_cooldown()
 
-    def __init__(self, cache_dir: str | None = None) -> None:
+    def __init__(
+        self,
+        cache_dir: str | None = None,
+        client: DokkanDBClient | None = None,
+    ) -> None:
         if cache_dir is None:
             cache_dir = AppPaths.get_cache_dir()
             default_user_box = AppPaths.get_user_box_path()
@@ -73,6 +67,7 @@ class DokkanSyncer:
         self.catalog_cache_file = os.path.join(self.cache_dir, "dokkandb_catalog.json")
         self.user_box_file = default_user_box
         self.categories_cache_file = os.path.join(self.cache_dir, "dokkandb_categories.json")
+        self.client = client if client is not None else DokkanDBClient(cache_dir=self.cache_dir)
 
         self._ensure_dirs()
         self._categories_catalog: list[dict[str, Any]] = []
@@ -108,18 +103,11 @@ class DokkanSyncer:
             except Exception as e:
                 logger.warning(f"Error reading categories cache: {e}")
 
-        url = f"{self.API_BASE}/categories"
-        try:
-            resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=12)
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, list):
-                self._categories_catalog = data
-                with open(self.categories_cache_file, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-                return self._categories_catalog
-        except Exception:
-            logger.exception("Error fetching categories from DokkanDB")
+        data = self.client.get_categories(force_refresh=force)
+        if data:
+            self._categories_catalog = data
+            atomic_write_json(self.categories_cache_file, data)
+            return self._categories_catalog
 
         return self._categories_catalog
 
@@ -161,27 +149,7 @@ class DokkanSyncer:
                 logger.warning(f"Error loading catalog cache: {e}")
 
         logger.info("Downloading catalog chunks from DokkanDB until exhausted...")
-        combined: list[dict[str, Any]] = []
-        chunk_id = 1
-        while chunk_id <= 20:
-            url = f"{self.API_BASE}/cards-catalog-with-transformations?chunk={chunk_id}"
-            try:
-                resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=25)
-                if resp.status_code == 404:
-                    break
-                resp.raise_for_status()
-                data = resp.json()
-                if not data or not isinstance(data, list):
-                    break
-                combined.extend(data)
-                logger.info(f"Downloaded chunk {chunk_id}: {len(data)} cards.")
-                chunk_id += 1
-            except Exception:
-                if chunk_id > 2:
-                    logger.debug(f"Finished downloading catalog at chunk {chunk_id}")
-                else:
-                    logger.exception(f"Failed to fetch chunk {chunk_id} from {url}")
-                break
+        combined = self.client.fetch_all_catalog_chunks()
 
         all_cacheable_cards: list[dict[str, Any]] = []
         seen_all_ids: set[int] = set()
@@ -196,8 +164,7 @@ class DokkanSyncer:
                 seen_all_ids.add(int(cid))
                 all_cacheable_cards.append(card)
 
-        with open(self.catalog_cache_file, "w", encoding="utf-8") as f:
-            json.dump(all_cacheable_cards, f, ensure_ascii=False, indent=2)
+        atomic_write_json(self.catalog_cache_file, all_cacheable_cards)
 
         filtered_cards = [c for c in all_cacheable_cards if c.get("rarity") in allowed_rarities]
 
@@ -250,15 +217,7 @@ class DokkanSyncer:
         def _download_single(item: tuple[str, int, str]) -> bool:
             tid, _, url = item
             target_path = os.path.join(self.thumbs_dir, f"card_{tid}_thumb.png")
-            try:
-                r = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
-                if r.status_code == 200 and len(r.content) > 100:
-                    with open(target_path, "wb") as f:
-                        f.write(r.content)
-                    return True
-            except Exception as e:
-                logger.debug(f"Failed downloading thumb {tid} from {url}: {e}")
-            return False
+            return self.client.download_thumbnail(url, target_path, timeout=10)
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(_download_single, item) for item in items_to_download]
@@ -295,92 +254,16 @@ class DokkanSyncer:
         if cooldown > 0 and cached:
             return cached
 
-        url = f"{self.API_BASE}/card?code={card_id}"
         target_path = os.path.join(self.cards_dir, f"card_{card_id}_{region.lower()}.json")
-        max_retries = 3
-
-        for attempt in range(max_retries + 1):
-            cooldown = self._get_rate_limit_cooldown()
-            if cooldown > 0:
-                time.sleep(cooldown)
-
-            try:
-                resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=12)
-                if resp.status_code == 429:
-                    retry_after_str = resp.headers.get("Retry-After")
-                    if retry_after_str and retry_after_str.strip().isdigit():
-                        backoff = float(retry_after_str.strip())
-                    else:
-                        backoff = 2.0 * (2**attempt) + random.uniform(0.2, 0.6)  # noqa: S311
-
-                    self._set_rate_limit_cooldown(backoff)
-                    if attempt < max_retries and not cached:
-                        logger.warning(
-                            f"DokkanDB rate limited (429) for card {card_id}. "
-                            f"Backing off for {backoff:.1f}s (attempt {attempt + 1}/{max_retries})..."
-                        )
-                        time.sleep(backoff)
-                        continue
-                    if cached:
-                        logger.info(
-                            f"DokkanDB rate limited (429) for card {card_id}; smoothly utilizing existing disk cache."
-                        )
-                        return cached
-                    logger.warning(
-                        f"DokkanDB rate limit (429) for card {card_id} could not be resolved after {max_retries} retries."
-                    )
-                    return None
-
-                resp.raise_for_status()
-                data = resp.json()
-                card_info = (
-                    data[0]
-                    if isinstance(data, list) and data
-                    else (data if isinstance(data, dict) else None)
-                )
-                if not card_info:
-                    cid_str = str(card_id)
-                    if len(cid_str) > 1 and cid_str[-1] not in ("0", "1"):
-                        for fallback_last in ("1", "0"):
-                            alt_code = int(cid_str[:-1] + fallback_last)
-                            alt_url = f"{self.API_BASE}/card?code={alt_code}"
-                            try:
-                                alt_resp = requests.get(
-                                    alt_url, headers=self.DEFAULT_HEADERS, timeout=8
-                                )
-                                if alt_resp.status_code == 200:
-                                    alt_data = alt_resp.json()
-                                    cand = (
-                                        alt_data[0]
-                                        if isinstance(alt_data, list) and alt_data
-                                        else (alt_data if isinstance(alt_data, dict) else None)
-                                    )
-                                    if cand:
-                                        card_info = dict(cand)
-                                        card_info["id"] = card_id
-                                        break
-                            except Exception:
-                                pass
-            except requests.exceptions.RequestException as e:
-                if attempt < max_retries and not cached:
-                    time.sleep(1.0 * (attempt + 1))
-                    continue
-                if cached:
-                    logger.debug(
-                        f"Network error fetching card {card_id} ({e}); using cached version."
-                    )
-                    return cached
-                logger.exception(f"Error fetching card detail for {card_id} ({url})")
-                return cached
-            except Exception:
-                logger.exception(f"Error processing card detail for {card_id} ({url})")
-                return cached
-            else:
-                if card_info:
-                    with open(target_path, "w", encoding="utf-8") as f:
-                        json.dump(card_info, f, ensure_ascii=False, indent=2)
-                return card_info
-        return None
+        card_info = self.client.fetch_card_detail_with_retry(
+            card_id,
+            region=region,
+            has_cached_fallback=cached is not None,
+        )
+        if card_info:
+            atomic_write_json(target_path, card_info)
+            return card_info
+        return cached
 
     async def fetch_card_detail_async(
         self,
@@ -564,13 +447,11 @@ class DokkanSyncer:
                 base_payload["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 output_payload = base_payload
 
-                with open(target_path, "w", encoding="utf-8") as f:
-                    json.dump(output_payload, f, ensure_ascii=False, indent=2)
+                atomic_write_json(target_path, output_payload)
 
                 if os.path.abspath(target_path) != os.path.abspath(self.user_box_file):
                     os.makedirs(os.path.dirname(self.user_box_file), exist_ok=True)
-                    with open(self.user_box_file, "w", encoding="utf-8") as f:
-                        json.dump(output_payload, f, ensure_ascii=False, indent=2)
+                    atomic_write_json(self.user_box_file, output_payload)
 
                 logger.info(
                     f"Enriched and saved {len(cards)} cards to {target_path} and {self.user_box_file}."

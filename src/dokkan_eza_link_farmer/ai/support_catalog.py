@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
@@ -278,8 +278,7 @@ def fetch_all_support_memories(force_refresh: bool = False) -> list[dict[str, An
             data = resp.json()
             if isinstance(data, list):
                 os.makedirs(os.path.dirname(os.path.abspath(cache_file)), exist_ok=True)
-                with open(cache_file, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
+                atomic_write_json(cache_file, data)
                 return data
     except Exception as e:
         logger.debug(f"Could not fetch support memories from DokkanDB: {e}")

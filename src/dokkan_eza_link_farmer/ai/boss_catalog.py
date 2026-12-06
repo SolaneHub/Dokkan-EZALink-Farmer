@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from dokkan_eza_link_farmer.ai.boss_models import BossStage, parse_difficulty_code
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ def save_cached_stage(
                         existing_aliases = [str(a) for a in prev["aliases"]]
             merged = sorted({*existing_aliases, *(a.strip().lower() for a in aliases if a)})
             payload["aliases"] = merged
-        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_json(path, payload)
     except Exception as exc:
         logger.debug("Failed persisting stage %s to cache: %s", stage.stage_id, exc)
         return None

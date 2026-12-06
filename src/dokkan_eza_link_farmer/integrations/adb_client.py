@@ -16,7 +16,12 @@ from typing import Any, ClassVar, Protocol, runtime_checkable
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.core.system_tools import AppPaths, ToolLocator, sanitize_process_env
+from dokkan_eza_link_farmer.core.system_tools import (
+    AppPaths,
+    ToolLocator,
+    atomic_write_json,
+    sanitize_process_env,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -188,8 +193,7 @@ class ADBClient:
         )
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(updated[:5], f, indent=2)
+            atomic_write_json(path, updated[:5])
         except Exception as e:
             logger.debug(f"Could not save wireless cache: {e}")
 
@@ -274,8 +278,8 @@ class ADBClient:
             infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
             if infos:
                 return f"{infos[0][4][0]}:{port}"
-        except Exception:
-            pass
+        except OSError as e:
+            logger.debug(f"IPv4 resolution failed for {host}:{port} ({e}); using {fallback}")
         return fallback
 
     def list_devices(self, discover_wireless: bool = False) -> list[dict[str, Any]]:
@@ -381,8 +385,8 @@ class ADBClient:
                 s.settimeout(timeout)
                 if s.connect_ex((ip, port)) == 0:
                     return self._try_adb_connect(f"{ip}:{port}", timeout=4)
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.debug(f"TCP probe/connect failed for {ip}:{port}: {e}")
         return False
 
     def pair_wireless(self, host_port: str, pairing_code: str) -> str:
@@ -497,8 +501,8 @@ class ADBClient:
                         self._shell_proc.stdin.close()
                     self._shell_proc.terminate()
                     self._shell_proc.wait(timeout=0.5)
-                except Exception:
-                    pass
+                except (OSError, subprocess.SubprocessError) as e:
+                    logger.debug(f"Error closing persistent ADB shell: {e}")
                 self._shell_proc = None
 
     def tap_fast(self, x: int, y: int, delay_after: float = 0.0) -> None:
