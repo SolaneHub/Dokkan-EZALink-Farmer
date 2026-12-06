@@ -75,6 +75,8 @@ class SolveEvalCache:
     gimmicks_by_id: dict[int, tuple[float, list[str], list[str]]] = field(default_factory=dict)
     enemy_cond_by_id: dict[int, tuple[bool, list[int]]] = field(default_factory=dict)
     sot_def_by_key: dict[tuple[int, float], int] = field(default_factory=dict)
+    phase_sim_by_key: dict[tuple[int, float], tuple[Any, ...]] = field(default_factory=dict)
+    base_eval_by_pair: dict[tuple[int, int], Any] = field(default_factory=dict)
 
     def base_name(self, card: DokkanCard) -> str:
         cid = id(card)

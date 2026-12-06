@@ -287,6 +287,25 @@ def _simulate_damage_across_phases(
     )
 
 
+def _clone_evaluation(ev: CandidateEvaluation) -> CandidateEvaluation:
+    """Returns a shallow copy of a cached CandidateEvaluation safe for caller mutation."""
+    return CandidateEvaluation(
+        card=ev.card,
+        score=ev.score,
+        lead_boost_pct=ev.lead_boost_pct,
+        base_slot1_viable=ev.base_slot1_viable,
+        counter_points=list(ev.counter_points),
+        penalty_points=list(ev.penalty_points),
+        shared_links_with_core=list(ev.shared_links_with_core),
+        estimated_damage_taken=ev.estimated_damage_taken,
+        guard_type=ev.guard_type,
+        defensive_tier=ev.defensive_tier,
+        worst_phase_index=ev.worst_phase_index,
+        est_sot_def=ev.est_sot_def,
+        worst_normal_damage=ev.worst_normal_damage,
+    )
+
+
 def evaluate_card(
     card: DokkanCard,
     leader: DokkanCard,
@@ -299,6 +318,31 @@ def evaluate_card(
     """Computes full mathematical fitness score for a candidate sub-unit under a leader."""
     prof = get_defense_profile(card)
     ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
+
+    if eval_cache is not None and not (selected_team and prof.team_conditional_buffs):
+        pair_key = (id(card), id(leader))
+        cached_base: CandidateEvaluation | None = eval_cache.base_eval_by_pair.get(pair_key)
+        if cached_base is None and selected_team:
+            cached_base = evaluate_card(
+                card,
+                leader,
+                boss_stage,
+                selected_team=None,
+                stage_ctx=ctx,
+                eval_cache=eval_cache,
+            )
+        if cached_base is not None:
+            cloned = _clone_evaluation(cached_base)
+            if selected_team and cloned.lead_boost_pct >= MIN_LEADER_BOOST_PCT:
+                cand_base = eval_cache.base_name(card)
+                for member in selected_team:
+                    if member.id != card.id and cand_base == eval_cache.base_name(member):
+                        cloned.score = round(cloned.score - SAME_NAME_BASE_PENALTY, 2)
+                        cloned.penalty_points.append(
+                            f"Same-Name Base Form Penalty: shares base form '{cand_base}' with {member.name}"
+                        )
+                        break
+            return cloned
 
     if (
         not leader.leader_spec
@@ -559,6 +603,14 @@ def evaluate_card(
         if (ctx is not None and prof.has_enemy_conditional_defense)
         else False
     )
+    sim_cache_key = (id(card), lead_pct)
+    cached_sim = eval_cache.phase_sim_by_key.get(sim_cache_key) if eval_cache is not None else None
+    if cached_sim is None:
+        cached_sim = _simulate_damage_across_phases(
+            card, prof, ctx, est_sot_def, base_s1, enemy_matched
+        )
+        if eval_cache is not None:
+            eval_cache.phase_sim_by_key[sim_cache_key] = cached_sim
     (
         sim_sa_dmg,
         worst_sa_phase,
@@ -573,7 +625,7 @@ def evaluate_card(
         final_matchup,
         has_pass_guard,
         pre_hit_dr,
-    ) = _simulate_damage_across_phases(card, prof, ctx, est_sot_def, base_s1, enemy_matched)
+    ) = cached_sim
 
     if enemy_matched and prof.enemy_conditional_guard:
         has_pass_guard = True
@@ -702,7 +754,7 @@ def evaluate_card(
     else:
         def_tier = "Standard / Offensive Unit"
 
-    return CandidateEvaluation(
+    result = CandidateEvaluation(
         card=card,
         score=round(score, 2),
         lead_boost_pct=lead_pct,
@@ -717,6 +769,9 @@ def evaluate_card(
         est_sot_def=est_sot_def,
         worst_normal_damage=worst_norm_dmg if worst_norm_dmg > 0 else None,
     )
+    if eval_cache is not None and not selected_team:
+        eval_cache.base_eval_by_pair[(id(card), id(leader))] = _clone_evaluation(result)
+    return result
 
 
 __all__ = [

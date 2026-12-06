@@ -572,7 +572,11 @@ def calculate_leader_boost_coverage(card: DokkanCard, leader: DokkanCard) -> flo
 
 
 def optimize_rotations_for_team(
-    cards: list[DokkanCard], boss_stage: Any = None
+    cards: list[DokkanCard],
+    boss_stage: Any = None,
+    *,
+    stage_ctx: Any = None,
+    eval_cache: Any = None,
 ) -> tuple[RotationPair, RotationPair, list[DokkanCard]]:
     """Given 6 or 7 cards, finds the 2 optimal rotation pairs (Rotation A & Rotation B)
 
@@ -589,7 +593,14 @@ def optimize_rotations_for_team(
     from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
 
     locks_slots_any = _has_coercion_lock(boss_stage)
-    s1_map = {id(c): is_slot1_viable(c, boss_stage) for c in cards}
+    s1_map = {
+        id(c): (
+            eval_cache.base_slot1(c, boss_stage)
+            if eval_cache is not None
+            else is_slot1_viable(c, boss_stage)
+        )
+        for c in cards
+    }
     fragile_normal_map = {id(c): _has_lethal_normal_risk(c, boss_stage) for c in cards}
     coercion_safe_map = (
         {id(c): _is_coercion_safe(c, boss_stage) for c in cards} if locks_slots_any else {}
@@ -608,21 +619,36 @@ def optimize_rotations_for_team(
                 and getattr(c, "category_ids", None)
                 and is_covered_by_leader(c, leader_card)[1] >= 150.0
             ):
-                ev_score_map[id(c)] = evaluate_card(c, leader_card, boss_stage).score
+                ev_score_map[id(c)] = evaluate_card(
+                    c,
+                    leader_card,
+                    boss_stage,
+                    stage_ctx=stage_ctx,
+                    eval_cache=eval_cache,
+                ).score
     team_s1_count = sum(1 for c in cards if s1_map[id(c)])
+    s1_anchor_map = {id(c): calculate_slot1_anchor_weight(c, boss_stage=boss_stage) for c in cards}
+    s2_partner_map = {
+        id(c): calculate_slot2_partner_weight(c, boss_stage=boss_stage) for c in cards
+    }
 
     n = len(cards)
+    pair_cache: dict[tuple[int, int], RotationPair] = {
+        (i, j): evaluate_rotation_pair(cards[i], cards[j], boss_stage=boss_stage)
+        for i in range(n)
+        for j in range(i + 1, n)
+    }
     # Evaluate combinations of 4 card indices to form 2 rotation pairs
     for idxs in itertools.combinations(range(n), 4):
         i1, i2, i3, i4 = idxs
-        pairings = [
-            ((cards[i1], cards[i2]), (cards[i3], cards[i4])),
-            ((cards[i1], cards[i3]), (cards[i2], cards[i4])),
-            ((cards[i1], cards[i4]), (cards[i2], cards[i3])),
-        ]
-        for (p1_a, p1_b), (p2_a, p2_b) in pairings:
-            rot1 = evaluate_rotation_pair(p1_a, p1_b, boss_stage=boss_stage)
-            rot2 = evaluate_rotation_pair(p2_a, p2_b, boss_stage=boss_stage)
+        pairings = (
+            ((i1, i2), (i3, i4)),
+            ((i1, i3), (i2, i4)),
+            ((i1, i4), (i2, i3)),
+        )
+        for p1_key, p2_key in pairings:
+            rot1 = pair_cache[p1_key]
+            rot2 = pair_cache[p2_key]
 
             # Prevent cards in SLOT_2_3_LOCKED_IDS from anchoring Slot 1
             if (
@@ -632,14 +658,8 @@ def optimize_rotations_for_team(
                 continue
             total = (
                 (rot1.synergy_score + rot2.synergy_score)
-                + (
-                    calculate_slot1_anchor_weight(rot1.slot1, boss_stage=boss_stage)
-                    + calculate_slot1_anchor_weight(rot2.slot1, boss_stage=boss_stage)
-                )
-                + (
-                    calculate_slot2_partner_weight(rot1.slot2, boss_stage=boss_stage)
-                    + calculate_slot2_partner_weight(rot2.slot2, boss_stage=boss_stage)
-                )
+                + (s1_anchor_map[id(rot1.slot1)] + s1_anchor_map[id(rot2.slot1)])
+                + (s2_partner_map[id(rot1.slot2)] + s2_partner_map[id(rot2.slot2)])
             )
 
             # Defensive anchor balance: If the team possesses at least 2 Slot 1 viable units,

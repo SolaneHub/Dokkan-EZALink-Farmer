@@ -491,7 +491,12 @@ class DokkanConstraintSolver:
                     synergy_bonus = 0.0
                     if len(sub_scored) == 5:
                         cand_team = [c, *(o for o, _ in sub_scored)]
-                        rots = optimize_rotations_for_team(cand_team, boss_stage=boss_stage)
+                        rots = optimize_rotations_for_team(
+                            cand_team,
+                            boss_stage=boss_stage,
+                            stage_ctx=ctx,
+                            eval_cache=eval_cache,
+                        )
                         for rp in rots[:2]:
                             n_links = len(rp.shared_links)
                             ki_links = getattr(rp, "ki_from_links", 0)
