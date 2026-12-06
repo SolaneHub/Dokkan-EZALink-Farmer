@@ -21,9 +21,9 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 | Layer | Responsibility | Key Modules | Must NOT Depend On |
 | :--- | :--- | :--- | :--- |
 | **`ui/`** | Interactive CLI menus, Rich panels, wizards | `ui/cli.py`, `ui/wizards.py`, `ui/panels.py` | `integrations/`, ADB, `vision`, `game_state`, `cv2` |
-| **`core/`** | Lifecycle, task dispatch, config/paths, i18n, updater | `core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py` | `ui/` |
-| **`ai/`** | Deterministic team solving, passive/skill parsing, endgame retry | `ai/solver.py`, `ai/team_builder.py`, `ai/endgame/runner.py` | `core.i18n`; `automation/` or `adb_client` (except `ai/endgame/`) |
-| **`automation/`** | Screen state machine, template matching, OCR, box scanner, tasks | `automation/game_state.py`, `automation/vision.py`, `automation/scanner/`, `automation/tasks/` | `ai/` (except whitelisted DTOs/parsers: `card_models.py`, `passive_parser.py`) |
+| **`core/`** | Lifecycle, task dispatch, config/paths, i18n, updater | `core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py` | `ui/`, `cv2` |
+| **`ai/`** | Deterministic team solving, passive/skill parsing, endgame retry | `ai/solver.py`, `ai/team_builder.py`, `ai/endgame/runner.py` | `core.i18n`, HTTP clients (`requests`/`httpx`/`urllib`); `automation/` or `adb_client` (except `ai/endgame/`) |
+| **`automation/`** | Screen state machine, template matching, OCR, box scanner, tasks | `automation/game_state.py`, `automation/vision.py`, `automation/scanner/`, `automation/tasks/` | `ai/` (except whitelisted DTOs/parsers: `card_models.py`, `art_variants.py`, `dokkandb_parser.py`, `syncer.py`) |
 | **`integrations/`** | External I/O: ADB shell/screencap, DokkanDB API | `integrations/adb_client.py`, `integrations/dokkandb_client.py` | `ui/`, `automation/`, `ai/`, `core.updater`, `user_box.json` (only `core.system_tools` allowed) |
 
 ## Critical Flows & Persistence
@@ -31,9 +31,9 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 1. **Farming Loop (`automation/tasks/` — EZA, Link Level, Stage)**: `BotEngine` instantiates a stateless `BaseTask` (`eza_farm.py`, `link_level_farm.py`, `stage_farm.py`). Each tick captures a frame via `ADBClient`, detects `GameState` via `StateDetector`, and runs the state handler.
 2. **Box Scan (`automation/tasks/box_scanner.py` + `automation/scanner/`)**: Navigates to `CHARACTER_BOX`, applies filters (`filter_manager.py`), scrolls (`swipe_controller.py`), extracts/matches cards (`banner_extractor.py`, `catalog_matcher.py`), and persists the inventory.
 3. **Deterministic Team Solver + Endgame Retry (`ai/solver.py` + `ai/endgame/runner.py`)**: `TeamBuilder` + `DokkanConstraintSolver` score candidate teams from `user_box.json` against `BossStage` phases/gimmicks (`ai/boss_catalog.py`) and optional `ChallengeMission` constraints (`ai/mission_solver.py`). `EndgameRunner` applies the team (`automation/team_formation.py`), runs with telemetry (`ai/endgame/telemetry.py`), and executes a deterministic post-defeat retry tree.
-4. **Persistence Model**:
-   - `user_box.json` (single v3 schema) via `automation/box_storage.py`
-   - `ownership.json` via `OwnershipStore` (`automation/ownership_store.py`)
+4. **Persistence Model** (all persistence/config writes use atomic helpers in `core/system_tools.py`):
+   - `user_box.json` (single v3 schema) via `automation/scanner/box_storage.py`
+   - `ownership.json` via `OwnershipStore` (`ai/ownership_store.py`)
    - `ai_memory.json` (endgame episodic winning-team memory)
    - `settings.yaml` (user configuration, normalized coordinates, solver/app settings)
 
@@ -44,7 +44,7 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 ## Current Tradeoffs & Tensions
 
-- **Module size (`ui/wizards.py`, `ai/card_models.py`)**: `ui/wizards.py` concentrates interactive setup/wizard flows and `ai/card_models.py` serves as both domain DTOs (imported by `automation/`) and card-parsing models, making both files large and worth splitting if they grow further.
+- **Residual god-modules (`ui/wizards.py`, `ai/card_models.py`, `integrations/dokkandb_client.py`, `automation/vision.py`, `ai/endgame/runner.py`)**: Known size/complexity debt to monitor and split when touched.
 - **UI template & coordinate fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and resolution-specific templates (`assets/templates/glb`); game UI updates require template refreshes.
 - **Broad `except Exception` in resilient loops**: ADB/OCR/automation loops intentionally catch `Exception` (`BLE001`) to survive transient emulator/screencap glitches and recover via `auto_restart_app`, which can mask unexpected bugs if not logged.
 - **EndgameRunner coupling**: `ai/endgame/runner.py` bridges `ai/` and `automation/` directly, requiring `VisionProtocol` / ADB fakes for testing.
@@ -53,4 +53,4 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 - **AST Layer Gates (`tests/ci/test_architectural_invariants.py`)**: Enforces all 5-layer boundaries above.
 - **Keep `tasks/` stateless across ticks**: Derive the next action from the current `GameState` so `auto_restart_app` recovers cleanly.
-- **4-Tier Verification Matrix (`tools/run_matrix.py`)**: `fast` (`< 20s`: ruff, pyright, fast unit tests), `pr` (`< 25s`: + benchmarks & packaging smoke), `release` (`< 60s`: + `-m ci` & `slow` E2E), `soak` (full suite + fuzzers).
+- **4-Tier Verification Matrix (`tools/run_matrix.py`)**: `fast` (`< 20s`: ruff, pyright, AST invariants & version parity, fast unit tests), `pr` (`< 25s`: + benchmarks & packaging smoke), `release` (`< 60s`: + `-m ci` & `slow` E2E), `soak` (full suite + fuzzers).
