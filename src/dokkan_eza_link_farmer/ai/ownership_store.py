@@ -3,10 +3,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 from typing import TYPE_CHECKING
 
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import (
+    CURRENT_SCHEMA_VERSION,
+    AppPaths,
+    atomic_write_json,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -17,8 +20,6 @@ logger = logging.getLogger(__name__)
 
 class OwnershipStore:
     """Lightweight persistent store for lazy unit ownership (~/.dokkan-farmer/ownership.json)."""
-
-    SCHEMA_VERSION = 1
 
     def __init__(self, path: str | Path | None = None) -> None:
         if path is None:
@@ -51,24 +52,13 @@ class OwnershipStore:
         return self
 
     def save(self) -> None:
-        """Atomically writes ownership.json using a temporary file and os.replace."""
-        parent = os.path.dirname(self.path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
+        """Atomically writes ownership.json."""
         payload = {
-            "version": self.SCHEMA_VERSION,
+            "schema_version": CURRENT_SCHEMA_VERSION,
             "owned": sorted(self._owned),
             "missing": sorted(self._missing),
         }
-        fd, tmp_path = tempfile.mkstemp(prefix=".ownership_", suffix=".tmp", dir=parent or ".")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-            os.replace(tmp_path, self.path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
+        atomic_write_json(self.path, payload)
 
     def mark_owned(self, card_ids: Iterable[int]) -> None:
         """Marks card IDs as owned and removes them from missing."""

@@ -606,6 +606,29 @@ def _atomic_write_text(
         raise
 
 
+CURRENT_SCHEMA_VERSION = 3
+
+
+def validate_schema_version(
+    data: Any,
+    *,
+    expected: int = CURRENT_SCHEMA_VERSION,
+    source: str = "",
+) -> dict[str, Any]:
+    """Validates that ``data`` is a JSON object with ``schema_version == expected``."""
+    loc = f" in {source}" if source else ""
+    if not isinstance(data, dict):
+        raise TypeError(
+            f"Unsupported schema{loc}: expected JSON object, got {type(data).__name__}."
+        )
+    actual = data.get("schema_version")
+    if actual != expected:
+        raise ValueError(
+            f"Unsupported schema{loc}: expected schema_version == {expected}, got {actual!r}."
+        )
+    return data
+
+
 def atomic_write_json(path: str | os.PathLike[str], payload: Any) -> None:
     """Atomically serializes ``payload`` as UTF-8 JSON to ``path``."""
     _atomic_write_text(

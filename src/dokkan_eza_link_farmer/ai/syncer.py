@@ -17,7 +17,12 @@ from dokkan_eza_link_farmer.ai.passive_parser import (
     parse_sa_tags,
     parse_team_conditional_buffs,
 )
-from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
+from dokkan_eza_link_farmer.core.system_tools import (
+    CURRENT_SCHEMA_VERSION,
+    AppPaths,
+    atomic_write_json,
+    validate_schema_version,
+)
 from dokkan_eza_link_farmer.integrations.dokkandb_client import (
     DOKKANDB_API_BASE_URL,
     SUPABASE_CHAR_THUMB_URL_TEMPLATE,
@@ -340,8 +345,10 @@ class DokkanSyncer:
             logger.exception(f"Failed to read user box file {box_path}")
             return []
 
-        if not isinstance(raw_box, dict) or raw_box.get("schema_version") != 3:
-            logger.warning(f"Unsupported user box schema in {box_path}: expected schema_version 3.")
+        try:
+            raw_box = validate_schema_version(raw_box, source=box_path)
+        except (ValueError, TypeError) as exc:
+            logger.warning(str(exc))
             return []
         card_entries = raw_box.get("cards", [])
         if not card_entries:
@@ -441,7 +448,7 @@ class DokkanSyncer:
                     enriched_entries.append(c_dict)
 
                 base_payload = dict(raw_data) if isinstance(raw_data, dict) else {}
-                base_payload["schema_version"] = 3
+                base_payload["schema_version"] = CURRENT_SCHEMA_VERSION
                 base_payload["cards"] = enriched_entries
                 base_payload["unique_cards"] = len(enriched_entries)
                 base_payload["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -469,8 +476,7 @@ def load_user_box_card_ids() -> list[int]:
         try:
             with open(box_path, encoding="utf-8") as f:
                 data = json.load(f)
-            if not isinstance(data, dict) or data.get("schema_version") != 3:
-                return []
+            data = validate_schema_version(data, source=box_path)
             cards = data.get("cards")
             if not isinstance(cards, list):
                 return []
