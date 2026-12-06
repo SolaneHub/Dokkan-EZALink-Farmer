@@ -978,7 +978,9 @@ class TestEndgameRunnerFullLifecycle:
     """Simulates the 3-Run End-to-End Orchestrator Loop."""
 
     def test_endgame_runner_3_run_lifecycle(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
@@ -1079,6 +1081,7 @@ class TestEndgameRunnerFullLifecycle:
             memory_path=memory_path,
             memory=memory,
             telemetry_tracker=tracker,
+            dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=10,
             dry_run=True,
@@ -1123,7 +1126,9 @@ class TestEndgameRunnerEdgeCases:
     """Verifies boundary conditions, max attempts limit, and error handling."""
 
     def test_max_attempts_limit_reached(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
@@ -1144,6 +1149,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=3,
             dry_run=True,
@@ -1175,7 +1181,9 @@ class TestEndgameRunnerEdgeCases:
         assert res.attempts == 0
 
     def test_endgame_runner_with_catalog_stage_broly(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         _cards, _, box_path, memory_path = test_box_and_stage
         broly_stage = get_boss_stage("rz_broly", file_path=_BOSS_FIXTURE_PATH)
@@ -1197,6 +1205,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            dokkandb=fake_dokkandb,
             boss_stage=broly_stage,
             max_attempts=3,
             dry_run=True,
@@ -1215,7 +1224,9 @@ class TestEndgameRunnerEdgeCases:
         assert res.stage.stage_id == 10101
 
     def test_endgame_runner_friend_leader_immunity(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
@@ -1257,6 +1268,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=3,
             dry_run=True,
@@ -1475,7 +1487,9 @@ class TestSubsystemIsolation:
         assert not hasattr(BotEngine, "start_challenge_farm")
 
     def test_endgame_runner_multi_batch_missions_and_banner_navigation(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
         """Verifies multi-MissionBatch execution and Challenge banner navigation in EndgameRunner."""
         import numpy as np
@@ -1508,6 +1522,7 @@ class TestSubsystemIsolation:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=2,
             dry_run=True,

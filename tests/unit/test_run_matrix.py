@@ -43,10 +43,20 @@ def test_tier_step_hierarchy_and_commands() -> None:
     release_steps = get_steps_for_tier("release")
     soak_steps = get_steps_for_tier("soak")
 
-    assert len(fast_steps) == 4
-    assert len(pr_steps) == 7
-    assert len(release_steps) == 9
+    assert len(fast_steps) == 5
+    assert len(pr_steps) == 8
+    assert len(release_steps) == 10
     assert len(soak_steps) == 3
+
+    fast_names = [step.name for step in fast_steps]
+    assert "Architectural & Version Gates" in fast_names
+    assert "Architectural & Version Gates" in [step.name for step in pr_steps]
+    assert "Architectural & Version Gates" in [step.name for step in release_steps]
+
+    ci_step = next(step for step in release_steps if step.name == "CI Invariant Tests")
+    ci_cmd = " ".join(ci_step.command)
+    assert "--ignore=tests/ci/test_architectural_invariants.py" in ci_cmd
+    assert "--ignore=tests/ci/test_version_parity.py" in ci_cmd
 
     soak_commands = [" ".join(step.command) for step in soak_steps]
     assert any("tools/fuzz_team_solver.py" in cmd for cmd in soak_commands)

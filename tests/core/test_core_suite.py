@@ -10,6 +10,7 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import (
     FakeDokkanDBClient,
     fake_dokkandb_requests_get,
@@ -435,3 +436,132 @@ class TestAppPaths:
         data = fetch_all_support_memories()
         assert len(data) == 1
         assert data[0]["name"] == "EnvMemory"
+
+    def test_bot_engine_save_screenshot_delegates_to_vision(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numpy as np
+
+        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+
+        cfg_path = tmp_path / "settings.yaml"
+        cfg_path.write_text("schema_version: 3\n", encoding="utf-8")
+        engine = BotEngine(config_path=str(cfg_path))
+        fake_adb = FakeADBClient(screen_size=(10, 10))
+        sample_frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        fake_adb.set_current_frame(sample_frame)
+        monkeypatch.setattr(engine, "adb", fake_adb)
+
+        out_path = tmp_path / "shot.png"
+        result = engine.save_screenshot_to_file(str(out_path))
+        assert result == str(out_path)
+        assert out_path.exists()
+        assert out_path.stat().st_size > 0
+
+    def test_atomic_write_json_and_yaml_leave_no_tmp_and_preserve_on_error(
+        self, tmp_path: Path
+    ) -> None:
+        import json
+
+        import pytest
+        import yaml
+
+        from dokkan_eza_link_farmer.core.system_tools import (
+            atomic_write_json,
+            atomic_write_yaml,
+        )
+
+        json_target = tmp_path / "data.json"
+        atomic_write_json(json_target, {"ok": True, "count": 2})
+        assert json.loads(json_target.read_text(encoding="utf-8")) == {"ok": True, "count": 2}
+        assert list(tmp_path.glob("*.tmp")) == []
+
+        with pytest.raises(TypeError):
+            atomic_write_json(json_target, {"bad": object()})
+        assert json.loads(json_target.read_text(encoding="utf-8")) == {"ok": True, "count": 2}
+        assert list(tmp_path.glob("*.tmp")) == []
+
+        yaml_target = tmp_path / "settings.yaml"
+        atomic_write_yaml(yaml_target, {"schema_version": 3, "language": "en"})
+        assert yaml.safe_load(yaml_target.read_text(encoding="utf-8")) == {
+            "schema_version": 3,
+            "language": "en",
+        }
+        assert list(tmp_path.glob("*.tmp")) == []
+
+    def test_bot_engine_load_config_deep_merges_defaults_and_converges_schema(
+        self, tmp_path: Path
+    ) -> None:
+        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+
+        cfg_path = tmp_path / "settings.yaml"
+        cfg_path.write_text("schema_version: 1\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
+
+        engine = BotEngine(config_path=str(cfg_path))
+        loaded = engine.config
+
+        assert loaded["schema_version"] == 3
+        assert loaded["bot"]["loop_delay"] == 1.25
+        assert "tap_delay" in loaded["bot"]
+        assert "device" in loaded
+        assert "farming" in loaded
+
+    def test_bot_engine_load_config_corrupted_yaml_falls_back_to_defaults(
+        self, tmp_path: Path, caplog: Any
+    ) -> None:
+        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+
+        cfg_path = tmp_path / "settings.yaml"
+        cfg_path.write_text("bot: [unclosed\n", encoding="utf-8")
+
+        with caplog.at_level("WARNING"):
+            engine = BotEngine(config_path=str(cfg_path))
+        loaded = engine.config
+
+        assert loaded["schema_version"] == 3
+        assert "bot" in loaded
+        assert any("Failed to parse config" in rec.message for rec in caplog.records)
+
+    def test_bot_engine_load_config_unreadable_path_falls_back_to_defaults(
+        self, tmp_path: Path, caplog: Any
+    ) -> None:
+        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+
+        cfg_path = tmp_path / "settings.yaml"
+        cfg_path.mkdir()
+
+        with caplog.at_level("WARNING"):
+            engine = BotEngine(config_path=str(cfg_path))
+        loaded = engine.config
+
+        assert loaded["schema_version"] == 3
+        assert "bot" in loaded
+        assert any(rec.levelname == "WARNING" for rec in caplog.records)
+
+    def test_tool_locator_find_adb_logs_debug_on_glob_oserror(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: Any
+    ) -> None:
+        import glob
+        import shutil
+
+        def _no_which(_name: str) -> str | None:
+            return None
+
+        def _not_file(_path: str) -> bool:
+            return False
+
+        def _is_dir(_path: str) -> bool:
+            return True
+
+        def _raise_glob_error(*_args: Any, **_kwargs: Any) -> list[str]:
+            raise OSError("inaccessible")
+
+        monkeypatch.setattr(shutil, "which", _no_which)
+        monkeypatch.setattr(os.path, "isfile", _not_file)
+        monkeypatch.setattr(os.path, "isdir", _is_dir)
+        monkeypatch.setattr(glob, "glob", _raise_glob_error)
+        with caplog.at_level("DEBUG"):
+            res = ToolLocator.find_adb()
+
+        assert res is None
+        assert any("Skipping inaccessible glob pattern" in rec.message for rec in caplog.records)

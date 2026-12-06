@@ -14,7 +14,7 @@ from tests.harness.fake_vision_frames import (
     create_synthetic_team_confirm_frame,
     paste_template_on_canvas,
 )
-from tests.harness.scenario_runner import FakeVision
+from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
@@ -27,6 +27,12 @@ from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFar
 from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
 from dokkan_eza_link_farmer.automation.vision import Vision
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+
+
+@pytest.fixture(scope="module")
+def shared_vision() -> Vision:
+    """Module-scoped Vision instance reusing loaded templates and pyramids."""
+    return Vision()
 
 
 class TestADBPerformance:
@@ -86,8 +92,10 @@ class TestADBPerformance:
 class TestVisionPyramidDownscaling:
     """Verifies fast pyramid template matching and template alignment."""
 
-    def test_button_friend_refresh_detection_on_screen_before_start(self) -> None:
-        vision = Vision()
+    def test_button_friend_refresh_detection_on_screen_before_start(
+        self, shared_vision: Vision
+    ) -> None:
+        vision = shared_vision
         detector = StateDetector(vision)
 
         img = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -110,7 +118,7 @@ class TestVisionPyramidDownscaling:
         assert 0.55 <= fy / h <= 0.65
 
     def test_auto_map_and_battle_state_detector_templates(self) -> None:
-        vision = Vision()
+        vision = Vision(template_loader=lambda _name: None)
         detector = StateDetector(vision)
 
         # Map screen auto map button
@@ -125,7 +133,7 @@ class TestVisionPyramidDownscaling:
         assert "auto_map_button" in meta
 
         # Battle screen auto battle button
-        vision2 = Vision()
+        vision2 = Vision(template_loader=lambda _name: None)
         detector2 = StateDetector(vision2)
         canvas_battle = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl_battle = np.full((60, 60, 3), 120, dtype=np.uint8)
@@ -171,9 +179,9 @@ class TestVisionPyramidDownscaling:
 class TestFarmingBoostAndFriendReset:
     """Tests boost depletion handling, friend reset on confirm, and stamina protection."""
 
-    def test_team_confirm_invokes_boost_friend_reset_and_start(self) -> None:
+    def test_team_confirm_invokes_boost_friend_reset_and_start(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         config = {
             "bot": {"loop_delay": 0.0, "tap_delay": 0.0},
             "farming": {"friend_selection_mode": "reset_on_confirm", "stamina_refill_mode": "none"},
@@ -210,9 +218,9 @@ class TestFarmingBoostAndFriendReset:
         assert abs(start_tap["x"] - int(1080 * 0.75)) <= 20
         assert abs(start_tap["y"] - int(2400 * 0.88)) <= 20
 
-    def test_boost_depletion_modal_auto_switches_boost_off(self) -> None:
+    def test_boost_depletion_modal_auto_switches_boost_off(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         config = {"farming": {}}
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
@@ -329,9 +337,27 @@ class TestLinkLevelFarmingRevamp:
         # Must be False by default so user's deck is NOT wiped every run
         assert task.rebuild_team_every_run is False
 
-    def test_check_and_swap_rebuilds_team_when_any_slot_missing(self) -> None:
+    def test_check_and_swap_rebuilds_team_when_any_slot_missing(
+        self, shared_vision: Vision
+    ) -> None:
+        class _SwapFakeVision(FakeVision):
+            def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
+                meta = getattr(screen, "meta_lookup", None)
+                if meta is not None:
+                    return [s for s in range(1, 7) if f"badge_team_slot_{s}" in meta]
+                return super().get_team_slots_in_box(screen)
+
+            def get_top_box_card_coords(
+                self, screen: np.ndarray, count: int = 6
+            ) -> list[tuple[int, int]]:
+                h, w = screen.shape[:2]
+                return [
+                    (int(w * (0.12 + (i % 5) * 0.19)), int(h * (0.50 + (i // 5) * 0.10)))
+                    for i in range(count)
+                ]
+
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = _SwapFakeVision(fallback=shared_vision)
         config = {
             "link_leveling": {
                 "auto_swap_maxed_units": True,
@@ -342,17 +368,15 @@ class TestLinkLevelFarmingRevamp:
         task.box_filter_initialized = True
 
         # TEAM_EDIT frame with slot 2 missing from 'Level Up Possible' box (maxed to Lv. 10)
-        frame_missing_slot2 = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        paste_template_on_canvas(
-            frame_missing_slot2, "button_confirm_formation", 950, 2112, vision=vision
-        )
-        paste_template_on_canvas(
-            frame_missing_slot2, "button_deck_remove_all", 982, 720, vision=vision
-        )
-        for slot in (1, 3, 4, 5, 6):
-            paste_template_on_canvas(
-                frame_missing_slot2, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
-            )
+        frame_missing_slot2 = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        frame_missing_slot2.state = GameState.TEAM_EDIT
+        frame_missing_slot2.meta_lookup = {
+            "button_confirm_formation": (950, 2112, 0.99),
+            "button_deck_remove_all": (982, 720, 0.99),
+            **{
+                f"badge_team_slot_{slot}": (100 + slot * 120, 500, 0.99) for slot in (1, 3, 4, 5, 6)
+            },
+        }
 
         fake_adb.set_current_frame(frame_missing_slot2)
         with VirtualClock():
@@ -390,8 +414,13 @@ class TestLinkLevelFarmingRevamp:
         task.handle_boost_toggle(stage_screen, 1080, 2400, meta)
         assert fake_adb.tap_history == []
 
-    def test_state_detector_quest_area_list_and_stage_select(self) -> None:
-        vision = Vision()
+    def test_state_detector_quest_area_list_and_stage_select(self, shared_vision: Vision) -> None:
+        allowed = {"button_back_green", "diff_super"}
+        vision = Vision(
+            template_loader=lambda name: (
+                shared_vision.load_template(name) if name in allowed else None
+            )
+        )
         detector = StateDetector(vision)
 
         # 1. Quest Area Stage List with green back button at y < 0.88 * h
@@ -412,8 +441,10 @@ class TestLinkLevelFarmingRevamp:
 class TestAutoControlHardening:
     """Regression tests for Auto Map / Auto Battle detection, cooldowns, and filter speed."""
 
-    def test_desaturated_green_auto_battle_on_not_detected_as_off(self) -> None:
-        vision = Vision()
+    def test_desaturated_green_auto_battle_on_not_detected_as_off(
+        self, shared_vision: Vision
+    ) -> None:
+        vision = shared_vision
         on_tmpl = vision.load_template("btn_auto_battle_on")
         off_tmpl = vision.load_template("btn_auto_battle_off")
         if on_tmpl is None or off_tmpl is None:
@@ -433,9 +464,11 @@ class TestAutoControlHardening:
         canvas_off[2078 : 2078 + off_tmpl.shape[0], 620 : 620 + off_tmpl.shape[1]] = off_tmpl
         assert vision.find_auto_battle_off(canvas_off) is not None
 
-    def test_ensure_stage_auto_controls_cooldown_prevents_double_toggle(self) -> None:
+    def test_ensure_stage_auto_controls_cooldown_prevents_double_toggle(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         paste_template_on_canvas(screen, "btn_auto_battle_off", 675, 2108, vision=vision)
@@ -838,10 +871,12 @@ class TestHomogeneousAgedMeatRefill:
         ]
         assert task.meat_planner.session_used == {"S": 2, "M": 0, "L": 0}
 
-    def test_crop_ocr_reads_missing_qty_and_distinguishes_confirm_use_and_restored(self) -> None:
+    def test_crop_ocr_reads_missing_qty_and_distinguishes_confirm_use_and_restored(
+        self, shared_vision: Vision
+    ) -> None:
         from dokkan_eza_link_farmer.automation.stamina_meat import inspect_restore_sta_screen
 
-        vision = Vision()
+        vision = shared_vision
         # Simulate non-zero Confirm Item frame where full-screen OCR skips middle digit '7',
         # so the zoomed box crop OCR recovers '7' cleanly.
         screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
@@ -907,9 +942,11 @@ class TestHomogeneousAgedMeatRefill:
         assert insp_done.modal_kind == "restored"
         assert insp_done.ok_button == (540, int(2400 * 0.556))
 
-    def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(self) -> None:
+    def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
         task.use_boost = True
         screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)

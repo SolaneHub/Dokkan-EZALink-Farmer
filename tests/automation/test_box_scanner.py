@@ -13,8 +13,11 @@ import json
 import os
 import tempfile
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
@@ -211,10 +214,16 @@ class TestDokkanSyncerInMemory:
     """Validates in-memory DokkanSyncer synchronization and caching."""
 
     def test_syncer_catalog_and_lazy_box_details(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            syncer = DokkanSyncer(cache_dir=tmpdir)
+        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
-            with patch("requests.get", side_effect=fake_dokkandb_requests_get):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            client = DokkanDBClient(cache_dir=tmpdir)
+            syncer = DokkanSyncer(cache_dir=tmpdir, client=client)
+
+            with patch(
+                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                side_effect=fake_dokkandb_requests_get,
+            ):
                 catalog = syncer.sync_catalog(force=True)
                 assert len(catalog) == 4
                 ids = [c["id"] for c in catalog]
@@ -238,10 +247,42 @@ class TestDokkanSyncerInMemory:
                 assert cards[0].is_rainbow is True
                 assert cards[0].is_eza is True
 
+    def test_syncer_delegates_http_to_injected_client(self) -> None:
+        """Validates that DokkanSyncer delegates catalog, detail, and thumbnail fetches to its injected client."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mock_client = MagicMock()
+            mock_client.fetch_all_catalog_chunks.return_value = [
+                {"id": 1001, "name": "Injected Goku", "rarity": 5}
+            ]
+            mock_client.fetch_card_detail_with_retry.return_value = {
+                "id": 1001,
+                "name": "Injected Goku",
+                "element": 1,
+            }
+            mock_client.download_thumbnail.return_value = True
+
+            syncer = DokkanSyncer(cache_dir=tmpdir, client=mock_client)
+            catalog = syncer.sync_catalog(force=True)
+            assert len(catalog) == 1
+            mock_client.fetch_all_catalog_chunks.assert_called_once()
+
+            detail = syncer.fetch_card_detail_sync(1001, force=True)
+            assert detail is not None
+            assert detail["name"] == "Injected Goku"
+            mock_client.fetch_card_detail_with_retry.assert_called_once_with(
+                1001, region="glb", has_cached_fallback=False
+            )
+
+            downloaded = syncer.sync_thumbnails(cards=catalog, max_workers=1)
+            assert downloaded == 1
+            mock_client.download_thumbnail.assert_called_once()
+
     def test_syncer_429_retry_and_backoff(self) -> None:
         """Validates that HTTP 429 rate-limiting triggers exponential backoff and retries."""
+        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            syncer = DokkanSyncer(cache_dir=tmpdir)
+            syncer = DokkanSyncer(cache_dir=tmpdir, client=DokkanDBClient(cache_dir=tmpdir))
             call_count = 0
 
             def mock_get(_url: str, **_kwargs: Any) -> MagicMock:
@@ -256,7 +297,13 @@ class TestDokkanSyncerInMemory:
                 mock_resp.json.return_value = [{"id": 5001, "name": "Recovered Goku", "element": 1}]
                 return mock_resp
 
-            with patch("requests.get", side_effect=mock_get), patch("time.sleep") as mock_sleep:
+            with (
+                patch(
+                    "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                    side_effect=mock_get,
+                ),
+                patch("time.sleep") as mock_sleep,
+            ):
                 card = syncer.fetch_card_detail_sync(5001, force=True)
                 assert card is not None
                 assert card["id"] == 5001
@@ -265,8 +312,10 @@ class TestDokkanSyncerInMemory:
 
     def test_syncer_429_exhausted_falls_back_to_cache(self) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
+        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            syncer = DokkanSyncer(cache_dir=tmpdir)
+            syncer = DokkanSyncer(cache_dir=tmpdir, client=DokkanDBClient(cache_dir=tmpdir))
             cache_file = os.path.join(syncer.cards_dir, "card_5002_glb.json")
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump({"id": 5002, "name": "Cached Vegeta", "element": 2}, f)
@@ -277,12 +326,50 @@ class TestDokkanSyncerInMemory:
                 mock_resp.headers = {"Retry-After": "0"}
                 return mock_resp
 
-            with patch("requests.get", side_effect=mock_get_429), patch("time.sleep"):
+            with (
+                patch(
+                    "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                    side_effect=mock_get_429,
+                ),
+                patch("time.sleep"),
+            ):
                 # force=True would normally try network, but should smoothly fallback to cache on 429
                 card = syncer.fetch_card_detail_sync(5002, force=True)
                 assert card is not None
                 assert card["id"] == 5002
                 assert card["name"] == "Cached Vegeta"
+
+    def test_dokkandb_corrupted_json_cache_logs_warning_and_falls_back(
+        self, tmp_path: Path, caplog: Any
+    ) -> None:
+        """Validates corrupted JSON caches log diagnostics and fall back cleanly."""
+        import requests
+
+        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+        catalog_cache = tmp_path / "dokkandb_cards_catalog_glb.json"
+        catalog_cache.write_text("{corrupted", encoding="utf-8")
+        events_cache = tmp_path / "dokkandb_events_glb.json"
+        events_cache.write_text("{corrupted", encoding="utf-8")
+
+        def _offline_get(*_args: Any, **_kwargs: Any) -> Any:
+            raise requests.exceptions.ConnectionError("offline")
+
+        client = DokkanDBClient(cache_dir=str(tmp_path))
+        with (
+            patch(
+                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                side_effect=_offline_get,
+            ),
+            caplog.at_level("WARNING"),
+        ):
+            catalog = client.get_cards_catalog(region="glb", force_refresh=True)
+            events = client.get_events(region="glb")
+
+        assert catalog == []
+        assert events == []
+        assert any("Failed reading cached catalog" in rec.message for rec in caplog.records)
+        assert any("Failed reading DokkanDB cache" in rec.message for rec in caplog.records)
 
 
 class TestBoxFilterVerification:

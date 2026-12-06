@@ -110,6 +110,35 @@ def test_core_layer_does_not_import_ui() -> None:
         assert not forbidden, f"{py_file.name} imports UI modules: {forbidden}"
 
 
+def test_core_layer_does_not_import_cv2() -> None:
+    """Verify core/ never imports cv2 directly (image I/O belongs in automation/vision.py)."""
+    core_dir = SRC_DIR / "core"
+    for py_file in core_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [mod for mod in imported if mod == "cv2" or mod.startswith("cv2.")]
+        assert not forbidden, f"{py_file.name} imports forbidden cv2 module: {forbidden}"
+
+
+def test_ai_layer_does_not_import_http_clients() -> None:
+    """Verify ai/ never imports HTTP client libraries (requests, urllib.request, httpx, aiohttp)."""
+    ai_dir = SRC_DIR / "ai"
+    forbidden_roots = ("requests", "urllib.request", "httpx", "aiohttp")
+    # Legacy support_catalog.py is outside the current refactor perimeter.
+    legacy_exempt = {"support_catalog.py"}
+    for py_file in ai_dir.rglob("*.py"):
+        if py_file.name in legacy_exempt:
+            continue
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if mod == "urllib"
+            or any(mod == root or mod.startswith(f"{root}.") for root in forbidden_roots)
+        ]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports forbidden HTTP client modules: {forbidden}"
+
+
 def test_ui_layer_does_not_import_low_level_internals() -> None:
     """Verify ui/ does not import adb_client, vision, game_state, or cv2."""
     ui_dir = SRC_DIR / "ui"
