@@ -1,4 +1,4 @@
-name: Build and Release Dokkan-EZALink-Farmer
+name: Release
 
 on:
   push:
@@ -6,16 +6,15 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      version:
-        description: "Release version tag (e.g. v1.0.0)"
-        required: true
-        default: "v1.0.0"
+      tag_name:
+        description: "Release tag (e.g. vX.Y.Z)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
   id-token: write
   attestations: write
-
 
 jobs:
   build:
@@ -36,34 +35,25 @@ jobs:
             asset_filename: dokkan-eza-link-linux-x64.zip
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.3.0
         with:
           enable-cache: true
 
       - name: Set up Python
-        run: uv python install
+        run: uv python install 3.12
 
-      - name: Install Dependencies
+      - name: Install dependencies
         run: uv sync --frozen --all-extras
 
-      - name: Quality Gate (Ruff Lint, Format Check & Pyright)
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
-          uv run pyright
-
-      - name: Pre-Release Full Test Suite Matrix
-        run: uv run python scripts/test_runner.py full
-
-      - name: Run Solver Benchmark
-        run: uv run python tools/bench_solver.py
+      - name: Run Verification Matrix (Release Tier)
+        run: uv run python tools/run_matrix.py --tier release
 
       - name: Build Standalone Distribution
-        run: uv run python scripts/build_dist.py
+        run: uv run python build_exe.py
 
       - name: Package Artifacts (Windows)
         if: matrix.os == 'windows-latest'
@@ -97,16 +87,16 @@ jobs:
       VT_API_KEY: ${{ secrets.VT_API_KEY }}
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.3.0
         with:
           enable-cache: true
 
       - name: Set up Python
-        run: uv python install
+        run: uv python install 3.12
 
       - name: Download Windows Artifact
         uses: actions/download-artifact@v4
@@ -123,14 +113,12 @@ jobs:
         with:
           name: dokkan-eza-link-linux-x64
 
-      - name: Generate Cryptographic Checksums (SHA256SUMS.txt)
-        run: |
-          sha256sum dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip > SHA256SUMS.txt
-          echo "Generated SHA256SUMS.txt:"
-          cat SHA256SUMS.txt
+      - name: Generate SHA-256 Checksums
+        run: uv run python .github/scripts/release_artifacts.py checksums
 
-      - name: Attest Build Provenance (Sigstore)
-        uses: actions/attest-build-provenance@v2
+      - name: Generate Artifact Attestation
+        uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
           subject-path: |
             dokkan-eza-link-windows.zip
@@ -138,48 +126,36 @@ jobs:
             dokkan-eza-link-linux-x64.zip
             SHA256SUMS.txt
 
-      - name: Generate Release Notes with Checksums & Verification
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.version }}"
-          else
-            TAG="${GITHUB_REF#refs/tags/}"
-          fi
-          echo "Target Release Tag: $TAG"
-          uv run python scripts/extract_release_notes.py "$TAG" --checksums SHA256SUMS.txt --output release_notes.md
-
-      - name: Publish Release to GitHub
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.version }}"
-          else
-            TAG="${GITHUB_REF#refs/tags/}"
-          fi
-
-          # Create or update GitHub Release with compiled binaries, checksums and release notes
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists, uploading/overwriting assets and updating notes..."
-            gh release upload "$TAG" dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip SHA256SUMS.txt --clobber
-            gh release edit "$TAG" --title "$TAG" --notes-file release_notes.md
-          else
-            echo "Creating new release $TAG..."
-            gh release create "$TAG" dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip SHA256SUMS.txt \
-              --title "$TAG" \
-              --notes-file release_notes.md
-          fi
-
-      - name: VirusTotal Antivirus Scan
+      - name: Scan with VirusTotal (Optimized)
         id: virustotal
         if: env.VT_API_KEY != ''
         continue-on-error: true
-        uses: crazy-max/ghaction-virustotal@v5
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          uv run python .github/scripts/virustotal_scan.py dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip --timeout 0
+
+      - name: Extract Changelog Section
+        id: extract_changelog
+        env:
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          VT_ANALYSIS: ${{ steps.virustotal.outputs.analysis }}
+        run: uv run python .github/scripts/release_artifacts.py release-notes
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
         with:
-          vt_api_key: ${{ secrets.VT_API_KEY }}
           files: |
             dokkan-eza-link-windows.zip
             dokkan-eza-link-macos.zip
             dokkan-eza-link-linux-x64.zip
-          update_release_body: true
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+            SHA256SUMS.txt
+          body_path: RELEASE_NOTES.md
+          tag_name: ${{ steps.extract_changelog.outputs.version }}
+          name: ${{ steps.extract_changelog.outputs.version }}
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

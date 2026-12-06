@@ -6,8 +6,8 @@ Produces standalone, zero-dependency distribution with Launch-Dokkan-EZALink exe
 - Linux: dist/Launch-Dokkan-EZALink/ (Launch-Dokkan-EZALink & Launch-Dokkan-EZALink.sh)
 
 Usage:
-  python scripts/build_dist.py
-  python scripts/build_dist.py --onefile
+  python build_exe.py
+  python build_exe.py --onefile
 """
 
 import argparse
@@ -66,13 +66,13 @@ def build(onefile: bool = False) -> None:
         print(f"✓ PyInstaller found: v{PyInstaller.__version__}")
     except ImportError:
         print(
-            "✗ PyInstaller not found. Please install dependencies with 'uv sync' or execute via 'uv run python scripts/build_dist.py'"
+            "✗ PyInstaller not found. Please install dependencies with 'uv sync' or execute via 'uv run python build_exe.py'"
         )
         sys.exit(1)
 
     # 2. Paths configuration
-    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    main_py = os.path.join(root_dir, "main.py")
+    root_dir = os.path.abspath(os.path.dirname(__file__))
+    main_py = os.path.join(root_dir, "src", "dokkan_eza_link_farmer", "__main__.py")
     pkg_assets_dir = os.path.join(root_dir, "src", "dokkan_eza_link_farmer", "assets")
 
     templates_dir = (

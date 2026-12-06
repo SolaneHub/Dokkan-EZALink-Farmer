@@ -12,7 +12,7 @@ import logging
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import cv2
@@ -247,7 +247,7 @@ def run_scanner(serial: str = "RZCTB0ETG9L", total_cards: int = 30) -> dict[str,
 
     os.makedirs(os.path.dirname(REPORT_PATH), exist_ok=True)
     report_data = {
-        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "scanned_at": datetime.now(UTC).isoformat(),
         "total_cards": total_cards,
         "success_count_90": passed_90,
         "success_count_88": passed_88,
