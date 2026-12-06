@@ -63,6 +63,8 @@ class VisionProtocol(Protocol):
 
     def load_template(self, template_name: str) -> np.ndarray | None: ...
 
+    def load_image(self, path: str) -> np.ndarray | None: ...
+
     def find_all_templates(
         self,
         screen: np.ndarray,
@@ -230,6 +232,10 @@ class Vision:
         self._template_cache[norm_key] = image
         self._template_small_cache.pop(template_name, None)
         self._template_small_cache.pop(norm_key, None)
+
+    def load_image(self, path: str) -> np.ndarray | None:
+        """Loads an image from disk with unchanged channels, returning None if unreadable."""
+        return cv2.imread(path, cv2.IMREAD_UNCHANGED)
 
     def load_template(self, template_name: str) -> np.ndarray | None:
         """Loads and caches a template image from disk, supporting nested category subfolders."""

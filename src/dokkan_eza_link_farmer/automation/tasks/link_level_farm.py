@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from typing import Any
 
-import cv2
 import numpy as np
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
@@ -86,9 +85,7 @@ class LinkLevelFarmTask(BaseTask):
 
         self._target_banner_img: np.ndarray | None = None
         if self.target_event and self.target_event.get("banner_local_path"):
-            self._target_banner_img = cv2.imread(
-                self.target_event["banner_local_path"], cv2.IMREAD_UNCHANGED
-            )
+            self._target_banner_img = self.vision.load_image(self.target_event["banner_local_path"])
         self.use_boost: bool = (
             use_boost if use_boost is not None else bool(ll_cfg.get("use_boost", False))
         )
