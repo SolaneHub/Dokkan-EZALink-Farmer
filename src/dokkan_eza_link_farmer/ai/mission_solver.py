@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.models import DokkanCard
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 logger = logging.getLogger(__name__)
 

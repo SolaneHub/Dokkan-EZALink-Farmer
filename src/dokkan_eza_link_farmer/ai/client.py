@@ -3,11 +3,14 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import requests
 
-from dokkan_eza_link_farmer.ai.models import AIConfig
+from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
 
 logger = logging.getLogger(__name__)
 
@@ -15,8 +18,21 @@ logger = logging.getLogger(__name__)
 class DokkanAIClient:
     """Client for local Ollama AI model Qwen 3.5 4B."""
 
-    def __init__(self, config: AIConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: AIConfig | None = None,
+        *,
+        transport: Any | None = None,
+        http_get: Callable[..., Any] | None = None,
+        http_post: Callable[..., Any] | None = None,
+    ) -> None:
         self.config = config or AIConfig()
+        if transport is not None:
+            self._http_get: Callable[..., Any] | None = transport.get
+            self._http_post: Callable[..., Any] | None = transport.post
+        else:
+            self._http_get = http_get
+            self._http_post = http_post
 
     def _get_endpoint(self, path: str = "chat/completions") -> str:
         base = self.config.base_url.rstrip("/")
@@ -25,16 +41,17 @@ class DokkanAIClient:
 
     def is_available(self, timeout: float = 3.0) -> bool:
         """Checks if the local AI inference server (Ollama / vLLM / LM Studio) is responding."""
+        http_get = self._http_get or requests.get
         if self._is_ollama():
             base_root = self.config.base_url.replace("/v1", "").rstrip("/")
             try:
-                resp = requests.get(f"{base_root}/api/tags", timeout=timeout)
+                resp = http_get(f"{base_root}/api/tags", timeout=timeout)
                 if resp.status_code == 200:
                     return True
             except Exception:
                 pass
             try:
-                resp = requests.get(base_root, timeout=timeout)
+                resp = http_get(base_root, timeout=timeout)
             except Exception:
                 return False
             return resp.status_code == 200
@@ -45,7 +62,7 @@ class DokkanAIClient:
             "Accept": "application/json",
         }
         try:
-            resp = requests.get(models_url, headers=headers, timeout=timeout)
+            resp = http_get(models_url, headers=headers, timeout=timeout)
             if resp.status_code == 200:
                 return True
         except Exception:
@@ -54,20 +71,21 @@ class DokkanAIClient:
         # Fallback to ping root or health
         try:
             base_root = self.config.base_url.split("/v1")[0].rstrip("/")
-            resp = requests.get(base_root, timeout=timeout)
+            resp = http_get(base_root, timeout=timeout)
         except Exception:
             return False
         return resp.status_code in (200, 404)
 
     def list_available_models(self, timeout: float = 5.0) -> list[str]:
         """Lists model IDs currently registered on the server."""
+        http_get = self._http_get or requests.get
         models_url = self._get_endpoint("models")
         headers = {
             "Authorization": f"Bearer {self.config.api_key}",
             "Accept": "application/json",
         }
         try:
-            resp = requests.get(models_url, headers=headers, timeout=timeout)
+            resp = http_get(models_url, headers=headers, timeout=timeout)
             if resp.status_code == 200:
                 data = resp.json()
                 if "data" in data and isinstance(data["data"], list):
@@ -132,8 +150,9 @@ class DokkanAIClient:
             if response_format:
                 payload["response_format"] = response_format
 
+        http_post = self._http_post or requests.post
         try:
-            resp = requests.post(
+            resp = http_post(
                 url, headers=headers, json=payload, timeout=self.config.timeout_seconds
             )
             if (
@@ -147,7 +166,7 @@ class DokkanAIClient:
                     self.config.model_name,
                 )
                 retry_payload = {k: v for k, v in payload.items() if k != "think"}
-                resp = requests.post(
+                resp = http_post(
                     url, headers=headers, json=retry_payload, timeout=self.config.timeout_seconds
                 )
             resp.raise_for_status()

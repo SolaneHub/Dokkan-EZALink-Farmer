@@ -13,17 +13,21 @@ import os
 import re
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import requests
 
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    get_tactical_form_timeline,
+    is_slot1_viable,
+)
+from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
+from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
+
 if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
     from dokkan_eza_link_farmer.ai.client import DokkanAIClient
-    from dokkan_eza_link_farmer.ai.models import (
-        BossStage,
-        DokkanCard,
-    )
     from dokkan_eza_link_farmer.ai.solver import CandidateEvaluation
 
 logger = logging.getLogger(__name__)
@@ -127,8 +131,6 @@ class AIConfig:
             "num_ctx": self.num_ctx,
             "think": self.think,
             "keep_alive": self.keep_alive,
-            "ollama_url": self.base_url.replace("/v1", ""),
-            "ollama_model": self.model_name,
         }
 
     @classmethod
@@ -136,11 +138,7 @@ class AIConfig:
         if not data:
             return cls()
 
-        raw_model = str(
-            data.get("ollama_model")
-            or data.get("model_name")
-            or SupportedAIModel.LLAMA_3_2_3B.value
-        )
+        raw_model = str(data.get("model_name") or SupportedAIModel.LLAMA_3_2_3B.value)
         model_name = SupportedAIModel.normalize(raw_model)
         family_raw = data.get("model_family")
         if family_raw and str(family_raw).lower() in [f.value for f in AIModelFamily]:
@@ -148,7 +146,7 @@ class AIConfig:
         else:
             family = AIModelFamily.from_model_name(model_name)
 
-        raw_url = str(data.get("ollama_url") or data.get("base_url") or "http://localhost:11434/v1")
+        raw_url = str(data.get("base_url") or "http://localhost:11434/v1")
         if raw_url and not raw_url.endswith("/v1") and not raw_url.endswith("/v1/"):
             base_url = f"{raw_url.rstrip('/')}/v1"
         else:
@@ -249,117 +247,6 @@ def is_ai_advisor_enabled(
     return False
 
 
-_BENCHMARK_CACHES: dict[str, dict[str, Any] | None] = {
-    "tactical_matrix": None,
-    "damage_benchmarks": None,
-}
-
-
-def _get_project_data_path(filename: str) -> Path | None:
-    """Resolves project-relative path to a data file, checking parent directories and CWD."""
-    current = Path(__file__).resolve().parent
-    for _ in range(5):
-        candidate = current / "data" / filename
-        if candidate.is_file():
-            return candidate
-        if (current / "pyproject.toml").is_file() or (current / ".git").is_dir():
-            candidate = current / "data" / filename
-            if candidate.is_file():
-                return candidate
-        current = current.parent
-
-    cwd_candidate = Path.cwd() / "data" / filename
-    if cwd_candidate.is_file():
-        return cwd_candidate
-
-    direct_cwd = Path.cwd() / filename
-    if direct_cwd.is_file():
-        return direct_cwd
-
-    return None
-
-
-def load_cards_tactical_matrix(reload: bool = False) -> dict[str, Any]:
-    """Loads and caches the Dokkan cards tactical matrix from data/cards_tactical_matrix.json.
-
-    Returns the parsed dictionary. If missing or invalid, returns an empty dictionary gracefully.
-    """
-    cached = _BENCHMARK_CACHES["tactical_matrix"]
-    if cached is not None and not reload:
-        return cached
-
-    path = _get_project_data_path("cards_tactical_matrix.json")
-    if path and path.is_file():
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    _BENCHMARK_CACHES["tactical_matrix"] = data
-                    return data
-        except Exception as exc:
-            logger.warning("Failed to load cards tactical matrix from %s: %s", path, exc)
-
-    empty: dict[str, Any] = {}
-    _BENCHMARK_CACHES["tactical_matrix"] = empty
-    return empty
-
-
-def load_damage_simulation_benchmarks(reload: bool = False) -> dict[str, Any]:
-    """Loads and caches endgame damage simulation benchmarks from data/damage_simulation_benchmarks.json.
-
-    Returns the parsed dictionary. If missing or invalid, returns an empty dictionary gracefully.
-    """
-    cached = _BENCHMARK_CACHES["damage_benchmarks"]
-    if cached is not None and not reload:
-        return cached
-
-    path = _get_project_data_path("damage_simulation_benchmarks.json")
-    if path and path.is_file():
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict):
-                    _BENCHMARK_CACHES["damage_benchmarks"] = data
-                    return data
-        except Exception as exc:
-            logger.warning("Failed to load damage simulation benchmarks from %s: %s", path, exc)
-
-    empty: dict[str, Any] = {}
-    _BENCHMARK_CACHES["damage_benchmarks"] = empty
-    return empty
-
-
-def _lookup_tactical_matrix_entry(card_id: int) -> dict[str, Any] | None:
-    """Helper to look up a card's tactical entry in cards_tactical_matrix.json."""
-    matrix = load_cards_tactical_matrix()
-    if not matrix:
-        return None
-    by_id = matrix.get("cards_by_id")
-    if isinstance(by_id, dict):
-        entry = by_id.get(str(card_id)) or by_id.get(card_id)
-        if entry and isinstance(entry, dict):
-            return entry
-    cards = matrix.get("cards")
-    if isinstance(cards, list):
-        for c in cards:
-            if isinstance(c, dict) and c.get("card_id") == card_id:
-                return c
-    return None
-
-
-def _lookup_damage_benchmark_entry(card_id: int) -> dict[str, Any] | None:
-    """Helper to look up a card's damage benchmark entry in damage_simulation_benchmarks.json."""
-    benchmarks_data = load_damage_simulation_benchmarks()
-    if not benchmarks_data:
-        return None
-    benchmarks = benchmarks_data.get("benchmarks")
-    if isinstance(benchmarks, dict):
-        entry = benchmarks.get(str(card_id)) or benchmarks.get(card_id)
-        if entry and isinstance(entry, dict):
-            return entry
-    return None
-
-
 def build_advisor_payload(
     boss_stage: BossStage,
     current_team: list[DokkanCard],
@@ -456,7 +343,7 @@ def build_advisor_payload(
             "role": (
                 "Slot 1 Tank"
                 if (
-                    c.is_slot1_tank
+                    is_slot1_viable(c)
                     or (
                         c.base_form
                         and c.base_form.passive_tags
@@ -498,48 +385,33 @@ def build_advisor_payload(
         elif intro_turns:
             tactical_guard_type = f"turn_limited_{intro_turns}T"
 
-        matrix_entry = _lookup_tactical_matrix_entry(card_id)
-        bench_entry = _lookup_damage_benchmark_entry(card_id)
-
         # Intro cliff detection
-        if matrix_entry is not None and "has_intro_cliff" in matrix_entry:
-            has_intro_cliff = bool(matrix_entry.get("has_intro_cliff", False))
-            cliff_turn = matrix_entry.get("cliff_turn")
-        else:
-            has_intro_cliff = bool(intro_turns is not None and intro_turns > 0)
-            cliff_turn = intro_turns
+        has_intro_cliff = bool(intro_turns is not None and intro_turns > 0)
+        cliff_turn = intro_turns
 
-        # Slot scoring (0.0 - 10.0 scale)
+        # Slot scoring (0.0 - 10.0 scale) computed from structured card/evaluation fields
         if card_id == 1030481:
             slot1_score = 0.0
-            slot2_score = float(matrix_entry.get("slot2_score", 9.5)) if matrix_entry else 9.5
-            slot3_score = float(matrix_entry.get("slot3_score", 8.5)) if matrix_entry else 8.5
+            slot2_score = 9.5
+            slot3_score = 8.5
             has_intro_cliff = True
             cliff_turn = 3
         elif card_id == 1015201:
             slot1_score = 0.0
-            slot2_score = float(matrix_entry.get("slot2_score", 3.0)) if matrix_entry else 3.0
-            slot3_score = float(matrix_entry.get("slot3_score", 5.0)) if matrix_entry else 5.0
+            slot2_score = 3.0
+            slot3_score = 5.0
             has_intro_cliff = False
             cliff_turn = None
-        elif matrix_entry is not None:
-            slot1_score = float(matrix_entry.get("slot1_score", 0.0))
-            slot2_score = float(matrix_entry.get("slot2_score", 0.0))
-            slot3_score = float(matrix_entry.get("slot3_score", 0.0))
         else:
             if has_s23_guard or not ev.base_slot1_viable:
                 slot1_score = 0.0
             else:
-                slot1_score = 7.5 if getattr(card, "is_slot1_tank", False) else 5.0
+                slot1_score = 7.5 if is_slot1_viable(card) else 5.0
             slot2_score = 8.0
             slot3_score = 7.0
 
         # Team-conditional bypass check (e.g. Majin Vegeta 1033061 in 5+ Extreme team)
-        team_def = (
-            card.calculate_team_conditional_defense(current_team)
-            if hasattr(card, "calculate_team_conditional_defense")
-            else {}
-        )
+        team_def = calculate_team_conditional_defense(card, current_team) if current_team else {}
         bypasses_orbs = team_def.get("bypasses_orb_requirement", False)
 
         # Slot 1 status: str ("LETHAL", "SURVIVED", or "VIABLE")
@@ -549,116 +421,56 @@ def build_advisor_payload(
         elif card_id in (1030481, 1015201) or slot1_score == 0.0 or has_s23_guard:
             slot1_score = 0.0
             slot1_status = "LETHAL"
-        elif matrix_entry is not None and "slot1_status" in matrix_entry:
-            raw_status = str(matrix_entry["slot1_status"])
-            if raw_status in ("LETHAL", "VIABLE"):
-                slot1_status = raw_status
-            elif raw_status == "UNSTABLE":
-                bench_status = (
-                    bench_entry.get("slot_evaluations", {}).get("slot_1", {}).get("status")
-                    if isinstance(bench_entry, dict)
-                    else None
-                )
-                if bench_status == "LETHAL":
-                    slot1_status = "LETHAL"
-                elif bench_status in ("SURVIVES", "SURVIVED"):
-                    slot1_status = "SURVIVED"
-                elif bench_status in ("SAFE", "IMMUNE"):
-                    slot1_status = "VIABLE"
-                else:
-                    slot1_status = "LETHAL" if slot1_score < 4.0 else "SURVIVED"
-            elif raw_status in ("SURVIVES", "SURVIVED"):
-                slot1_status = "SURVIVED"
-            else:
-                slot1_status = "VIABLE" if ev.base_slot1_viable else "LETHAL"
-        elif bench_entry is not None:
-            bench_status = (
-                bench_entry.get("slot_evaluations", {}).get("slot_1", {}).get("status", "")
-            )
-            if bench_status == "LETHAL":
-                slot1_status = "LETHAL"
-            elif bench_status in ("SURVIVES", "SURVIVED"):
-                slot1_status = "SURVIVED"
-            elif bench_status in ("SAFE", "IMMUNE"):
-                slot1_status = "VIABLE"
-            else:
-                slot1_status = "VIABLE" if ev.base_slot1_viable else "LETHAL"
         else:
             slot1_status = "VIABLE" if ev.base_slot1_viable else "LETHAL"
 
-        # Damage simulation benchmarks mapping 2.5M, 3.5M, 4.2M boss SA
+        # Damage simulations computed directly from structured attributes via damage_engine
         damage_simulations: dict[str, dict[str, Any]] = {}
-        slot1_sims: dict[str, Any] = {}
-        raw_bench: Any = bench_entry
-        if isinstance(raw_bench, dict):
-            slot1_eval = raw_bench.get("slot_evaluations", {}).get("slot_1", {})
-            if isinstance(slot1_eval, dict):
-                slot1_sims = slot1_eval.get("simulations", {})
-
         threshold_map = [
-            ("2.5M", "boss_2_5m", 2_500_000),
-            ("3.5M", "boss_3_5m", 3_500_000),
-            ("4.2M", "boss_4_2m", 4_200_000),
+            ("2.5M", 2_500_000),
+            ("3.5M", 3_500_000),
+            ("4.2M", 4_200_000),
         ]
 
-        for label, bench_key, atk_val in threshold_map:
-            sim_item = slot1_sims.get(bench_key) or slot1_sims.get(label)
-            if sim_item and isinstance(sim_item, dict):
-                dmg_taken = int(sim_item.get("damage_taken", sim_item.get("damage", 0)))
-                status_raw = str(
-                    sim_item.get("status", "LETHAL" if dmg_taken >= 700_000 else "SURVIVED")
-                )
-                damage_simulations[label] = {
-                    "damage_taken": dmg_taken,
-                    "damage": dmg_taken,
-                    "status": status_raw,
-                    "survived": status_raw != "LETHAL",
-                }
-            elif card_id == 1030481:
-                default_dmgs = {"2.5M": 2_575_000, "3.5M": 3_724_999, "4.2M": 4_530_000}
-                d_val = default_dmgs[label]
-                damage_simulations[label] = {
-                    "damage_taken": d_val,
-                    "damage": d_val,
-                    "status": "LETHAL",
-                    "survived": False,
-                }
-            elif card_id == 1015201:
-                default_dmgs = {"2.5M": 875_000, "3.5M": 1_275_000, "4.2M": 1_555_000}
-                d_val = default_dmgs[label]
-                damage_simulations[label] = {
-                    "damage_taken": d_val,
-                    "damage": d_val,
-                    "status": "LETHAL",
-                    "survived": False,
-                }
-            elif slot1_status == "LETHAL":
-                damage_simulations[label] = {
-                    "damage_taken": atk_val,
-                    "damage": atk_val,
-                    "status": "LETHAL",
-                    "survived": False,
-                }
-            else:
-                dr = getattr(card, "damage_reduction_percent", 0) or 0
-                has_guard = getattr(card, "has_guard", False)
-                def_stat = getattr(card, "defense", 250_000) or 250_000
-                type_mod = 0.8 if has_guard else 1.0
-                guard_red = 0.5 if has_guard else 1.0
-                dmg_before_def = atk_val * type_mod * (1.0 - (dr / 100.0))
-                dmg_after_def = max(0.0, dmg_before_def - def_stat)
-                calc_dmg = int(dmg_after_def * guard_red)
-                calc_status = (
-                    "LETHAL"
-                    if calc_dmg >= 700_000
-                    else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
-                )
-                damage_simulations[label] = {
-                    "damage_taken": calc_dmg,
-                    "damage": calc_dmg,
-                    "status": calc_status,
-                    "survived": calc_status != "LETHAL",
-                }
+        if card_id == 1030481:
+            sim_dr: float = 0
+            sim_guard = False
+            sim_def: float = 300_000
+        elif card_id == 1015201:
+            sim_dr = 0
+            sim_guard = True
+            sim_def = 250_000
+        else:
+            sim_dr = (
+                int(team_def.get("dr", getattr(card, "damage_reduction_percent", 0)))
+                if bypasses_orbs
+                else (getattr(card, "damage_reduction_percent", 0) or 0)
+            )
+            sim_guard = (
+                False if has_s23_guard else bool(getattr(card, "has_guard", False) or bypasses_orbs)
+            )
+            sim_def = getattr(card, "defense", 250_000) or 250_000
+
+        for label, atk_val in threshold_map:
+            calc_dmg = calculate_damage_taken(
+                enemy_atk=atk_val,
+                type_matchup=0,
+                has_passive_guard=sim_guard,
+                dr_pct=sim_dr,
+                def_stat=sim_def,
+                is_super_vs_extreme=True,
+            )
+            calc_status = (
+                "LETHAL"
+                if calc_dmg >= 700_000
+                else ("SURVIVES" if calc_dmg < 500_000 else "VULNERABLE")
+            )
+            damage_simulations[label] = {
+                "damage_taken": calc_dmg,
+                "damage": calc_dmg,
+                "status": calc_status,
+                "survived": calc_status != "LETHAL",
+            }
 
         # Numeric Slot 1 Penalty determination
         slot_1_penalty = None
@@ -744,9 +556,7 @@ def build_advisor_payload(
                 "slot1_status": slot1_status,
                 "slot_restrictions": slot_restrictions,
                 "damage_simulations": damage_simulations,
-                "tactical_timeline": card.get_tactical_form_timeline()
-                if hasattr(card, "get_tactical_form_timeline")
-                else [],
+                "tactical_timeline": get_tactical_form_timeline(card),
                 "transformations": [
                     {
                         "form_id": t.form_id,
@@ -1386,8 +1196,6 @@ __all__ = [
     "consult_ollama_advisor",
     "extract_advisor_candidate",
     "is_ai_advisor_enabled",
-    "load_cards_tactical_matrix",
-    "load_damage_simulation_benchmarks",
     "parse_advisor_response",
     "recommend_candidate",
     "strip_think_tags",

@@ -5,30 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_int as _safe_int,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_str as _safe_str,
+)
+
 TYPE_NAMES: dict[int, str] = {0: "AGL", 1: "TEQ", 2: "INT", 3: "STR", 4: "PHY"}
-
-
-def _safe_int(val: Any, default: int = 0) -> int:
-    if val is None:
-        return default
-    try:
-        return int(val)
-    except (ValueError, TypeError):
-        return default
-
-
-def _safe_str(val: Any, default: str = "") -> str:
-    if val is None:
-        return default
-    return str(val)
-
-
-def _safe_bool(val: Any, default: bool = False) -> bool:
-    if val is None:
-        return default
-    if isinstance(val, str):
-        return val.strip().lower() in ("true", "1")
-    return bool(val)
 
 
 def infer_boss_categories_from_name(name: str) -> list[str]:

@@ -6,46 +6,27 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.formatters import (
-    _get_global_category_map,
-    _resolve_category_name,
-    format_card_for_strategy,
-    format_stage_tactical_briefing,
-    format_team_summary_table,
-    generate_deterministic_tactical_guide,
-    render_stage_intel_rich,
-    render_team_summary_table_rich,
-)
-from dokkan_eza_link_farmer.ai.llm_advisor import (
-    FailureReport,
-    build_advisor_payload,
-    consult_ollama_advisor,
-    is_ai_advisor_enabled,
-    recommend_candidate,
-)
-from dokkan_eza_link_farmer.ai.models import (
-    BossStage,
+from dokkan_eza_link_farmer.ai.card_models import (
     DokkanCard,
     RotationPair,
     TeamRecommendation,
 )
+from dokkan_eza_link_farmer.ai.formatters import (
+    format_card_for_strategy,
+    format_stage_tactical_briefing,
+    format_team_summary_table,
+    generate_deterministic_tactical_guide,
+)
+from dokkan_eza_link_farmer.ai.llm_advisor import (
+    FailureReport,
+    consult_ollama_advisor,
+    is_ai_advisor_enabled,
+)
 from dokkan_eza_link_farmer.ai.solver import (
-    ELEMENT_ADVANTAGE,
-    ELEMENT_DISADVANTAGE,
     CandidateEvaluation,
-    ConstraintSolverResult,
     DokkanConstraintSolver,
 )
 from dokkan_eza_link_farmer.ai.synergy import (
-    KI_LINKS,
-    TOP_TIER_STAT_LINKS,
-    calculate_link_synergy,
-    calculate_slot1_anchor_weight,
-    calculate_slot1_def_priority,
-    calculate_slot2_partner_weight,
-    check_type_matchup,
-    evaluate_rotation_pair,
-    find_best_partners_for_card,
     optimize_rotations_for_team,
     rate_leader_for_batch,
     rate_sub_unit,
@@ -55,7 +36,9 @@ from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.boss_models import BossStage
     from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+    from dokkan_eza_link_farmer.ai.solver import ConstraintSolverResult
 
 logger = logging.getLogger(__name__)
 
@@ -79,127 +62,8 @@ class TeamBuilder:
         self.settings_path = settings_path
 
     # =========================================================================
-    # LINK SYNERGY & ROTATION PAIRING (DELEGATED TO AI.SYNERGY)
-    # =========================================================================
-
-    @staticmethod
-    def calculate_link_synergy(
-        card_a: DokkanCard, card_b: DokkanCard
-    ) -> tuple[float, list[str], list[str]]:
-        return calculate_link_synergy(card_a, card_b)
-
-    @staticmethod
-    def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> float:
-        return calculate_slot1_def_priority(card, boss_stage=boss_stage)
-
-    @staticmethod
-    def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> float:
-        return calculate_slot1_anchor_weight(card, boss_stage=boss_stage)
-
-    @staticmethod
-    def calculate_slot2_partner_weight(card: DokkanCard, boss_stage: Any = None) -> float:
-        return calculate_slot2_partner_weight(card, boss_stage=boss_stage)
-
-    def evaluate_rotation_pair(
-        self, card_a: DokkanCard, card_b: DokkanCard, boss_stage: Any = None
-    ) -> RotationPair:
-        return evaluate_rotation_pair(card_a, card_b, boss_stage=boss_stage)
-
-    def optimize_rotations_for_team(
-        self, cards: list[DokkanCard], boss_stage: Any = None
-    ) -> tuple[RotationPair, RotationPair, list[DokkanCard]]:
-        return optimize_rotations_for_team(cards, boss_stage=boss_stage)
-
-    def select_best_friend_leader(
-        self, cards: list[DokkanCard], candidate_pool: list[DokkanCard]
-    ) -> DokkanCard:
-        return select_best_friend_leader(cards, candidate_pool)
-
-    def find_best_partners_for_card(
-        self, card: DokkanCard, candidate_pool: list[DokkanCard], top_k: int = 5
-    ) -> list[tuple[DokkanCard, float, list[str]]]:
-        return find_best_partners_for_card(card, candidate_pool, top_k=top_k)
-
-    @staticmethod
-    def rate_leader_for_batch(card: DokkanCard, batch: Any) -> float:
-        return rate_leader_for_batch(card, batch)
-
-    @staticmethod
-    def rate_sub_unit(card: DokkanCard, leader: DokkanCard) -> float:
-        return rate_sub_unit(card, leader)
-
-    @staticmethod
-    def check_type_matchup(attacker_element: int, defender_element: int) -> int:
-        return check_type_matchup(attacker_element, defender_element)
-
-    # =========================================================================
-    # LLM ADVISOR & FALLBACK (DELEGATED TO AI.LLM_ADVISOR)
-    # =========================================================================
-
-    def is_ai_advisor_enabled(self) -> bool:
-        return is_ai_advisor_enabled(self.ai_client, self.settings_path)
-
-    @staticmethod
-    def build_advisor_payload(
-        boss_stage: BossStage,
-        current_team: list[DokkanCard],
-        top_candidates: list[CandidateEvaluation],
-        failure_report: FailureReport | None = None,
-        mission_batch: Any | None = None,
-    ) -> dict[str, Any]:
-        return build_advisor_payload(
-            boss_stage=boss_stage,
-            current_team=current_team,
-            top_candidates=top_candidates,
-            failure_report=failure_report,
-            mission_batch=mission_batch,
-        )
-
-    def consult_ollama_advisor(
-        self,
-        top_candidates: list[CandidateEvaluation],
-        current_team: list[DokkanCard],
-        boss_stage: BossStage,
-        ai_client: DokkanAIClient | None = None,
-        failure_report: FailureReport | None = None,
-        mission_batch: Any | None = None,
-    ) -> tuple[DokkanCard, str]:
-        return consult_ollama_advisor(
-            top_candidates=top_candidates,
-            current_team=current_team,
-            boss_stage=boss_stage,
-            ai_client=ai_client or self.ai_client,
-            failure_report=failure_report,
-            mission_batch=mission_batch,
-            settings_path=self.settings_path,
-        )
-
-    def recommend_candidate(
-        self,
-        top_candidates: list[CandidateEvaluation],
-        current_team: list[DokkanCard],
-        boss_stage: BossStage,
-        ai_client: DokkanAIClient | None = None,
-        failure_report: FailureReport | None = None,
-        mission_batch: Any | None = None,
-    ) -> tuple[DokkanCard, str]:
-        return recommend_candidate(
-            top_candidates=top_candidates,
-            current_team=current_team,
-            boss_stage=boss_stage,
-            ai_client=ai_client or self.ai_client,
-            failure_report=failure_report,
-            mission_batch=mission_batch,
-            settings_path=self.settings_path,
-        )
-
-    # =========================================================================
     # TEAM RECOMMENDATION & STRATEGY
     # =========================================================================
-
-    @staticmethod
-    def format_card_for_strategy(card: DokkanCard) -> str:
-        return format_card_for_strategy(card)
 
     def build_team_plan(
         self,
@@ -220,7 +84,7 @@ class TeamBuilder:
             friend = copy.copy(friend_leader)
             friend.is_friend_leader = True
         elif candidate_pool:
-            friend = self.select_best_friend_leader(cards, candidate_pool)
+            friend = select_best_friend_leader(cards, candidate_pool)
         elif len(cards) >= 7:
             friend = copy.copy(cards[6])
             friend.is_friend_leader = True
@@ -229,9 +93,7 @@ class TeamBuilder:
             friend.is_friend_leader = True
 
         combat_team = [*cards[:6], friend]
-        rot_a, rot_b, floaters = self.optimize_rotations_for_team(
-            combat_team, boss_stage=boss_stage
-        )
+        rot_a, rot_b, floaters = optimize_rotations_for_team(combat_team, boss_stage=boss_stage)
 
         # Preventive check on SLOT_2_3_LOCKED_IDS: ensure no slot 2/3 locked card ends up in Slot 1
         if getattr(rot_a.slot1, "id", None) in SLOT_2_3_LOCKED_IDS:
@@ -257,7 +119,7 @@ class TeamBuilder:
                 if (c is friend or getattr(c, "is_friend_leader", False))
                 else (" [Leader]" if c is leader else "")
             )
-            return f"{self.format_card_for_strategy(c)}{badge}"
+            return f"{format_card_for_strategy(c)}{badge}"
 
         is_it = language == "it"
         summary_lines = [
@@ -336,7 +198,7 @@ class TeamBuilder:
 
         leaders = sorted(
             eligible,
-            key=lambda c: self.rate_leader_for_batch(c, batch),
+            key=lambda c: rate_leader_for_batch(c, batch),
             reverse=True,
         )
         chosen_leader = leaders[(attempt - 1) % min(len(leaders), 3)]
@@ -344,7 +206,7 @@ class TeamBuilder:
         remaining = [c for c in eligible if c.id != chosen_leader.id]
         remaining_sorted = sorted(
             remaining,
-            key=lambda c: self.rate_sub_unit(c, chosen_leader),
+            key=lambda c: rate_sub_unit(c, chosen_leader),
             reverse=True,
         )
 
@@ -448,7 +310,7 @@ class TeamBuilder:
             and hasattr(client, "config")
             and client.config
             and getattr(client.config, "enabled", False)
-        ) or self.is_ai_advisor_enabled():
+        ) or is_ai_advisor_enabled(self.ai_client, self.settings_path):
             should_consult = True
 
         if should_consult and boss_stage is not None and len(team_cards) >= 6:
@@ -491,13 +353,14 @@ class TeamBuilder:
                             f"Filtered candidates to {len(eval_candidates)} matching cards."
                         )
 
-            chosen_card, reason = self.consult_ollama_advisor(
+            chosen_card, reason = consult_ollama_advisor(
                 top_candidates=eval_candidates,
                 current_team=current_5,
                 boss_stage=boss_stage,
                 ai_client=client,
                 failure_report=failure_report,
                 mission_batch=mission_batch,
+                settings_path=self.settings_path,
             )
             advisor_reason = reason
             team_cards[5] = chosen_card
@@ -574,7 +437,7 @@ class TeamBuilder:
     ) -> list[DokkanCard]:
         del dokkandb
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-        from dokkan_eza_link_farmer.automation.tasks.box_scanner import resolve_box_path
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
 
         box_path = resolve_box_path(box_path)
         if not os.path.exists(box_path):
@@ -584,7 +447,11 @@ class TeamBuilder:
         with open(box_path, encoding="utf-8") as f:
             data = json.load(f)
 
-        card_dicts = data if isinstance(data, list) else data.get("cards", [])
+        if not isinstance(data, dict) or data.get("schema_version") != 3:
+            logger.warning(f"Unsupported box schema in {box_path}: expected schema_version == 3.")
+            return []
+
+        card_dicts = data.get("cards", [])
         syncer = DokkanSyncer()
 
         cards: list[DokkanCard] = []
@@ -608,36 +475,7 @@ def build_team(*args: Any, **kwargs: Any) -> tuple[TeamRecommendation, list[Cand
     return TeamBuilder().build_team(*args, **kwargs)
 
 
-ThreeLevelTeamBuilder = TeamBuilder
-RotationOptimizer = optimize_rotations_for_team
-
 __all__ = [
-    "ELEMENT_ADVANTAGE",
-    "ELEMENT_DISADVANTAGE",
-    "KI_LINKS",
-    "TOP_TIER_STAT_LINKS",
-    "CandidateEvaluation",
-    "ConstraintSolverResult",
-    "DokkanConstraintSolver",
-    "FailureReport",
-    "RotationOptimizer",
     "TeamBuilder",
-    "ThreeLevelTeamBuilder",
-    "_get_global_category_map",
-    "_resolve_category_name",
     "build_team",
-    "calculate_link_synergy",
-    "calculate_slot1_anchor_weight",
-    "calculate_slot2_partner_weight",
-    "consult_ollama_advisor",
-    "evaluate_rotation_pair",
-    "find_best_partners_for_card",
-    "format_card_for_strategy",
-    "format_stage_tactical_briefing",
-    "format_team_summary_table",
-    "optimize_rotations_for_team",
-    "recommend_candidate",
-    "render_stage_intel_rich",
-    "render_team_summary_table_rich",
-    "select_best_friend_leader",
 ]

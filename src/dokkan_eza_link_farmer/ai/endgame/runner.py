@@ -18,6 +18,8 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -25,7 +27,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
-from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatFrame,
     CombatRingBuffer,
@@ -35,25 +39,24 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     PostDefeatDecision,
     TurnSnapshot,
 )
-from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    DokkanCard,
+from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
+from dokkan_eza_link_farmer.ai.mission_solver import (
+    ChallengeMission,
+    MissionBatch,
+    MissionBundler,
+    MissionParser,
 )
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.team_builder import (
-    TeamBuilder,
-    format_team_summary_table,
-)
-from dokkan_eza_link_farmer.automation.tasks.challenge_task import ChallengeTask
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.automation.game_state import StateDetector
-    from dokkan_eza_link_farmer.automation.vision import Vision
-    from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+    from dokkan_eza_link_farmer.ai.client import DokkanAIClient
+    from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
+    from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+    from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +94,9 @@ class EndgameResult:
     decisions: list[PostDefeatDecision] = field(default_factory=list)
     failure_reports: list[FailureReport] = field(default_factory=list)
     message: str = ""
+    cleared_batches: int = 0
+    total_batches: int = 0
+    cleared_missions: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -102,6 +108,9 @@ class EndgameResult:
             "decisions": [d.to_dict() for d in self.decisions],
             "failure_reports": [r.to_dict() for r in self.failure_reports],
             "message": self.message,
+            "cleared_batches": self.cleared_batches,
+            "total_batches": self.total_batches,
+            "cleared_missions": self.cleared_missions,
         }
 
 
@@ -117,8 +126,8 @@ class EndgameRunner:
 
     def __init__(
         self,
-        adb: ADBClient | None = None,
-        vision: Vision | None = None,
+        adb: ADBProtocol | None = None,
+        vision: VisionProtocol | None = None,
         detector: StateDetector | None = None,
         dokkandb: DokkanDBClient | None = None,
         ai_client: DokkanAIClient | None = None,
@@ -138,6 +147,13 @@ class EndgameRunner:
         generate_tactics: bool = False,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
+        mission_batches: list[MissionBatch] | None = None,
+        auto_bundle_missions: bool = False,
+        target_event: dict[str, Any] | None = None,
+        stage_num: int | None = None,
+        preferred_difficulty: str | None = None,
+        difficulty: int | None = None,
+        config: dict[str, Any] | None = None,
     ) -> None:
         self.adb = adb
         self.vision = vision
@@ -158,23 +174,8 @@ class EndgameRunner:
 
         from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
-        resolved_memory = memory_path or AppPaths.get_ai_memory_path()
-        if (
-            memory_path is None
-            and not Path(resolved_memory).exists()
-            and (Path(AppPaths.get_cache_dir()) / "ai_memory.json").exists()
-        ):
-            resolved_memory = Path(AppPaths.get_cache_dir()) / "ai_memory.json"
-        self.memory_path = Path(resolved_memory)
-
-        resolved_user_box = user_box_path or AppPaths.get_user_box_path()
-        if (
-            user_box_path is None
-            and not Path(resolved_user_box).exists()
-            and (Path(AppPaths.get_cache_dir()) / "user_box.json").exists()
-        ):
-            resolved_user_box = Path(AppPaths.get_cache_dir()) / "user_box.json"
-        self.user_box_path = Path(resolved_user_box)
+        self.memory_path = Path(memory_path or AppPaths.get_ai_memory_path())
+        self.user_box_path = Path(user_box_path or AppPaths.get_user_box_path())
         ephemeral_flag = dry_run or not enable_telemetry
         self.memory = memory or EpisodicMemory(
             cache_path=self.memory_path, ephemeral=ephemeral_flag
@@ -190,6 +191,13 @@ class EndgameRunner:
         self.dry_run = dry_run
         self.force_solve = force_solve
         self.mission_batch = mission_batch
+        self.mission_batches = list(mission_batches) if mission_batches else None
+        self.auto_bundle_missions = auto_bundle_missions
+        self.target_event: dict[str, Any] = dict(target_event) if target_event else {}
+        self.stage_num = stage_num
+        self.preferred_difficulty = preferred_difficulty.lower() if preferred_difficulty else None
+        self.difficulty = difficulty
+        self.config: dict[str, Any] = dict(config) if config else {}
         self.battle_simulator = battle_simulator
         self.on_status = on_status
         self.on_run_complete = on_run_complete
@@ -197,13 +205,31 @@ class EndgameRunner:
         # Runtime session state
         self.current_state = EndgameRunnerState.IDLE
         self.current_attempt = 0
+        self.missions: list[ChallengeMission] = []
+        self.batches: list[MissionBatch] = list(mission_batches) if mission_batches else []
+        self.current_batch_idx = 0
+        self.total_cleared_missions = 0
         self.user_box: list[DokkanCard] = []
         self.current_team: list[DokkanCard] = []
         self.equipped_team_ids: list[int] = []
         self.decisions_history: list[PostDefeatDecision] = []
         self.failure_reports_history: list[FailureReport] = []
         self.pending_target_slot: int | None = None
+        self._target_banner_img: Any | None = None
+        self.banner_selected = False
+        self._task_helper: BaseTask | None = None
+        self._stop_event = threading.Event()
+        self._pause_event = threading.Event()
+        self._pause_event.set()
         self._stopped = False
+
+    @property
+    def target_banner_img(self) -> Any | None:
+        return self._target_banner_img
+
+    @target_banner_img.setter
+    def target_banner_img(self, value: Any | None) -> None:
+        self._target_banner_img = value
 
     def log(self, message: str) -> None:
         """Emits message to logger and status callback."""
@@ -215,18 +241,65 @@ class EndgameRunner:
     def stop(self) -> None:
         """Signals graceful termination of the loop."""
         self._stopped = True
+        self._stop_event.set()
+        self._pause_event.set()
+        if self._task_helper is not None:
+            self._task_helper.stop()
         self.current_state = EndgameRunnerState.STOPPED
 
+    def pause(self) -> None:
+        """Pauses autonomous loop execution."""
+        self._pause_event.clear()
+        if self._task_helper is not None:
+            self._task_helper.pause()
+
+    def resume(self) -> None:
+        """Resumes paused autonomous loop execution."""
+        self._pause_event.set()
+        if self._task_helper is not None:
+            self._task_helper.resume()
+
     def is_stopped(self) -> bool:
-        return self._stopped
+        return self._stopped or self._stop_event.is_set()
+
+    def wait_check(self, seconds: float) -> None:
+        """Waits for specified duration while honoring stop and pause events."""
+        start = time.time()
+        while time.time() - start < seconds:
+            if self.is_stopped():
+                return
+            self._pause_event.wait()
+            time.sleep(0.1)
+
+    def load_and_bundle_missions(self, stage: BossStage | None = None) -> list[MissionBatch]:
+        """Loads all missions for the target event from DokkanDB and bundles them for the stage."""
+        target_stage = stage or self.boss_stage
+        ev_name = self.target_event.get("name", "") or (
+            target_stage.event_name if target_stage else ""
+        )
+        ev_id = int(
+            self.target_event.get("id") or (target_stage.event_id if target_stage else 0) or 0
+        )
+        stage_num = self.stage_num
+        if stage_num is None and target_stage and target_stage.stage_id:
+            stage_num = ((int(target_stage.stage_id) // 10) % 1000) or 1
+        raw_missions = self.dokkandb.get_challenge_missions(
+            ev_name, stage_num=stage_num, event_id=ev_id
+        )
+        self.missions = [MissionParser.parse(m) for m in raw_missions]
+        self.batches = MissionBundler.bundle_missions(
+            self.missions,
+            target_stage=stage_num if stage_num and stage_num > 0 else None,
+        )
+        return self.batches
 
     # =========================================================================
     # STEP A: LOAD INVENTORY, MEMORY, & SYNTHESIZE INITIAL TEAM
     # =========================================================================
 
     def load_user_box(self) -> list[DokkanCard]:
-        """Loads cards from user_box.json or falls back to canonical config/box.json."""
-        from dokkan_eza_link_farmer.automation.tasks.box_scanner import resolve_box_path
+        """Loads cards from schema v3 user_box.json / config/box.json."""
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
 
         resolved = resolve_box_path(str(self.user_box_path) if self.user_box_path else None)
         resolved_path: Path | None = (
@@ -239,7 +312,14 @@ class EndgameRunner:
             try:
                 with open(resolved_path, encoding="utf-8") as f:
                     content = json.load(f)
-                items = content if isinstance(content, list) else content.get("cards", [])
+                if not isinstance(content, dict) or content.get("schema_version") != 3:
+                    logger.warning(
+                        "Ignoring user box %s: expected schema_version == 3",
+                        resolved_path,
+                    )
+                    items: list[Any] = []
+                else:
+                    items = content.get("cards", [])
 
                 needs_enrichment = any(
                     isinstance(it, dict)
@@ -454,85 +534,332 @@ class EndgameRunner:
         # 3. Live Hardware Execution Loop via ADB & Vision
         return self._run_live_combat_loop(attempt_num, stage)
 
+    def _get_task_helper(self) -> BaseTask:
+        if self.adb is None or self.vision is None:
+            raise RuntimeError("Live combat loop requires initialized ADB and Vision.")
+        if self._task_helper is None:
+            from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
+
+            self._task_helper = BaseTask(
+                adb=self.adb,
+                vision=self.vision,
+                config=self.config,
+                on_status=self.on_status,
+            )
+        return self._task_helper
+
+    def _ensure_banner_template(self, target_event: dict[str, Any]) -> None:
+        if self._target_banner_img is not None or not target_event or not self.dokkandb:
+            return
+        with contextlib.suppress(Exception):
+            banner_path = self.dokkandb.download_banner(target_event)
+            if banner_path:
+                self._target_banner_img = self.dokkandb.load_banner_template(banner_path)
+
+    def navigate_to_challenge_banner(self, w: int, h: int) -> bool:
+        """Searches for the target Challenge banner in the Challenge tab by scanning and scrolling."""
+        if self._target_banner_img is None or self.adb is None or self.vision is None:
+            return False
+
+        import numpy as np
+
+        ev_name = self.target_event.get("name") or (
+            self.boss_stage.event_name if self.boss_stage else "Challenge Event"
+        )
+        self.log(f"Searching banner for '{ev_name}' on screen...")
+
+        max_scrolls = 12
+        prev_screen = None
+
+        for attempt in range(max_scrolls):
+            if self.is_stopped():
+                return False
+
+            curr_screen = self.adb.screencap()
+            match = self.vision.find_banner_on_screen(
+                curr_screen, self._target_banner_img, threshold=0.70
+            )
+            if match:
+                _cx, cy, conf = match
+                self.log(f"✓ Found target banner '{ev_name}' (conf: {conf:.2f}) at Y={cy}!")
+                tap_x = int(w * 0.50)
+                tap_y = max(int(h * 0.25), min(int(h * 0.78), cy))
+                self.adb.tap(tap_x, tap_y, delay_after=2.5)
+                self.banner_selected = True
+                return True
+
+            self.log(f"Scrolling down Challenge list (attempt {attempt + 1}/{max_scrolls})...")
+            self.adb.swipe(
+                int(w * 0.50), int(h * 0.65), int(w * 0.50), int(h * 0.35), duration_ms=250
+            )
+            self.wait_check(1.0)
+
+            if prev_screen is not None:
+                diff = float(np.mean(np.abs(prev_screen.astype(float) - curr_screen.astype(float))))
+                if diff < 3.0:
+                    self.log("Reached end of Challenge event list.")
+                    break
+            prev_screen = curr_screen
+
+        return False
+
+    def _resolve_preferred_difficulty_key(self) -> str:
+        """Resolves normalized template suffix (e.g. 'super3', 'z_hard', 'hard')."""
+        pref_diff = (self.preferred_difficulty or "").lower().strip().replace("-", "_")
+        if not pref_diff and self.difficulty is not None:
+            from dokkan_eza_link_farmer.ai.boss_models import DIFFICULTY_NAMES
+
+            pref_diff = DIFFICULTY_NAMES.get(self.difficulty, "").lower().replace("-", "_")
+        return pref_diff
+
+    def select_difficulty_on_stage_select(
+        self, screen: Any, w: int, h: int, meta: dict[str, Any]
+    ) -> None:
+        """Selects the requested difficulty template (or highest fallback) on STAGE_SELECT."""
+        if self.adb is None or self.vision is None:
+            return
+        pref_diff = self._resolve_preferred_difficulty_key()
+        if pref_diff:
+            pref_key = f"diff_{pref_diff}"
+            template_match = meta.get(pref_key) or self.vision.find_template(screen, pref_key)
+            if template_match:
+                self.adb.tap(template_match[0], template_match[1], delay_after=1.5)
+                return
+
+        diff_super2 = meta.get("diff_super2") or self.vision.find_template(screen, "diff_super2")
+        diff_super = meta.get("diff_super") or self.vision.find_template(screen, "diff_super")
+        diff_z_hard = meta.get("diff_z_hard") or self.vision.find_template(screen, "diff_z_hard")
+        if diff_super2 and pref_diff in ("", "super2", "super3"):
+            self.adb.tap(diff_super2[0], diff_super2[1], delay_after=1.5)
+        elif diff_super:
+            self.adb.tap(diff_super[0], diff_super[1], delay_after=1.5)
+        elif diff_z_hard:
+            self.adb.tap(diff_z_hard[0], diff_z_hard[1], delay_after=1.5)
+        else:
+            self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=1.5)
+
+    def _handle_smart_battle_turn(
+        self,
+        screen_w: int,
+        screen_h: int,
+        screen: Any,
+        turn_num: int,
+        team_rec: TeamRecommendation | None,
+        batch: MissionBatch,
+        attempt_num: int = 1,
+    ) -> None:
+        """Executes tactical turn logic: rotation positioning, item check, and ki collection."""
+        if self.adb is None or self.vision is None:
+            return
+
+        if not batch.requires_no_items:
+            item_turns = (1, 3, 5) if attempt_num == 1 else (1, 2, 4)
+            if turn_num in item_turns:
+                item_icon = self.vision.find_template(screen, "button_item", threshold=0.75)
+                if item_icon:
+                    self.log(
+                        f"Turn {turn_num} (Attempt #{attempt_num}): Using defensive support item (Whis/Usher)..."
+                    )
+                    self.adb.tap(item_icon[0], item_icon[1], delay_after=0.8)
+                    self.adb.tap(int(screen_w * 0.35), int(screen_h * 0.65), delay_after=0.8)
+                    self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.70), delay_after=1.0)
+
+        y_slot = int(screen_h * 0.75)
+        x_slot1 = int(screen_w * 0.25)
+        x_slot2 = int(screen_w * 0.50)
+        if team_rec and is_slot1_viable(team_rec.rotation_a.slot1):
+            self.adb.swipe(x_slot2, y_slot, x_slot1, y_slot, duration_ms=300)
+
+        col_x = [0.18, 0.34, 0.50, 0.66, 0.82]
+        orb_y = int(screen_h * 0.53)
+        for card_idx in range(3):
+            target_col = col_x[min(card_idx + 1, 4)]
+            self.adb.tap(int(screen_w * target_col), orb_y, delay_after=0.8)
+
+    def run_stage_attempt(
+        self,
+        batch: MissionBatch,
+        team_rec: TeamRecommendation | None,
+        attempt_num: int = 1,
+    ) -> bool:
+        """Executes one live run of the stage: entering, playing battle, handling defeat/victory."""
+        if self.adb is None or self.vision is None:
+            raise RuntimeError("Live stage attempt requires initialized ADB and Vision.")
+
+        helper = self._get_task_helper()
+        detector = self.detector or StateDetector(self.vision)
+        consecutive_unknowns = 0
+        in_battle_turns = 0
+        victory_seen = False
+        post_victory_dismissals = 0
+
+        while not self.is_stopped():
+            screen = self.adb.screencap()
+            state, meta = detector.detect(screen)
+            w = meta.get("screen_width", 1080)
+            h = meta.get("screen_height", 1920)
+
+            if state == GameState.HOME_SCREEN:
+                if victory_seen:
+                    return True
+                self.log("Home screen detected. Tapping Start...")
+                if "start_button" in meta:
+                    self.adb.tap(*meta["start_button"], delay_after=2.0)
+                else:
+                    self.adb.tap(int(w * 0.50), int(h * 0.64), delay_after=2.0)
+
+            elif state == GameState.MODE_SELECT:
+                if victory_seen:
+                    return True
+                self.log("Mode select screen detected. Tapping Event button...")
+                if "event_button" in meta:
+                    self.adb.tap(*meta["event_button"], delay_after=2.0)
+                else:
+                    self.adb.tap(int(w * 0.50), int(h * 0.32), delay_after=2.0)
+
+            elif state == GameState.EVENT_SELECT:
+                if victory_seen:
+                    return True
+                self.log("Event screen detected. Switching to Challenge tab...")
+                self.adb.tap(int(w * 0.50), int(h * 0.19), delay_after=2.0)
+                if not self.navigate_to_challenge_banner(w, h):
+                    self.log("Target banner not found via scan, tapping top banner fallback.")
+                    self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=2.5)
+
+            elif state == GameState.STAGE_SELECT:
+                if victory_seen:
+                    return True
+                self.select_difficulty_on_stage_select(screen, w, h, meta)
+
+            elif state == GameState.FRIEND_SELECT:
+                helper.handle_friend_select(w, h, meta)
+
+            elif state == GameState.TEAM_CONFIRM:
+                helper.tap_start_team(w, h, meta)
+
+            elif state == GameState.MAP_SCREEN:
+                helper.handle_map(w, h, meta)
+
+            elif state == GameState.BATTLE_SCREEN:
+                in_battle_turns += 1
+                self._handle_smart_battle_turn(
+                    w, h, screen, in_battle_turns, team_rec, batch, attempt_num=attempt_num
+                )
+                self.wait_check(2.0)
+
+            elif state == GameState.GAME_OVER:
+                self.log("Defeat detected (GAME_OVER popup). Dismissing...")
+                if "cancel_button" in meta:
+                    self.adb.tap(*meta["cancel_button"], delay_after=1.5)
+                elif "ok_button" in meta:
+                    self.adb.tap(int(w * 0.28), int(h * 0.60), delay_after=1.5)
+                else:
+                    self.adb.tap(int(w * 0.50), int(h * 0.65), delay_after=1.5)
+                return False
+
+            elif state in (GameState.RESULTS_SCREEN, GameState.KO_SCREEN):
+                victory_seen = True
+                post_victory_dismissals += 1
+                self.log(
+                    f"Victory screen detected ({state.value}). Dismissing popups ({post_victory_dismissals})..."
+                )
+                helper.dismiss_results_and_popups(w, h, meta, prefer_again=False)
+                if post_victory_dismissals >= 3:
+                    return True
+
+            elif state == GameState.FRIEND_REQUEST:
+                helper.dismiss_results_and_popups(w, h, meta)
+                if victory_seen:
+                    return True
+
+            elif "close_button" in meta or "ok_button" in meta:
+                helper.dismiss_results_and_popups(w, h, meta)
+
+            elif state == GameState.UNKNOWN:
+                consecutive_unknowns += 1
+                if victory_seen and consecutive_unknowns >= 3:
+                    return True
+                if consecutive_unknowns >= 8:
+                    self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=1.0)
+                    consecutive_unknowns = 0
+
+            self.wait_check(1.5)
+
+        return victory_seen
+
+    def _build_live_team_recommendation(self) -> TeamRecommendation | None:
+        if not self.current_team:
+            return None
+        if isinstance(self.last_recommendation, TeamRecommendation) and [
+            c.id for c in self.last_recommendation.all_cards
+        ] == [c.id for c in self.current_team]:
+            return self.last_recommendation
+
+        from dokkan_eza_link_farmer.ai.synergy import RotationPair
+
+        rot_a = (
+            RotationPair(
+                slot1=self.current_team[0],
+                slot2=self.current_team[1],
+                shared_links=[],
+                shared_ki_links=[],
+                synergy_score=0.0,
+            )
+            if len(self.current_team) >= 2
+            else RotationPair(
+                slot1=self.current_team[0],
+                slot2=self.current_team[0],
+                shared_links=[],
+                shared_ki_links=[],
+                synergy_score=0.0,
+            )
+        )
+        rot_b = (
+            RotationPair(
+                slot1=self.current_team[2],
+                slot2=self.current_team[3],
+                shared_links=[],
+                shared_ki_links=[],
+                synergy_score=0.0,
+            )
+            if len(self.current_team) >= 4
+            else rot_a
+        )
+        floaters = self.current_team[4:6] if len(self.current_team) >= 6 else []
+        friend_lead = floaters[0] if floaters else self.current_team[0]
+        return TeamRecommendation(
+            leader=self.current_team[0],
+            friend_leader=friend_lead,
+            rotation_a=rot_a,
+            rotation_b=rot_b,
+            floaters=floaters,
+            all_cards=list(self.current_team),
+            tactical_analysis="Live endgame attempt",
+        )
+
     def _run_live_combat_loop(
         self,
         attempt_num: int,
         stage: BossStage,
     ) -> tuple[EndgameStageOutcome, TurnSnapshot | None, list[CombatFrame]]:
-        """Executes the combat attempt delegating live navigation and battle loop to ChallengeTask."""
-        if self.adb is None or self.vision is None or self.detector is None:
-            raise RuntimeError(
-                "Live combat loop requires initialized ADB, Vision, and StateDetector."
-            )
+        """Executes the live combat attempt directly via ADB, Vision, and Challenge navigation."""
+        if self.adb is None or self.vision is None:
+            raise RuntimeError("Live combat loop requires initialized ADB and Vision.")
+        if self.detector is None:
+            self.detector = StateDetector(self.vision)
 
-        # Build synthetic target event and challenge task for execution
-        target_event = {
-            "id": stage.event_id,
-            "name": stage.event_name or "Endgame Challenge",
-        }
-
-        ai_client = self.ai_client or DokkanAIClient()
-        challenge = ChallengeTask(
-            adb=self.adb,
-            vision=self.vision,
-            config={},
-            dokkandb=self.dokkandb,
-            ai_client=ai_client,
-            target_event=target_event,
-            stage_num=1,
-            stage_id=stage.stage_id,
-            stage_name=stage.stage_name,
-            max_retries_per_batch=1,
-            on_status=self.on_status,
-        )
+        if not self.target_event:
+            self.target_event = {
+                "id": stage.event_id,
+                "name": stage.event_name or "Endgame Challenge",
+            }
+        self._ensure_banner_template(self.target_event)
 
         batch = self.mission_batch or MissionBatch(missions=[])
-        team_rec = None
-        if self.current_team:
-            from dokkan_eza_link_farmer.ai.models import RotationPair, TeamRecommendation
-
-            rot_a = (
-                RotationPair(
-                    slot1=self.current_team[0],
-                    slot2=self.current_team[1],
-                    shared_links=[],
-                    shared_ki_links=[],
-                    synergy_score=0.0,
-                )
-                if len(self.current_team) >= 2
-                else RotationPair(
-                    slot1=self.current_team[0],
-                    slot2=self.current_team[0],
-                    shared_links=[],
-                    shared_ki_links=[],
-                    synergy_score=0.0,
-                )
-            )
-            rot_b = (
-                RotationPair(
-                    slot1=self.current_team[2],
-                    slot2=self.current_team[3],
-                    shared_links=[],
-                    shared_ki_links=[],
-                    synergy_score=0.0,
-                )
-                if len(self.current_team) >= 4
-                else rot_a
-            )
-            floaters = self.current_team[4:6] if len(self.current_team) >= 6 else []
-            friend_lead = floaters[0] if floaters else self.current_team[0]
-            team_rec = TeamRecommendation(
-                leader=self.current_team[0],
-                friend_leader=friend_lead,
-                rotation_a=rot_a,
-                rotation_b=rot_b,
-                floaters=floaters,
-                all_cards=list(self.current_team),
-                tactical_analysis="Live endgame attempt",
-            )
+        team_rec = self._build_live_team_recommendation()
 
         self.current_state = EndgameRunnerState.STEP_C_OBSERVE
-        success = challenge.run_stage_attempt(batch, team_rec, attempt_num=attempt_num)
+        success = self.run_stage_attempt(batch, team_rec, attempt_num=attempt_num)
 
         last_phase = stage.phases[-1] if stage.phases else BossPhase()
         snapshot = self.telemetry_tracker.start_turn(
@@ -641,9 +968,41 @@ class EndgameRunner:
     # MAIN COORDINATION LOOP
     # =========================================================================
 
+    def _run_batch_attempts(self, target_stage: BossStage) -> bool:
+        """Executes Step A -> (Step B -> Step C -> Step D)* for the active mission_batch."""
+        self.step_a_initialize(target_stage)
+        stage_cleared = False
+        batch_attempt = 0
+
+        while not stage_cleared and batch_attempt < self.max_attempts:
+            if self.is_stopped():
+                self.log("[EndgameRunner] Execution stopped by user.")
+                break
+
+            batch_attempt += 1
+            self.current_attempt += 1
+
+            # Step B: Apply formation in-game if team changed
+            self.step_b_apply_formation_if_needed(target_slot=self.pending_target_slot)
+            self.pending_target_slot = None
+
+            # Step C: Select Friend Leader, start, ensure auto-battle, run telemetry
+            outcome, _snap, _frames = self.step_c_start_and_observe(
+                attempt_num=batch_attempt,
+                stage=target_stage,
+            )
+
+            if self.on_run_complete:
+                with contextlib.suppress(Exception):
+                    self.on_run_complete(self.current_attempt, self.max_attempts)
+
+            # Step D: Outcome handling & adaptive decision tree
+            stage_cleared = self.step_d_handle_outcome(outcome, target_stage)
+
+        return stage_cleared
+
     def run(self, stage_or_id: BossStage | int | str | None = None) -> EndgameResult:
-        """Main autonomous execution loop running Trial & Error until stage clear or max_attempts."""
-        # Resolve target BossStage
+        """Main autonomous execution loop running Trial & Error across mission batches."""
         if isinstance(stage_or_id, BossStage):
             target_stage = stage_or_id
         elif stage_or_id is not None:
@@ -654,7 +1013,7 @@ class EndgameRunner:
             target_stage = get_boss_stage(10101, dokkandb=self.dokkandb)  # Default: Red Zone Broly
 
         self.boss_stage = target_stage
-        if self._stopped:
+        if self.is_stopped():
             msg = "Execution stopped by user."
             self.log(f"[EndgameRunner] {msg}")
             return EndgameResult(
@@ -666,67 +1025,101 @@ class EndgameRunner:
             )
 
         self.current_attempt = 0
+        self.total_cleared_missions = 0
         self.decisions_history.clear()
         self.failure_reports_history.clear()
 
+        if self.mission_batches:
+            batches_to_run: list[MissionBatch | None] = list(self.mission_batches)
+        elif self.mission_batch is not None:
+            batches_to_run = [self.mission_batch]
+        elif self.auto_bundle_missions:
+            bundled = self.load_and_bundle_missions(target_stage)
+            batches_to_run = list(bundled) if bundled else [MissionBatch(missions=[])]
+        else:
+            batches_to_run = [None]
+
+        total_batches = len(batches_to_run)
         self.log(
-            f"=== Launching Endgame Autonomous Runner: {target_stage.stage_name} (Max Attempts: {self.max_attempts}) ==="
+            f"=== Launching Endgame Autonomous Runner: {target_stage.stage_name} "
+            f"(Batches: {total_batches}, Max Attempts: {self.max_attempts}) ==="
         )
 
-        # Step A: Load inventory, memory, and initial team
-        self.step_a_initialize(target_stage)
+        cleared_batches = 0
+        last_winning_team: list[DokkanCard] = []
 
-        stage_cleared = False
-
-        while not stage_cleared and self.current_attempt < self.max_attempts:
+        for b_idx, batch in enumerate(batches_to_run, 1):
             if self.is_stopped():
-                self.log("[EndgameRunner] Execution stopped by user.")
                 break
 
-            self.current_attempt += 1
-
-            # Step B: Apply formation in-game if team changed
-            self.step_b_apply_formation_if_needed(target_slot=self.pending_target_slot)
+            self.current_batch_idx = b_idx
+            self.mission_batch = batch
             self.pending_target_slot = None
 
-            # Step C: Select Friend Leader, start, ensure auto-battle, run telemetry
-            outcome, _snap, _frames = self.step_c_start_and_observe(
-                attempt_num=self.current_attempt,
-                stage=target_stage,
-            )
+            if batch is not None and (total_batches > 1 or batch.missions):
+                self.log(f"\n=== [BATCH {b_idx}/{total_batches}] Target: {batch.summary} ===")
+                for m in batch.missions:
+                    self.log(f"  * Mission {m.id}: {m.name}")
 
-            if self.on_run_complete:
-                with contextlib.suppress(Exception):
-                    self.on_run_complete(self.current_attempt, self.max_attempts)
+            batch_cleared = self._run_batch_attempts(target_stage)
+            if batch_cleared:
+                cleared_batches += 1
+                last_winning_team = list(self.current_team)
+                if batch is not None:
+                    self.total_cleared_missions += len(batch.missions)
+                    for m in batch.missions:
+                        m.is_completed = True
+                    if batch.missions:
+                        self.log(
+                            f"✓ Batch {b_idx}/{total_batches} CLEARED! "
+                            f"{len(batch.missions)} mission(s) completed."
+                        )
 
-            # Step D: Outcome handling & adaptive decision tree
-            stage_cleared = self.step_d_handle_outcome(outcome, target_stage)
-
-        # Session finished
-        if stage_cleared:
+        all_cleared = cleared_batches == total_batches and not self.is_stopped()
+        if all_cleared:
             self.current_state = EndgameRunnerState.COMPLETED
-            msg = f"Stage {target_stage.stage_name} cleared in {self.current_attempt} attempt(s)!"
+            if total_batches > 1:
+                msg = (
+                    f"Cleared all {cleared_batches}/{total_batches} mission batches "
+                    f"({self.total_cleared_missions} missions) in {self.current_attempt} attempt(s)!"
+                )
+            else:
+                msg = (
+                    f"Stage {target_stage.stage_name} cleared in {self.current_attempt} attempt(s)!"
+                )
             self.log(f"\n🏆 SUCCESS: {msg}")
             return EndgameResult(
                 success=True,
                 attempts=self.current_attempt,
-                winning_team=self.current_team,
+                winning_team=last_winning_team or self.current_team,
                 stage=target_stage,
                 decisions=self.decisions_history,
                 failure_reports=self.failure_reports_history,
                 message=msg,
+                cleared_batches=cleared_batches,
+                total_batches=total_batches,
+                cleared_missions=self.total_cleared_missions,
             )
-        self.current_state = EndgameRunnerState.MAX_ATTEMPTS_REACHED
-        msg = f"Failed to clear stage after {self.current_attempt} attempts."
+
+        if not self.is_stopped():
+            self.current_state = EndgameRunnerState.MAX_ATTEMPTS_REACHED
+        msg = (
+            f"Failed to clear stage after {self.current_attempt} attempts."
+            if total_batches == 1
+            else f"Cleared {cleared_batches}/{total_batches} batches after {self.current_attempt} attempts."
+        )
         self.log(f"\n❌ LIMIT REACHED: {msg}")
         return EndgameResult(
             success=False,
             attempts=self.current_attempt,
-            winning_team=[],
+            winning_team=last_winning_team,
             stage=target_stage,
             decisions=self.decisions_history,
             failure_reports=self.failure_reports_history,
             message=msg,
+            cleared_batches=cleared_batches,
+            total_batches=total_batches,
+            cleared_missions=self.total_cleared_missions,
         )
 
 

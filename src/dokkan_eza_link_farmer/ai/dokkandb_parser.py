@@ -2,14 +2,32 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_models import CardForm, PassiveTags, SATags
+from dokkan_eza_link_farmer.ai._coerce import safe_int, safe_str
+from dokkan_eza_link_farmer.ai.card_models import (
+    CardForm,
+    SATags,
+    build_defense_profile,
+    leader_spec_from_parsed,
+    passive_tags_from_snapshot,
+    sa_tags_from_parsed,
+    snap_potential_percentage,
+)
+from dokkan_eza_link_farmer.ai.skill_parser import (
+    parse_leader_spec_data,
+    parse_passive_snapshot,
+    parse_sa_tags_data,
+)
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.integrations.dokkandb_client import SUPABASE_CHAR_THUMB_URL_TEMPLATE
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 
@@ -27,24 +45,13 @@ def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:
         or data.get("eza_passive_skill_description")
     )
 
-    try:
-        rarity = int(data.get("rarity") or 4)
-    except (ValueError, TypeError):
-        rarity = 4
-
+    rarity = safe_int(data.get("rarity"), 4) or 4
     step_val = data.get("step")
     step_pre_val = data.get("step_pre")
     has_seza_step = False
     if step_val is not None or step_pre_val is not None:
-        try:
-            step_int = int(step_val) if step_val is not None else 0
-        except (ValueError, TypeError):
-            step_int = 0
-        try:
-            step_pre_int = int(step_pre_val) if step_pre_val is not None else 0
-        except (ValueError, TypeError):
-            step_pre_int = 0
-
+        step_int = safe_int(step_val, 0) if step_val is not None else 0
+        step_pre_int = safe_int(step_pre_val, 0) if step_pre_val is not None else 0
         has_seza_step = (
             (step_int >= 4 or step_pre_int >= 3)
             if rarity == 5
@@ -55,27 +62,36 @@ def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:
     return has_eza_data, has_seza_data
 
 
-def parse_card_from_dokkandb(
-    cls: Any,
+def _safe_int_list(raw: Any) -> list[int]:
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out: list[int] = []
+    for item in raw:
+        if item is None:
+            continue
+        try:
+            out.append(int(item))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _extract_links(data: dict[str, Any]) -> list[str]:
+    links: list[str] = []
+    for i in range(1, 8):
+        link_name = data.get(f"link_skill_name_{i}")
+        if link_name:
+            links.append(str(link_name).strip())
+    return links
+
+
+def _select_detail_skill_texts(
     data: dict[str, Any],
-    is_rainbow: bool = False,
-    is_eza: bool | None = None,
-    is_seza: bool | None = None,
-) -> DokkanCard:
-    has_eza_data, has_seza_data = infer_eza_seza_flags(data)
-
-    if is_seza is not None:
-        card_is_seza = bool(is_seza)
-    elif is_eza is not None:
-        card_is_seza = False
-    else:
-        card_is_seza = has_seza_data
-
-    if is_eza is not None:
-        card_is_eza = bool(is_eza) or card_is_seza
-    else:
-        card_is_eza = has_eza_data or card_is_seza
-
+    card_is_eza: bool,
+    card_is_seza: bool,
+    has_eza_data: bool,
+    has_seza_data: bool,
+) -> tuple[str, str, str]:
     if card_is_seza and has_seza_data:
         leader = data.get("eza_leader_skill") or data.get("leader_skill") or ""
         passive_text = (
@@ -113,7 +129,9 @@ def parse_card_from_dokkandb(
         passive_text = data.get("passive_skill_description") or ""
         special_descs = data.get("special_descriptions") or []
 
-    if not passive_text:
+    leader_str = leader if isinstance(leader, str) else safe_str(leader, "")
+    passive_str = passive_text if isinstance(passive_text, str) else ""
+    if not passive_str:
         if card_is_eza:
             p_rows = (
                 (
@@ -126,217 +144,275 @@ def parse_card_from_dokkandb(
             )
         else:
             p_rows = data.get("passive_skills_rows") or []
-        p_parts = [r.get("name", "") for r in p_rows if isinstance(r, dict)]
-        passive_text = " / ".join(p for p in p_parts if p) or (data.get("passive_skill_name") or "")
+        p_parts = (
+            [str(r.get("name", "")) for r in p_rows if isinstance(r, dict) and r.get("name")]
+            if isinstance(p_rows, list)
+            else []
+        )
+        passive_str = " / ".join(p for p in p_parts if p) or safe_str(
+            data.get("passive_skill_name"), ""
+        )
 
-    special_text = " | ".join(str(s) for s in special_descs if s)
+    special_list = special_descs if isinstance(special_descs, (list, tuple)) else []
+    special_text = " | ".join(str(s) for s in special_list if s)
+    return leader_str, passive_str, special_text
 
-    categories = data.get("category_names") or []
-    cat_ids = data.get("category_ids") or []
-    links: list[str] = []
-    for i in range(1, 8):
-        link_name = data.get(f"link_skill_name_{i}")
-        if link_name:
-            links.append(str(link_name).strip())
-    link_ids = [lid for lid in (data.get("link_ids") or []) if lid is not None]
 
-    try:
-        cid = int(data.get("id") or data.get("real_id") or 0)
-    except (ValueError, TypeError):
-        cid = 0
+def _load_default_cached_detail(tid: int) -> dict[str, Any] | None:
+    cache_dir = os.path.join(AppPaths.get_cache_dir(), "cards")
+    for reg in ("glb", "jp"):
+        cp = os.path.join(cache_dir, f"card_{tid}_{reg}.json")
+        if os.path.exists(cp):
+            with (
+                contextlib.suppress(OSError, json.JSONDecodeError, TypeError, ValueError),
+                open(cp, encoding="utf-8") as fh,
+            ):
+                loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    return loaded
+    return None
 
+
+def _parse_transformations(
+    data: dict[str, Any],
+    base_element: int,
+    base_links: list[str],
+    base_link_ids: list[int],
+    active_cond: str,
+    active_eff: str,
+    card_is_eza: bool,
+    card_is_seza: bool,
+    has_seza_data: bool,
+    cached_detail_loader: Callable[[int], dict[str, Any] | None] | None,
+) -> list[CardForm]:
+    transformations: list[CardForm] = []
+    trans_data = data.get("transformation_data")
+    if isinstance(trans_data, list) and trans_data:
+        for idx, trans in enumerate(trans_data, start=1):
+            if not isinstance(trans, dict):
+                continue
+            raw_t_descs = trans.get("special_descriptions") or []
+            t_sa_list = raw_t_descs if isinstance(raw_t_descs, (list, tuple)) else []
+            t_sa_text = " | ".join(str(s) for s in t_sa_list if s)
+            t_sa_parsed = parse_sa_tags_data(t_sa_text)
+            t_sa_tags = sa_tags_from_parsed(t_sa_parsed)
+            t_pass_text = safe_str(trans.get("passive_skill_description"), "")
+            t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass_text, t_sa_text))
+            transformations.append(
+                CardForm(
+                    form_id=safe_int(trans.get("id"), 0),
+                    form_index=idx,
+                    form_name=str(trans.get("name") or f"Transform_{idx}"),
+                    element=safe_int(trans.get("element"), base_element),
+                    links=_extract_links(trans),
+                    link_ids=_safe_int_list(trans.get("link_ids") or []),
+                    passive_skill_text=t_pass_text,
+                    super_attack_text=t_sa_text,
+                    passive_tags=t_pass_tags,
+                    sa_tags=t_sa_tags,
+                    min_turn=safe_int(trans.get("min_turn"), idx + 3),
+                )
+            )
+        return transformations
+
+    if not (data.get("transformation_names") or data.get("transformation_ids")):
+        return transformations
+
+    t_names = data.get("transformation_names") or []
+    t_ids = data.get("transformation_ids") or []
+    t_elems = data.get("transformation_elements") or []
+    count = max(len(t_names), len(t_ids))
+    loader = cached_detail_loader or _load_default_cached_detail
+
+    for idx in range(count):
+        tid = safe_int(t_ids[idx], 0) if idx < len(t_ids) else 0
+        tname = str(t_names[idx]) if idx < len(t_names) else f"Transform_{idx + 1}"
+        telem = safe_int(t_elems[idx], base_element) if idx < len(t_elems) else base_element
+
+        tdetail = loader(tid) if tid else None
+        t_pass = ""
+        t_sa_text = ""
+        t_links: list[str] = []
+        t_link_ids: list[int] = []
+        if isinstance(tdetail, dict):
+            if card_is_seza and tdetail.get("eza_passive_skill_description"):
+                t_pass = str(tdetail.get("eza_passive_skill_description") or "")
+            elif card_is_eza and tdetail.get("eza_passive_skill_description"):
+                if has_seza_data:
+                    t_pass = str(
+                        tdetail.get("eza_passive_skill_description_pre")
+                        or tdetail.get("eza_passive_skill_description")
+                        or ""
+                    )
+                else:
+                    t_pass = str(tdetail.get("eza_passive_skill_description") or "")
+            else:
+                t_pass = str(tdetail.get("passive_skill_description") or "")
+            sa_list = (
+                tdetail.get("special_descriptions_eza")
+                if card_is_eza
+                else tdetail.get("special_descriptions")
+            ) or []
+            t_sa_text = " | ".join(str(s) for s in sa_list if s)
+            t_links = _extract_links(tdetail)
+            t_link_ids = _safe_int_list(tdetail.get("link_ids") or [])
+
+        t_sa_tags = sa_tags_from_parsed(parse_sa_tags_data(t_sa_text))
+        t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass, t_sa_text))
+
+        min_t = idx + 4
+        if "exchange" in tname.lower() or "reversible" in active_eff.lower():
+            min_t = 4
+        elif "potara" in active_eff.lower() or "fusion" in active_eff.lower() or "5" in active_cond:
+            min_t = 5
+
+        transformations.append(
+            CardForm(
+                form_id=tid,
+                form_index=idx + 1,
+                form_name=tname,
+                element=telem,
+                links=t_links or list(base_links),
+                link_ids=t_link_ids or list(base_link_ids),
+                passive_skill_text=t_pass,
+                super_attack_text=t_sa_text,
+                passive_tags=t_pass_tags,
+                sa_tags=t_sa_tags,
+                min_turn=min_t,
+            )
+        )
+
+    return transformations
+
+
+def parse_card_from_dokkandb(
+    cls: Any,
+    data: dict[str, Any],
+    is_rainbow: bool = False,
+    is_eza: bool | None = None,
+    is_seza: bool | None = None,
+    categories_catalog: list[dict[str, Any]] | None = None,
+    cached_detail_loader: Callable[[int], dict[str, Any] | None] | None = None,
+    potential_percent: int = 0,
+    swipe_page: int = 0,
+    grid_slot: int = 0,
+) -> DokkanCard:
+    """Builds a fully parsed DokkanCard in a single deterministic pass."""
+    has_eza_data, has_seza_data = infer_eza_seza_flags(data)
+    if is_seza is not None:
+        card_is_seza = bool(is_seza)
+    elif is_eza is not None:
+        card_is_seza = False
+    else:
+        card_is_seza = has_seza_data
+    card_is_eza = (
+        (bool(is_eza) or card_is_seza) if is_eza is not None else (has_eza_data or card_is_seza)
+    )
+
+    leader, passive_text, special_text = _select_detail_skill_texts(
+        data, card_is_eza, card_is_seza, has_eza_data, has_seza_data
+    )
+    raw_cats = data.get("category_names") or []
+    categories = [str(c) for c in raw_cats] if isinstance(raw_cats, (list, tuple)) else []
+    category_ids = _safe_int_list(data.get("category_ids") or [])
+    links = _extract_links(data)
+    parsed_link_ids = _safe_int_list(data.get("link_ids") or [])
+
+    cid = safe_int(data.get("id") or data.get("real_id"), 0)
     thumb_id = str(cid)[:-1] + "0" if cid else "0"
-    thumb_url = f"https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets/character/thumb/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
+    thumb_url = SUPABASE_CHAR_THUMB_URL_TEMPLATE.format(thumb_id=thumb_id)
+    rarity = safe_int(data.get("rarity"), 4) or 4
+    element = safe_int(data.get("element"), 0)
+    name = str(data.get("name") or "Unknown")
 
-    try:
-        rarity = int(data.get("rarity") or 4)
-    except (ValueError, TypeError):
-        rarity = 4
-
-    try:
-        element = int(data.get("element") or 0)
-    except (ValueError, TypeError):
-        element = 0
-
-    def _parse_optional_int(item: Any) -> int | None:
-        try:
-            return int(item)
-        except (ValueError, TypeError):
-            return None
-
-    def _safe_int_list(raw: Any) -> list[int]:
-        if not isinstance(raw, (list, tuple, set)):
-            return []
-        return [
-            parsed
-            for item in raw
-            if item is not None and (parsed := _parse_optional_int(item)) is not None
-        ]
-
-    category_ids = _safe_int_list(cat_ids)
-    parsed_link_ids = _safe_int_list(link_ids)
-
-    # Active Skill
     active_name = str(data.get("active_skill_name") or "")
     active_cond = str(data.get("active_skill_condition") or "")
     active_eff = str(data.get("active_skill_effect") or "")
-
-    # Standby Skill
     standby_name = str(data.get("standby_skill_name") or "")
     standby_cond = str(data.get("standby_skill_condition") or "")
     standby_eff = str(data.get("standby_skill_effect") or "")
 
-    # In-battle transformations & alternate forms
-    transformations: list[CardForm] = []
-    try:
-        from dokkan_eza_link_farmer.ai.syncer import parse_passive_tags, parse_sa_tags
-    except ImportError:
-        parse_passive_tags = None
-        parse_sa_tags = None
-
-    trans_data = data.get("transformation_data")
-    if isinstance(trans_data, list) and trans_data:
-        for idx, trans in enumerate(trans_data, start=1):
-            if isinstance(trans, dict):
-                t_sa_text = " | ".join(
-                    str(s) for s in (trans.get("special_descriptions") or []) if s
-                )
-                t_sa_tags = parse_sa_tags(t_sa_text) if parse_sa_tags else SATags()
-                t_pass_text = trans.get("passive_skill_description") or ""
-                t_pass_tags = (
-                    parse_passive_tags(t_pass_text, sa_tags=t_sa_tags)
-                    if parse_passive_tags
-                    else PassiveTags()
-                )
-                transformations.append(
-                    CardForm(
-                        form_id=int(trans.get("id") or 0),
-                        form_index=idx,
-                        form_name=str(trans.get("name") or f"Transform_{idx}"),
-                        element=int(trans.get("element") or element),
-                        links=[
-                            str(trans.get(f"link_skill_name_{i}"))
-                            for i in range(1, 8)
-                            if trans.get(f"link_skill_name_{i}")
-                        ],
-                        link_ids=[
-                            int(lid) for lid in (trans.get("link_ids") or []) if lid is not None
-                        ],
-                        passive_skill_text=t_pass_text,
-                        super_attack_text=t_sa_text,
-                        passive_tags=t_pass_tags,
-                        sa_tags=t_sa_tags,
-                        min_turn=int(trans.get("min_turn", idx + 3)),
-                    )
-                )
-    elif data.get("transformation_names") or data.get("transformation_ids"):
-        t_names = data.get("transformation_names") or []
-        t_ids = data.get("transformation_ids") or []
-        t_elems = data.get("transformation_elements") or []
-        count = max(len(t_names), len(t_ids))
-        cache_dir = os.path.join(AppPaths.get_cache_dir(), "cards")
-        for idx in range(count):
-            tid = int(t_ids[idx]) if idx < len(t_ids) else 0
-            tname = str(t_names[idx]) if idx < len(t_names) else f"Transform_{idx + 1}"
-            telem = int(t_elems[idx]) if idx < len(t_elems) else element
-
-            tdetail = None
-            if tid:
-                for reg in ("glb", "jp"):
-                    cp = os.path.join(cache_dir, f"card_{tid}_{reg}.json")
-                    if os.path.exists(cp):
-                        try:
-                            with open(cp, encoding="utf-8") as fh:
-                                tdetail = json.load(fh)
-                                break
-                        except Exception:
-                            pass
-
-            t_pass = ""
-            t_sa_text = ""
-            t_links = []
-            t_link_ids = []
-            if tdetail:
-                t_pass = (
-                    tdetail.get("eza_passive_skill_description")
-                    if card_is_eza and tdetail.get("eza_passive_skill_description")
-                    else (tdetail.get("passive_skill_description") or "")
-                )
-                sa_list = (
-                    tdetail.get("special_descriptions_eza")
-                    if card_is_eza
-                    else tdetail.get("special_descriptions")
-                ) or []
-                t_sa_text = " | ".join(str(s) for s in sa_list if s)
-                t_links = [
-                    str(tdetail.get(f"link_skill_name_{i}"))
-                    for i in range(1, 8)
-                    if tdetail.get(f"link_skill_name_{i}")
-                ]
-                t_link_ids = [
-                    int(lid) for lid in (tdetail.get("link_ids") or []) if lid is not None
-                ]
-
-            t_sa_tags = parse_sa_tags(t_sa_text) if parse_sa_tags else SATags()
-            t_pass_tags = (
-                parse_passive_tags(str(t_pass or ""), sa_tags=t_sa_tags)
-                if parse_passive_tags
-                else PassiveTags()
-            )
-
-            min_t = idx + 4
-            if "exchange" in tname.lower() or "reversible" in active_eff.lower():
-                min_t = 4
-            elif (
-                "potara" in active_eff.lower()
-                or "fusion" in active_eff.lower()
-                or "5" in active_cond
-            ):
-                min_t = 5
-
-            transformations.append(
-                CardForm(
-                    form_id=tid,
-                    form_index=idx + 1,
-                    form_name=tname,
-                    element=telem,
-                    links=t_links or links,
-                    link_ids=t_link_ids or parsed_link_ids,
-                    passive_skill_text=str(t_pass or ""),
-                    super_attack_text=t_sa_text,
-                    passive_tags=t_pass_tags,
-                    sa_tags=t_sa_tags,
-                    min_turn=min_t,
-                )
-            )
-
-    return cls(
-        id=cid,
-        name=str(data.get("name") or "Unknown"),
-        subname=str(data.get("subname") or ""),
-        rarity=rarity,
-        element=element,
-        leader_skill=leader,
-        passive_skill=passive_text,
-        super_attack=special_text,
-        categories=categories if isinstance(categories, list) else [],
-        category_ids=category_ids,
-        links=links,
-        link_ids=parsed_link_ids,
-        thumb_url=thumb_url,
-        has_eza=bool(card_is_eza),
-        is_eza=bool(card_is_eza),
-        is_seza=bool(card_is_seza),
-        is_rainbow=is_rainbow,
-        potential_percent=100 if is_rainbow else 0,
-        active_skill_name=active_name,
-        active_skill_condition=active_cond,
-        active_skill_effect=active_eff,
-        standby_skill_name=standby_name,
-        standby_skill_condition=standby_cond,
-        standby_skill_effect=standby_eff,
-        transformations=transformations,
+    snap = parse_passive_snapshot(passive_text, special_text, active_eff)
+    sa_tags = SATags(
+        stacks_def=snap.stacks_def,
+        stacks_atk=snap.stacks_atk,
+        raise_def_turns=snap.raise_def_turns,
+        raise_atk_turns=snap.raise_atk_turns,
+        is_aoe=snap.is_aoe,
     )
+    passive_tags = passive_tags_from_snapshot(snap)
+    base_form = CardForm(
+        form_id=cid,
+        form_index=0,
+        form_name=name,
+        element=element,
+        links=list(links),
+        link_ids=list(parsed_link_ids),
+        passive_skill_text=passive_text,
+        super_attack_text=special_text,
+        passive_tags=passive_tags,
+        sa_tags=sa_tags,
+        min_turn=1,
+    )
+    profile = build_defense_profile(snap, base_form, has_passive_text=bool(passive_text.strip()))
+    leader_spec = (
+        leader_spec_from_parsed(
+            parse_leader_spec_data(leader, categories_catalog=categories_catalog)
+        )
+        if categories_catalog is not None
+        else None
+    )
+    transformations = _parse_transformations(
+        data,
+        element,
+        links,
+        parsed_link_ids,
+        active_cond,
+        active_eff,
+        card_is_eza,
+        card_is_seza,
+        has_seza_data,
+        cached_detail_loader,
+    )
+
+    eff_pot = snap_potential_percentage(
+        potential_percent if potential_percent > 0 else (100 if is_rainbow else 0)
+    )
+    common_kwargs: dict[str, Any] = {
+        "id": cid,
+        "name": name,
+        "subname": str(data.get("subname") or ""),
+        "rarity": rarity,
+        "element": element,
+        "leader_skill": leader,
+        "leader_spec": leader_spec,
+        "passive_skill": passive_text,
+        "super_attack": special_text,
+        "categories": categories,
+        "category_ids": category_ids,
+        "links": links,
+        "link_ids": parsed_link_ids,
+        "thumb_url": thumb_url,
+        "has_eza": bool(card_is_eza),
+        "is_eza": bool(card_is_eza),
+        "is_seza": bool(card_is_seza),
+        "is_rainbow": bool(is_rainbow or eff_pot >= 100),
+        "potential_percent": eff_pot,
+        "swipe_page": swipe_page,
+        "grid_slot": grid_slot,
+        "active_skill_name": active_name,
+        "active_skill_condition": active_cond,
+        "active_skill_effect": active_eff,
+        "standby_skill_name": standby_name,
+        "standby_skill_condition": standby_cond,
+        "standby_skill_effect": standby_eff,
+        "base_form": base_form,
+        "transformations": transformations,
+    }
+    try:
+        return cls(**common_kwargs, precomputed_profile=profile)
+    except TypeError:
+        return cls(**common_kwargs)
 
 
 __all__ = ["infer_eza_seza_flags", "parse_card_from_dokkandb"]

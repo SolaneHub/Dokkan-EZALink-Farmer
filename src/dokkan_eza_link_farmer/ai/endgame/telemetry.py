@@ -24,23 +24,24 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.models import (
-    BossPhase,
-    BossStage,
-    DokkanCard,
-    FailureReport,
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    evaluate_kit_power,
+    is_covered_by_leader,
+    is_slot1_viable,
 )
+from dokkan_eza_link_farmer.ai.llm_advisor import FailureReport
 from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
 )
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
-DEFAULT_MEMORY_CACHE_PATH = AppPaths.get_ai_memory_path()
-_DEFAULT_IMPORT_MEMORY_PATH = DEFAULT_MEMORY_CACHE_PATH
+logger = logging.getLogger(__name__)
 
 # Global flag to control extended memory telemetry tracking.
 # In standard farming runs (EZA 999, Link Leveling), extended frame recording in CombatTelemetryTracker is frozen.
@@ -147,13 +148,6 @@ class PostDefeatDecision:
     reason: str = ""
     demoted_leader_id: int | None = None
     new_leader_id: int | None = None
-    modified_team: list[DokkanCard] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        if not self.team and self.modified_team:
-            self.team = list(self.modified_team)
-        elif not self.modified_team and self.team:
-            self.modified_team = list(self.team)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -347,28 +341,22 @@ class EpisodicMemory:
     """
 
     def __init__(self, cache_path: str | Path | None = None, ephemeral: bool = False) -> None:
-        if cache_path is not None:
-            resolved = Path(cache_path)
-        elif os.path.abspath(str(DEFAULT_MEMORY_CACHE_PATH)) != os.path.abspath(
-            str(_DEFAULT_IMPORT_MEMORY_PATH)
-        ):
-            resolved = Path(DEFAULT_MEMORY_CACHE_PATH)
-        else:
-            canonical_path = Path(AppPaths.get_ai_memory_path())
-            legacy_cache = Path(AppPaths.get_cache_dir()) / "ai_memory.json"
-            if not canonical_path.exists() and legacy_cache.exists():
-                resolved = legacy_cache
-            else:
-                resolved = canonical_path
-        self.cache_path = resolved
+        self.cache_path = (
+            Path(cache_path) if cache_path is not None else Path(AppPaths.get_ai_memory_path())
+        )
         self.ephemeral = ephemeral
-        self._data: dict[str, Any] = {"updated_at": "", "stages": {}}
+        self._data: dict[str, Any] = {"schema_version": 3, "updated_at": "", "stages": {}}
         self.load()
 
+    @property
+    def schema_version(self) -> int:
+        return int(self._data.get("schema_version", 0))
+
     def load(self) -> dict[str, Any]:
-        """Loads memory from cache_path if it exists."""
+        """Loads schema v3 memory from cache_path if it exists."""
         if not self.cache_path.exists():
             self._data = {
+                "schema_version": 3,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "stages": {},
             }
@@ -376,25 +364,32 @@ class EpisodicMemory:
         try:
             with open(self.cache_path, encoding="utf-8") as f:
                 content = json.load(f)
-                if isinstance(content, dict) and "stages" in content:
+                if (
+                    isinstance(content, dict)
+                    and content.get("schema_version") == 3
+                    and "stages" in content
+                ):
                     self._data = content
                 else:
                     self._data = {
+                        "schema_version": 3,
                         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "stages": {},
                     }
         except Exception as e:
             logger.warning("Failed to load episodic memory from %s: %s", self.cache_path, e)
             self._data = {
+                "schema_version": 3,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "stages": {},
             }
         return self._data
 
     def save(self) -> None:
-        """Atomically saves memory cache to JSON file (no-op if ephemeral)."""
+        """Atomically saves schema v3 memory cache to JSON file (no-op if ephemeral)."""
         if self.ephemeral:
             return
+        self._data["schema_version"] = 3
         self._data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         temp_file = None
@@ -533,10 +528,10 @@ class EpisodicMemory:
             elif "150%" in c.leader_skill:
                 l_score += 20.0
 
-            kit_power, _ = c.evaluate_kit_power()
+            kit_power, _ = evaluate_kit_power(c)
             l_score += kit_power * 0.1
 
-            if (solver and solver.is_slot1_viable(c)) or c.is_slot1_tank:
+            if (solver and solver.is_slot1_viable(c)) or is_slot1_viable(c):
                 l_score += 10.0
 
             # Consideration for boss stage matchup if stage is known
@@ -548,7 +543,7 @@ class EpisodicMemory:
             cov_count = 0
             for o in user_box:
                 if o.id != c.id:
-                    is_cov, boost, _ = o.is_covered_by_leader(c)
+                    is_cov, boost, _ = is_covered_by_leader(o, c)
                     if is_cov and boost >= 150.0:
                         cov_count += 1
             l_score += min(cov_count, 5) * 5.0
@@ -586,7 +581,6 @@ class EpisodicMemory:
             decision = PostDefeatDecision(
                 action="InstantRetry",
                 team=list(current_team),
-                modified_team=list(current_team),
                 replaced_card_ids=[],
                 new_card_ids=[],
                 reason="Defeat attributed to Friend Leader (Slot 7) — classified as Bad RNG",
@@ -609,7 +603,6 @@ class EpisodicMemory:
             decision = PostDefeatDecision(
                 action="InstantRetry",
                 team=list(current_team),
-                modified_team=list(current_team),
                 replaced_card_ids=[],
                 new_card_ids=[],
                 reason=f"Final Phase Boss HP < 20% ({snapshot.boss_hp_percent:.1f}%) — classified as Tactical RNG",
@@ -664,7 +657,6 @@ class EpisodicMemory:
             decision = PostDefeatDecision(
                 action="DemoteLeader",
                 team=new_team,
-                modified_team=new_team,
                 replaced_card_ids=[current_leader.id],
                 new_card_ids=[second_leader.id] if second_leader else [],
                 demoted_leader_id=current_leader.id,
@@ -734,7 +726,7 @@ class EpisodicMemory:
                 filtered = solver.filter_by_leader_skill([card], leader, min_pct=170.0)
                 if filtered:
                     return filtered[0][1]
-            is_cov, boost, _ = card.is_covered_by_leader(leader)
+            is_cov, boost, _ = is_covered_by_leader(card, leader)
             return boost if is_cov else 0.0
 
         main_lead_cats = (
@@ -755,7 +747,7 @@ class EpisodicMemory:
         if not is_floater and partner is not None:
             # Check highest-scoring candidate without link constraint
             top_general_sub = (
-                max(candidates_170, key=lambda c: c.evaluate_kit_power()[0])
+                max(candidates_170, key=lambda c: evaluate_kit_power(c)[0])
                 if candidates_170
                 else None
             )
@@ -776,7 +768,7 @@ class EpisodicMemory:
                                 c.element, snapshot.boss_element
                             ),
                             c.damage_reduction_percent,
-                            c.evaluate_kit_power()[0],
+                            evaluate_kit_power(c)[0],
                         ),
                         reverse=True,
                     )
@@ -785,7 +777,6 @@ class EpisodicMemory:
                     decision = PostDefeatDecision(
                         action="SurgicalReplace",
                         team=new_team,
-                        modified_team=new_team,
                         replaced_card_ids=[culprit.id],
                         new_card_ids=[chosen_sub.id],
                         reason=(
@@ -815,8 +806,8 @@ class EpisodicMemory:
                         if shared_l >= 4:
                             synergy = (
                                 shared_l * 5.0
-                                + u1.evaluate_kit_power()[0]
-                                + u2.evaluate_kit_power()[0]
+                                + evaluate_kit_power(u1)[0]
+                                + evaluate_kit_power(u2)[0]
                             )
                             candidate_pairs.append((u1, u2, synergy))
 
@@ -835,7 +826,6 @@ class EpisodicMemory:
                     decision = PostDefeatDecision(
                         action="SurgicalReplace",
                         team=new_team,
-                        modified_team=new_team,
                         replaced_card_ids=[culprit.id, partner.id],
                         new_card_ids=[u1.id, u2.id],
                         reason=(
@@ -864,7 +854,7 @@ class EpisodicMemory:
             elif c.damage_reduction_percent >= 40:
                 score += 15.0
 
-            kit, _ = c.evaluate_kit_power()
+            kit, _ = evaluate_kit_power(c)
             score += kit * 0.2
             return score
 
@@ -875,7 +865,6 @@ class EpisodicMemory:
         decision = PostDefeatDecision(
             action="SurgicalReplace",
             team=new_team,
-            modified_team=new_team,
             replaced_card_ids=[culprit.id],
             new_card_ids=[chosen_sub.id] if chosen_sub.id != culprit.id else [],
             reason=f"Surgically replaced floater {culprit.name} with {chosen_sub.name} (>= 170% lead boost, defensive viability).",
@@ -1021,16 +1010,12 @@ class CombatTelemetryTracker:
         )
 
 
-EpisodicMemoryManager = EpisodicMemory
-
 __all__ = [
-    "DEFAULT_MEMORY_CACHE_PATH",
     "CombatFrame",
     "CombatRingBuffer",
     "CombatTelemetryTracker",
     "CulpritAttribution",
     "EpisodicMemory",
-    "EpisodicMemoryManager",
     "FailureReport",
     "PostDefeatDecision",
     "TurnSnapshot",

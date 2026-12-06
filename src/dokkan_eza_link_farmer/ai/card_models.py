@@ -1,11 +1,22 @@
-"""Dokkan Battle card domain definitions, tactical tags, and team recommendations."""
+"""Dokkan Battle card domain definitions, tactical tags, DefenseProfile, and team models."""
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from typing import Any
 
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_float as _safe_float,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_int as _safe_int,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_str as _safe_str,
+)
 from dokkan_eza_link_farmer.ai.art_variants import (
     get_canonical_card_id,
     is_art_variant,
@@ -15,49 +26,20 @@ from dokkan_eza_link_farmer.ai.boss_models import (
     BossStage,
     infer_boss_categories_from_name,
 )
-from dokkan_eza_link_farmer.ai.synergy import RotationPair
-
-
-def _safe_int(val: Any, default: int = 0) -> int:
-    if val is None:
-        return default
-    try:
-        return int(val)
-    except (ValueError, TypeError):
-        return default
-
-
-def _safe_float(val: Any, default: float = 0.0) -> float:
-    if val is None:
-        return default
-    try:
-        return float(val)
-    except (ValueError, TypeError):
-        return default
-
-
-def _safe_str(val: Any, default: str = "") -> str:
-    if val is None:
-        return default
-    return str(val)
-
-
-def _safe_bool(val: Any, default: bool = False) -> bool:
-    if val is None:
-        return default
-    if isinstance(val, str):
-        return val.strip().lower() in ("true", "1")
-    return bool(val)
-
+from dokkan_eza_link_farmer.ai.skill_parser import (
+    ParsedLeaderSpec,
+    ParsedPassiveSnapshot,
+    ParsedSATags,
+    ParsedTeamBuff,
+    parse_dodge_percentage_from_text,
+    parse_passive_snapshot,
+)
 
 CANONICAL_POTENTIAL_PERCENTAGES: tuple[int, ...] = (0, 55, 69, 79, 90, 100)
 
 
 def snap_potential_percentage(raw_pct: Any) -> int:
-    """
-    Snaps a raw potential percentage to Dokkan's canonical milestones:
-    0% (no potential), 55% (free dupe), 69% (1 dupe), 79% (2 dupes), 90% (3 dupes), 100% (rainbow).
-    """
+    """Snaps raw potential percentage to Dokkan milestones: 0, 55, 69, 79, 90, 100."""
     if raw_pct is None:
         return 0
     try:
@@ -70,21 +52,12 @@ def snap_potential_percentage(raw_pct: Any) -> int:
     return min(CANONICAL_POTENTIAL_PERCENTAGES, key=lambda p: abs(p - clamped))
 
 
-def parse_dodge_percentage_from_text(text: str) -> int:
-    """Extracts dodge / evasion percentage from passive skill or SA description."""
-    from dokkan_eza_link_farmer.ai.passive_parser import (
-        parse_dodge_percentage_from_text as _parse_dodge,
-    )
-
-    return _parse_dodge(text)
-
-
 @dataclass
 class TeamConditionalBuff:
     """Defensive buff conditionally activated by team composition or turn allies."""
 
-    condition_type: str = "class_count"  # "class_count", "dual_orb_class", "turn_allies", "all_class", "category_count", "another_category", "per_name", "per_category"
-    req_class: str | None = None  # "Extreme" or "Super"
+    condition_type: str = "class_count"
+    req_class: str | None = None
     req_categories: list[str] = field(default_factory=list)
     name_substr: str | None = None
     min_allies: int = 1
@@ -92,8 +65,6 @@ class TeamConditionalBuff:
     same_turn: bool = False
     has_orb_alternative: bool = False
     orb_count: int = 0
-
-    # Defensive values granted
     dr_percent: int = 0
     has_guard: bool = False
     dodge_percent: int = 0
@@ -149,6 +120,30 @@ class TeamConditionalBuff:
             max_dodge=_safe_int(data.get("max_dodge"), 0),
             is_pre_attack=_safe_bool(data.get("is_pre_attack"), True),
         )
+
+
+def team_buffs_from_parsed(items: tuple[ParsedTeamBuff, ...]) -> list[TeamConditionalBuff]:
+    return [
+        TeamConditionalBuff(
+            condition_type=b.condition_type,
+            req_class=b.req_class,
+            req_categories=list(b.req_categories),
+            name_substr=b.name_substr or None,
+            min_allies=b.min_allies,
+            all_allies=b.all_allies,
+            same_turn=b.same_turn,
+            has_orb_alternative=b.has_orb_alternative,
+            orb_count=b.orb_count,
+            dr_percent=b.dr_percent,
+            has_guard=b.has_guard,
+            dodge_percent=b.dodge_percent,
+            per_ally_dr=b.per_ally_dr,
+            per_ally_dodge=b.per_ally_dodge,
+            max_dr=b.max_dr,
+            max_dodge=b.max_dodge,
+        )
+        for b in items
+    ]
 
 
 @dataclass
@@ -306,9 +301,11 @@ class PassiveTags:
             is_once_only_dr=_safe_bool(data.get("is_once_only_dr"), False),
             has_pre_attack_only_dr=_safe_bool(data.get("has_pre_attack_only_dr"), False),
             pre_attack_dr_percent=_safe_int(data.get("pre_attack_dr_percent"), 0),
-            pre_attack_dr_ki_req=_safe_int(data.get("pre_attack_dr_ki_req"))
-            if data.get("pre_attack_dr_ki_req") is not None
-            else None,
+            pre_attack_dr_ki_req=(
+                _safe_int(data.get("pre_attack_dr_ki_req"))
+                if data.get("pre_attack_dr_ki_req") is not None
+                else None
+            ),
             has_pre_attack_only_guard=_safe_bool(data.get("has_pre_attack_only_guard"), False),
             pre_hit_guard=_safe_bool(data.get("pre_hit_guard"), False),
             pre_hit_dr_percent=_safe_int(data.get("pre_hit_dr_percent"), 0),
@@ -336,6 +333,64 @@ class PassiveTags:
                 TeamConditionalBuff.from_dict(b) for b in (data.get("team_conditional_buffs") or [])
             ],
         )
+
+
+def passive_tags_from_snapshot(snap: ParsedPassiveSnapshot) -> PassiveTags:
+    return PassiveTags(
+        slot1_viable=snap.slot1_viable,
+        dr_base_percent=snap.dr_base_for_tags,
+        permanent_dr_percent=snap.pre_hit_dr,
+        dr_turns_limit=snap.dr_turns_limit,
+        is_dr_permanent=snap.is_dr_permanent,
+        dodge_chance_percent=snap.base_dodge,
+        dodge_turns_limit=snap.dodge_turns_limit,
+        is_dodge_permanent=snap.is_dodge_permanent,
+        has_guard=snap.has_tag_guard,
+        is_guard_permanent=snap.is_guard_permanent,
+        is_guard_unconditional=snap.is_guard_unconditional,
+        guard_turns_limit=snap.guard_turns_limit,
+        has_revive=snap.has_revive,
+        has_taunt=snap.has_taunt,
+        has_support=snap.has_support,
+        has_standby=snap.has_standby,
+        has_domain=snap.has_domain,
+        has_orb_changing=snap.has_orb_changing,
+        has_rainbow_orb_changing=snap.has_rainbow_orb_changing,
+        has_orb_conditional_dr=snap.has_orb_conditional_dr,
+        has_orb_conditional_dodge=snap.has_orb_conditional_dodge,
+        has_orb_conditional_guard=snap.has_orb_conditional_guard,
+        is_orb_hungry=snap.is_orb_hungry,
+        has_on_hit_defense=snap.has_on_hit_defense,
+        has_on_hit_guard=snap.has_on_hit_guard,
+        has_on_hit_dr=snap.has_on_hit_dr,
+        has_on_hit_def=snap.has_on_hit_def,
+        is_once_only_dr=snap.is_once_only_dr,
+        has_pre_attack_only_dr=snap.has_pre_attack_only_dr,
+        pre_attack_dr_percent=snap.pre_attack_dr,
+        pre_attack_dr_ki_req=snap.pre_attack_ki_req,
+        has_pre_attack_only_guard=snap.has_pre_attack_only_guard,
+        pre_hit_guard=snap.pre_hit_guard,
+        pre_hit_dr_percent=snap.pre_hit_dr,
+        has_slot_2_3_buff=snap.has_slot_2_3_buff,
+        has_slot_2_3_guard=snap.has_slot_2_3_guard,
+        has_slot_1_only_guard=snap.has_slot_1_only_guard,
+        has_slot_1_only_dr=snap.has_slot_1_only_dr,
+        has_slot_1_buff=snap.has_slot_1_buff,
+        has_slot_2_buff=snap.has_slot_2_buff,
+        has_slot_3_buff=snap.has_slot_3_buff,
+        is_slot_1_or_3_only=snap.is_slot_1_or_3_only,
+        slot_1_dr_percent=snap.slot_1_dr,
+        slot_1_dodge_percent=snap.slot_1_dodge,
+        slot_3_dr_percent=snap.slot_3_dr,
+        slot_3_dodge_percent=snap.slot_3_dodge,
+        has_enemy_conditional_defense=snap.has_enemy_conditional_defense,
+        enemy_conditional_categories=list(snap.enemy_conditional_categories),
+        enemy_conditional_classes=list(snap.enemy_conditional_classes),
+        enemy_conditional_dr=snap.enemy_conditional_dr,
+        enemy_conditional_guard=snap.enemy_conditional_guard,
+        enemy_conditional_dodge=snap.enemy_conditional_dodge,
+        team_conditional_buffs=team_buffs_from_parsed(snap.team_conditional_buffs),
+    )
 
 
 @dataclass
@@ -370,6 +425,16 @@ class SATags:
             raise_atk_turns=_safe_int(data.get("raise_atk_turns"), 0),
             is_aoe=_safe_bool(data.get("is_aoe"), False),
         )
+
+
+def sa_tags_from_parsed(sa: ParsedSATags) -> SATags:
+    return SATags(
+        stacks_def=sa.stacks_def,
+        stacks_atk=sa.stacks_atk,
+        raise_def_turns=sa.raise_def_turns,
+        raise_atk_turns=sa.raise_atk_turns,
+        is_aoe=sa.is_aoe,
+    )
 
 
 @dataclass
@@ -443,12 +508,28 @@ class LeaderSkillSpec:
         )
 
 
+def leader_spec_from_parsed(parsed: ParsedLeaderSpec) -> LeaderSkillSpec:
+    return LeaderSkillSpec(
+        main_category_ids=list(parsed.main_category_ids),
+        extra_category_ids=list(parsed.extra_category_ids),
+        sub_elements_classes=list(parsed.sub_elements_classes),
+        base_boost_pct=parsed.base_boost_pct,
+        extra_boost_pct=parsed.extra_boost_pct,
+        sub_boost_pct=parsed.sub_boost_pct,
+        hp_stat_pct=parsed.hp_stat_pct,
+        atk_stat_pct=parsed.atk_stat_pct,
+        def_stat_pct=parsed.def_stat_pct,
+        category_base_boosts=dict(parsed.category_base_boosts),
+        extra_eligible_main_category_ids=list(parsed.extra_eligible_main_category_ids),
+    )
+
+
 @dataclass
 class CardForm:
     """Represents an individual character form or in-battle transformation."""
 
     form_id: int = 0
-    form_index: int = 0  # 0 = base form
+    form_index: int = 0
     form_name: str = ""
     element: int = 0
     links: list[str] = field(default_factory=list)
@@ -498,9 +579,367 @@ class CardForm:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class DefenseProfile:
+    """Immutable precomputed defensive and utility profile for O(1) solver access."""
+
+    sot_def_pct: int = 0
+    max_dr: int = 0
+    permanent_dr: int = 0
+    pre_hit_dr: int = 0
+    is_dr_permanent: bool = False
+    dr_turns_limit: int | None = None
+    has_guard: bool = False
+    pre_hit_guard: bool = False
+    is_guard_permanent: bool = False
+    guard_turns_limit: int | None = None
+    is_guard_unconditional: bool = False
+    has_domain_guard: bool = False
+    has_domain_only_guard: bool = False
+    has_orb_conditional_defense: bool = False
+    is_orb_hungry: bool = False
+    has_on_hit_defense: bool = False
+    has_on_hit_guard: bool = False
+    has_on_hit_dr: bool = False
+    has_on_hit_def: bool = False
+    is_once_only_dr: bool = False
+    has_pre_attack_only_dr: bool = False
+    pre_attack_dr: int = 0
+    pre_attack_ki_req: int | None = None
+    has_pre_attack_only_guard: bool = False
+    has_slot_1_only_guard: bool = False
+    has_slot_1_only_dr: bool = False
+    has_slot_2_3_guard: bool = False
+    has_slot_2_3_buff: bool = False
+    has_slot_1_buff: bool = False
+    has_slot_2_buff: bool = False
+    has_slot_3_buff: bool = False
+    is_slot_1_or_3_only: bool = False
+    slot_1_dr: int = 0
+    slot_1_dodge: int = 0
+    slot_3_dr: int = 0
+    slot_3_dodge: int = 0
+    has_enemy_conditional_defense: bool = False
+    enemy_conditional_categories: tuple[str, ...] = ()
+    enemy_conditional_classes: tuple[str, ...] = ()
+    enemy_conditional_dr: int = 0
+    enemy_conditional_guard: bool = False
+    enemy_conditional_dodge: int = 0
+    has_dodge: bool = False
+    base_dodge: int = 0
+    max_dodge: int = 0
+    dodge_chance_percent: int = 0
+    is_dodge_permanent: bool = False
+    dodge_turns_limit: int | None = None
+    has_stacking_def: bool = False
+    raises_def_on_sa: bool = False
+    has_stacking_atk: bool = False
+    has_revive: bool = False
+    has_standby: bool = False
+    has_active_skill: bool = False
+    has_domain: bool = False
+    has_target_taunt: bool = False
+    has_support: bool = False
+    has_rainbow_orb_changing: bool = False
+    has_orb_changing: bool = False
+    has_additionals_or_crit: bool = False
+    has_aoe: bool = False
+    lowers_enemy_atk: bool = False
+    slot1_viable_base: bool = False
+    has_rng_guard_clause: bool = False
+    has_disables_enemy_guard_only: bool = False
+    has_normal_only_dr_clause: bool = False
+    has_slot1_def_text_clause: bool = False
+    has_slot1_guard_text: bool = False
+    has_reversible_exchange: bool = False
+    team_conditional_buffs: tuple[TeamConditionalBuff, ...] = ()
+
+    def to_legacy_dict(self) -> dict[str, Any]:
+        """Materializes the legacy dictionary format expected by diagnostic callers."""
+        return {
+            "sot_def_pct": self.sot_def_pct,
+            "max_dr": self.max_dr,
+            "permanent_dr": self.permanent_dr,
+            "pre_hit_dr": self.pre_hit_dr,
+            "is_dr_permanent": self.is_dr_permanent,
+            "dr_turns_limit": self.dr_turns_limit,
+            "has_guard": self.has_guard,
+            "pre_hit_guard": self.pre_hit_guard,
+            "is_guard_permanent": self.is_guard_permanent,
+            "guard_turns_limit": self.guard_turns_limit,
+            "is_guard_unconditional": self.is_guard_unconditional,
+            "has_domain_guard": self.has_domain_guard,
+            "has_domain_only_guard": self.has_domain_only_guard,
+            "has_orb_conditional_defense": self.has_orb_conditional_defense,
+            "has_on_hit_guard": self.has_on_hit_guard,
+            "has_on_hit_dr": self.has_on_hit_dr,
+            "has_on_hit_def": self.has_on_hit_def,
+            "is_once_only_dr": self.is_once_only_dr,
+            "has_pre_attack_only_dr": self.has_pre_attack_only_dr,
+            "pre_attack_dr": self.pre_attack_dr,
+            "pre_attack_ki_req": self.pre_attack_ki_req,
+            "has_pre_attack_only_guard": self.has_pre_attack_only_guard,
+            "has_slot_1_only_guard": self.has_slot_1_only_guard,
+            "has_slot_1_only_dr": self.has_slot_1_only_dr,
+            "has_slot_2_3_guard": self.has_slot_2_3_guard,
+            "has_slot_2_3_buff": self.has_slot_2_3_buff,
+            "has_slot_1_buff": self.has_slot_1_buff,
+            "has_slot_2_buff": self.has_slot_2_buff,
+            "has_slot_3_buff": self.has_slot_3_buff,
+            "is_slot_1_or_3_only": self.is_slot_1_or_3_only,
+            "slot_1_dr": self.slot_1_dr,
+            "slot_1_dodge": self.slot_1_dodge,
+            "slot_3_dr": self.slot_3_dr,
+            "slot_3_dodge": self.slot_3_dodge,
+            "has_enemy_conditional_defense": self.has_enemy_conditional_defense,
+            "enemy_conditional_categories": list(self.enemy_conditional_categories),
+            "enemy_conditional_classes": list(self.enemy_conditional_classes),
+            "enemy_conditional_dr": self.enemy_conditional_dr,
+            "enemy_conditional_guard": self.enemy_conditional_guard,
+            "enemy_conditional_dodge": self.enemy_conditional_dodge,
+            "has_dodge": self.has_dodge,
+            "base_dodge": self.base_dodge,
+            "max_dodge": self.max_dodge,
+            "is_dodge_permanent": self.is_dodge_permanent,
+            "dodge_turns_limit": self.dodge_turns_limit,
+        }
+
+
+def build_defense_profile(
+    snap: ParsedPassiveSnapshot,
+    base_form: CardForm | None,
+    has_passive_text: bool,
+) -> DefenseProfile:
+    """Combines parsed passive/SA snapshot with CardForm tags without overwriting custom tags."""
+    bt = base_form.passive_tags if base_form is not None else None
+    sa_t = base_form.sa_tags if base_form is not None else None
+
+    max_dr = snap.max_dr
+    permanent_dr = snap.permanent_dr
+    pre_hit_dr = snap.pre_hit_dr
+    dr_turns_limit = snap.dr_turns_limit
+    has_guard = snap.has_guard
+    pre_hit_guard = snap.pre_hit_guard
+    is_guard_permanent = snap.is_guard_permanent
+    is_guard_unconditional = snap.is_guard_unconditional
+    guard_turns_limit = snap.guard_turns_limit
+    has_domain_guard = snap.has_domain_guard
+    has_domain_only_guard = snap.has_domain_only_guard
+    has_orb_conditional_defense = snap.has_orb_conditional_defense
+    has_dodge = snap.has_dodge
+    base_dodge = snap.base_dodge
+    max_dodge = snap.max_dodge
+    dodge_chance_percent = snap.max_dodge if snap.max_dodge > 0 else snap.sa_effective_dodge
+    is_dodge_permanent = snap.is_dodge_permanent
+    dodge_turns_limit = snap.dodge_turns_limit
+
+    has_on_hit_guard = snap.has_on_hit_guard
+    has_on_hit_dr = snap.has_on_hit_dr
+    has_on_hit_def = snap.has_on_hit_def
+    is_once_only_dr = snap.is_once_only_dr
+    has_pre_attack_only_dr = snap.has_pre_attack_only_dr
+    pre_attack_dr = snap.pre_attack_dr
+    pre_attack_ki_req = snap.pre_attack_ki_req
+    has_pre_attack_only_guard = snap.has_pre_attack_only_guard
+    has_slot_1_only_guard = snap.has_slot_1_only_guard
+    has_slot_1_only_dr = snap.has_slot_1_only_dr
+    has_slot_2_3_guard = snap.has_slot_2_3_guard
+    has_slot_1_buff = snap.has_slot_1_buff
+    has_slot_2_buff = snap.has_slot_2_buff
+    has_slot_3_buff = snap.has_slot_3_buff
+    slot_1_dr = snap.slot_1_dr
+    slot_1_dodge = snap.slot_1_dodge
+    slot_3_dr = snap.slot_3_dr
+    slot_3_dodge = snap.slot_3_dodge
+
+    has_enemy_conditional_defense = snap.has_enemy_conditional_defense
+    enemy_cats: list[str] = list(snap.enemy_conditional_categories)
+    enemy_classes: list[str] = list(snap.enemy_conditional_classes)
+    enemy_conditional_dr = snap.enemy_conditional_dr
+    enemy_conditional_guard = snap.enemy_conditional_guard
+    enemy_conditional_dodge = snap.enemy_conditional_dodge
+
+    if bt is not None:
+        if not has_passive_text:
+            max_dr = max(max_dr, bt.dr_base_percent)
+            permanent_dr = max(permanent_dr, bt.permanent_dr_percent)
+            pre_hit_dr = max(pre_hit_dr, bt.pre_hit_dr_percent)
+            if dr_turns_limit is None and bt.dr_turns_limit is not None:
+                dr_turns_limit = bt.dr_turns_limit
+            if bt.has_guard:
+                has_guard = True
+            if bt.is_guard_permanent:
+                is_guard_permanent = True
+            if bt.is_guard_unconditional:
+                is_guard_unconditional = True
+            if bt.pre_hit_guard:
+                pre_hit_guard = True
+            if guard_turns_limit is None and bt.guard_turns_limit is not None:
+                guard_turns_limit = bt.guard_turns_limit
+            if (
+                bt.has_orb_conditional_dr
+                or bt.has_orb_conditional_dodge
+                or bt.has_orb_conditional_guard
+            ):
+                has_orb_conditional_defense = True
+            if bt.dodge_chance_percent > 0:
+                has_dodge = True
+                base_dodge = max(base_dodge, bt.dodge_chance_percent)
+                max_dodge = max(max_dodge, bt.dodge_chance_percent)
+                dodge_chance_percent = max(dodge_chance_percent, bt.dodge_chance_percent)
+                is_dodge_permanent = bt.is_dodge_permanent
+                if bt.dodge_turns_limit is not None:
+                    dodge_turns_limit = bt.dodge_turns_limit
+
+        # Secondary structural tags merged across text + CardForm
+        if bt.has_on_hit_defense:
+            has_on_hit_def = True
+        has_on_hit_guard = has_on_hit_guard or bt.has_on_hit_guard
+        has_on_hit_dr = has_on_hit_dr or bt.has_on_hit_dr
+        has_on_hit_def = has_on_hit_def or bt.has_on_hit_def
+        is_once_only_dr = is_once_only_dr or bt.is_once_only_dr
+        has_pre_attack_only_dr = has_pre_attack_only_dr or bt.has_pre_attack_only_dr
+        pre_attack_dr = max(pre_attack_dr, bt.pre_attack_dr_percent)
+        if bt.pre_attack_dr_ki_req is not None:
+            pre_attack_ki_req = bt.pre_attack_dr_ki_req
+        has_pre_attack_only_guard = has_pre_attack_only_guard or bt.has_pre_attack_only_guard
+        has_slot_1_only_guard = has_slot_1_only_guard or bt.has_slot_1_only_guard
+        has_slot_1_only_dr = has_slot_1_only_dr or bt.has_slot_1_only_dr
+        has_slot_2_3_guard = has_slot_2_3_guard or bt.has_slot_2_3_guard
+        has_slot_1_buff = has_slot_1_buff or bt.has_slot_1_buff
+        has_slot_2_buff = has_slot_2_buff or bt.has_slot_2_buff or bt.has_slot_2_3_buff
+        has_slot_3_buff = has_slot_3_buff or bt.has_slot_3_buff
+        slot_1_dr = max(slot_1_dr, bt.slot_1_dr_percent)
+        slot_1_dodge = max(slot_1_dodge, bt.slot_1_dodge_percent)
+        slot_3_dr = max(slot_3_dr, bt.slot_3_dr_percent)
+        slot_3_dodge = max(slot_3_dodge, bt.slot_3_dodge_percent)
+        if bt.has_enemy_conditional_defense:
+            has_enemy_conditional_defense = True
+            for c in bt.enemy_conditional_categories:
+                if c not in enemy_cats:
+                    enemy_cats.append(c)
+            for cl in bt.enemy_conditional_classes:
+                if cl not in enemy_classes:
+                    enemy_classes.append(cl)
+            enemy_conditional_dr = max(enemy_conditional_dr, bt.enemy_conditional_dr)
+            enemy_conditional_guard = enemy_conditional_guard or bt.enemy_conditional_guard
+            enemy_conditional_dodge = max(enemy_conditional_dodge, bt.enemy_conditional_dodge)
+
+    if has_slot_1_only_guard and has_slot_2_3_guard:
+        has_slot_1_only_guard = False
+        has_slot_2_3_guard = False
+    is_slot_1_or_3_only = (has_slot_1_buff or has_slot_3_buff) and not has_slot_2_buff
+    if has_slot_1_only_dr and slot_3_dr > 0:
+        has_slot_1_only_dr = False
+    if has_slot_1_only_guard and (
+        has_slot_3_buff or has_slot_2_buff or has_slot_2_3_guard or is_guard_unconditional
+    ):
+        has_slot_1_only_guard = False
+
+    has_on_hit_defense = bool(
+        (bt is not None and bt.has_on_hit_defense)
+        or has_on_hit_guard
+        or has_on_hit_dr
+        or (has_on_hit_def and pre_hit_dr < 50 and not pre_hit_guard)
+        or (is_once_only_dr and pre_hit_dr < 50)
+    )
+
+    is_orb_hungry = bool(has_orb_conditional_defense or (bt is not None and bt.is_orb_hungry))
+    has_stacking_def = snap.stacks_def or bool(sa_t is not None and sa_t.stacks_def)
+    raises_def_on_sa = (
+        has_stacking_def
+        or snap.raises_def_on_sa
+        or bool(sa_t is not None and (sa_t.stacks_def or sa_t.raise_def_turns > 0))
+    )
+    has_stacking_atk = snap.stacks_atk or bool(sa_t is not None and sa_t.stacks_atk)
+    has_aoe = snap.is_aoe or bool(sa_t is not None and sa_t.is_aoe)
+
+    team_buffs: tuple[TeamConditionalBuff, ...] = (
+        tuple(team_buffs_from_parsed(snap.team_conditional_buffs))
+        if snap.team_conditional_buffs
+        else (tuple(bt.team_conditional_buffs) if bt is not None else ())
+    )
+
+    slot1_viable_base = snap.slot1_viable if has_passive_text else bool(bt and bt.slot1_viable)
+
+    return DefenseProfile(
+        sot_def_pct=snap.sot_def_pct,
+        max_dr=max_dr,
+        permanent_dr=permanent_dr,
+        pre_hit_dr=pre_hit_dr,
+        is_dr_permanent=permanent_dr > 0,
+        dr_turns_limit=dr_turns_limit,
+        has_guard=has_guard,
+        pre_hit_guard=pre_hit_guard,
+        is_guard_permanent=is_guard_permanent,
+        guard_turns_limit=guard_turns_limit,
+        is_guard_unconditional=is_guard_unconditional,
+        has_domain_guard=has_domain_guard,
+        has_domain_only_guard=has_domain_only_guard,
+        has_orb_conditional_defense=has_orb_conditional_defense,
+        is_orb_hungry=is_orb_hungry,
+        has_on_hit_defense=has_on_hit_defense,
+        has_on_hit_guard=has_on_hit_guard,
+        has_on_hit_dr=has_on_hit_dr,
+        has_on_hit_def=has_on_hit_def,
+        is_once_only_dr=is_once_only_dr,
+        has_pre_attack_only_dr=has_pre_attack_only_dr,
+        pre_attack_dr=pre_attack_dr,
+        pre_attack_ki_req=pre_attack_ki_req,
+        has_pre_attack_only_guard=has_pre_attack_only_guard,
+        has_slot_1_only_guard=has_slot_1_only_guard,
+        has_slot_1_only_dr=has_slot_1_only_dr,
+        has_slot_2_3_guard=has_slot_2_3_guard,
+        has_slot_2_3_buff=has_slot_2_buff,
+        has_slot_1_buff=has_slot_1_buff,
+        has_slot_2_buff=has_slot_2_buff,
+        has_slot_3_buff=has_slot_3_buff,
+        is_slot_1_or_3_only=is_slot_1_or_3_only,
+        slot_1_dr=slot_1_dr,
+        slot_1_dodge=slot_1_dodge,
+        slot_3_dr=slot_3_dr,
+        slot_3_dodge=slot_3_dodge,
+        has_enemy_conditional_defense=has_enemy_conditional_defense,
+        enemy_conditional_categories=tuple(enemy_cats),
+        enemy_conditional_classes=tuple(enemy_classes),
+        enemy_conditional_dr=enemy_conditional_dr,
+        enemy_conditional_guard=enemy_conditional_guard,
+        enemy_conditional_dodge=enemy_conditional_dodge,
+        has_dodge=has_dodge,
+        base_dodge=base_dodge,
+        max_dodge=max_dodge,
+        dodge_chance_percent=dodge_chance_percent,
+        is_dodge_permanent=is_dodge_permanent,
+        dodge_turns_limit=dodge_turns_limit,
+        has_stacking_def=has_stacking_def,
+        raises_def_on_sa=raises_def_on_sa,
+        has_stacking_atk=has_stacking_atk,
+        has_revive=snap.has_revive or bool(bt is not None and bt.has_revive),
+        has_standby=snap.has_standby or bool(bt is not None and bt.has_standby),
+        has_active_skill=snap.has_active_skill,
+        has_domain=snap.has_domain or bool(bt is not None and bt.has_domain),
+        has_target_taunt=snap.has_taunt or bool(bt is not None and bt.has_taunt),
+        has_support=snap.has_support or bool(bt is not None and bt.has_support),
+        has_rainbow_orb_changing=snap.has_rainbow_orb_changing
+        or bool(bt is not None and bt.has_rainbow_orb_changing),
+        has_orb_changing=snap.has_orb_changing or bool(bt is not None and bt.has_orb_changing),
+        has_additionals_or_crit=snap.has_additionals_or_crit,
+        has_aoe=has_aoe,
+        lowers_enemy_atk=snap.lowers_enemy_atk,
+        slot1_viable_base=slot1_viable_base,
+        has_rng_guard_clause=snap.has_rng_guard_clause,
+        has_disables_enemy_guard_only=snap.has_disables_enemy_guard_only,
+        has_normal_only_dr_clause=snap.has_normal_only_dr_clause,
+        has_slot1_def_text_clause=snap.has_slot1_def_text_clause,
+        has_slot1_guard_text=snap.has_slot1_guard_text,
+        has_reversible_exchange=snap.has_reversible_exchange,
+        team_conditional_buffs=team_buffs,
+    )
+
+
 @dataclass
 class DokkanCard:
-    """Structured representation of a Dokkan Battle character."""
+    """Structured pure domain representation of a Dokkan Battle character."""
 
     id: int
     name: str
@@ -508,7 +947,7 @@ class DokkanCard:
     rarity: int = 4  # 4 = UR, 5 = LR
     element: int = 0
     element_name: str = ""
-    card_class: str = ""  # "Super" or "Extreme"
+    card_class: str = ""
     leader_skill: str = ""
     leader_spec: LeaderSkillSpec | None = None
     passive_skill: str = ""
@@ -538,24 +977,23 @@ class DokkanCard:
     is_art_variant: bool = False
     base_form: CardForm | None = None
     transformations: list[CardForm] = field(default_factory=list)
+    precomputed_profile: InitVar[DefenseProfile | None] = None
 
-    def __post_init__(self) -> None:
-        # Sync canonical_id and is_art_variant
+    defense_profile: DefenseProfile = field(init=False, repr=False, compare=False)
+    _profile_initialized: bool = field(default=False, init=False, repr=False, compare=False)
+
+    def __post_init__(self, precomputed_profile: DefenseProfile | None) -> None:
         if self.canonical_id is None:
             self.canonical_id = get_canonical_card_id(self.id)
         if not self.is_art_variant:
             self.is_art_variant = is_art_variant(self.id)
 
-        # Sync has_eza and is_eza flags
         if self.is_eza or self.is_seza:
             self.has_eza = True
         elif self.has_eza:
             self.is_eza = True
 
-        # Quantize potential percent to canonical steps: 0, 55, 69, 79, 90, 100
         self.potential_percent = snap_potential_percentage(self.potential_percent)
-
-        # Sync rainbow status and potential percent
         if self.is_rainbow and self.potential_percent == 0:
             self.potential_percent = 100
         elif self.potential_percent >= 100:
@@ -564,7 +1002,6 @@ class DokkanCard:
         elif self.is_rainbow and self.potential_percent < 100:
             self.potential_percent = 100
 
-        # Resolve element_name and card_class if not populated
         if not self.element_name:
             base_type = TYPE_NAMES.get(self.element % 10, "AGL")
             if self.element >= 20:
@@ -575,7 +1012,7 @@ class DokkanCard:
                 self.card_class = "Super"
             else:
                 self.element_name = base_type
-                self.card_class = "Super" if self.element >= 10 else ""
+                self.card_class = ""
 
         if not self.links:
             self.links = []
@@ -586,18 +1023,73 @@ class DokkanCard:
         if not self.category_ids:
             self.category_ids = []
 
-        # Default base_form if omitted
-        if self.base_form is None:
-            self.base_form = CardForm(
-                form_id=self.id,
-                form_index=0,
-                form_name=self.name,
-                element=self.element,
-                links=list(self.links or []),
-                link_ids=list(self.link_ids or []),
-                passive_skill_text=self.passive_skill,
-                super_attack_text=self.super_attack,
-                min_turn=1,
+        if precomputed_profile is not None:
+            if self.base_form is None:
+                self.base_form = CardForm(
+                    form_id=self.id,
+                    form_index=0,
+                    form_name=self.name,
+                    element=self.element,
+                    links=list(self.links),
+                    link_ids=list(self.link_ids),
+                    passive_skill_text=self.passive_skill,
+                    super_attack_text=self.super_attack,
+                    min_turn=1,
+                )
+            self.defense_profile = precomputed_profile
+        else:
+            snap = parse_passive_snapshot(
+                self.passive_skill or "",
+                self.super_attack or "",
+                self.active_skill_effect or "",
+            )
+            if self.base_form is None:
+                self.base_form = CardForm(
+                    form_id=self.id,
+                    form_index=0,
+                    form_name=self.name,
+                    element=self.element,
+                    links=list(self.links),
+                    link_ids=list(self.link_ids),
+                    passive_skill_text=self.passive_skill,
+                    super_attack_text=self.super_attack,
+                    passive_tags=passive_tags_from_snapshot(snap),
+                    sa_tags=SATags(
+                        stacks_def=snap.stacks_def,
+                        stacks_atk=snap.stacks_atk,
+                        raise_def_turns=snap.raise_def_turns,
+                        raise_atk_turns=snap.raise_atk_turns,
+                        is_aoe=snap.is_aoe,
+                    ),
+                    min_turn=1,
+                )
+            self.defense_profile = build_defense_profile(
+                snap,
+                self.base_form,
+                has_passive_text=bool((self.passive_skill or "").strip()),
+            )
+        self._profile_initialized = True
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if getattr(self, "_profile_initialized", False) and name in (
+            "passive_skill",
+            "super_attack",
+            "active_skill_effect",
+            "base_form",
+        ):
+            snap = parse_passive_snapshot(
+                self.passive_skill or "",
+                self.super_attack or "",
+                self.active_skill_effect or "",
+            )
+            super().__setattr__(
+                "defense_profile",
+                build_defense_profile(
+                    snap,
+                    self.base_form,
+                    has_passive_text=bool((self.passive_skill or "").strip()),
+                ),
             )
 
     @property
@@ -606,7 +1098,6 @@ class DokkanCard:
 
     @property
     def canonical_identity(self) -> int:
-        """Returns the canonical gameplay ID (resolving art variants to their base card ID)."""
         return (
             self.canonical_id if self.canonical_id is not None else get_canonical_card_id(self.id)
         )
@@ -616,44 +1107,12 @@ class DokkanCard:
         return f"{self.name} - {self.subname}" if self.subname else self.name
 
     @property
-    def title(self) -> str:
-        """Alias for subname, preserving compatibility with user_box.json schema."""
-        return self.subname
-
-    @property
-    def rainbow(self) -> bool:
-        """Alias for is_rainbow, preserving compatibility with user_box.json schema."""
-        return self.is_rainbow
-
-    @property
-    def potential_percentage(self) -> int:
-        """Alias for potential_percent, preserving compatibility with user_box.json schema."""
-        return self.potential_percent
-
-    @property
-    def element_color(self) -> str:
-        from dokkan_eza_link_farmer.ui.formatters import element_color as get_element_color
-
-        return get_element_color(self.element, self.element_name)
-
-    @property
     def type_tag(self) -> str:
         elem_name = (self.element_name or "").upper()
         for t in ("AGL", "TEQ", "INT", "STR", "PHY"):
             if t in elem_name:
                 return t
         return TYPE_NAMES.get(self.element % 10, "AGL")
-
-    @property
-    def dokkan_colored_name(self) -> str:
-        from dokkan_eza_link_farmer.ui.formatters import dokkan_colored_name as get_colored_name
-
-        return get_colored_name(self)
-
-    def rich_formatted_name(self, include_type: bool = True) -> Any:
-        from dokkan_eza_link_farmer.ui.formatters import rich_formatted_name as get_rich_name
-
-        return get_rich_name(self, include_type=include_type)
 
     @property
     def is_lr(self) -> bool:
@@ -665,197 +1124,122 @@ class DokkanCard:
         except (ValueError, TypeError):
             return str(raw_rarity).upper() == "LR"
 
-    def parse_defense_mechanics(self) -> dict[str, Any]:
-        """Parses passive skill and super attack to extract permanent vs timed defense attributes."""
-        from dokkan_eza_link_farmer.ai.passive_parser import parse_defense_mechanics
-
-        return parse_defense_mechanics(self)
-
-    def _parse_defense_mechanics(self) -> dict[str, Any]:
-        return self.parse_defense_mechanics()
-
     @property
     def permanent_damage_reduction_percent(self) -> int:
-        return self._parse_defense_mechanics()["permanent_dr"]
+        return self.defense_profile.permanent_dr
 
     @property
     def is_dr_permanent(self) -> bool:
-        return self._parse_defense_mechanics()["is_dr_permanent"]
+        return self.defense_profile.is_dr_permanent
 
     @property
     def dr_turns_limit(self) -> int | None:
-        return self._parse_defense_mechanics()["dr_turns_limit"]
+        return self.defense_profile.dr_turns_limit
 
     @property
     def is_guard_permanent(self) -> bool:
-        return self._parse_defense_mechanics()["is_guard_permanent"]
+        return self.defense_profile.is_guard_permanent
 
     @property
     def is_guard_unconditional(self) -> bool:
-        return self._parse_defense_mechanics()["is_guard_unconditional"]
+        return self.defense_profile.is_guard_unconditional
 
     @property
     def guard_turns_limit(self) -> int | None:
-        return self._parse_defense_mechanics()["guard_turns_limit"]
+        return self.defense_profile.guard_turns_limit
 
     @property
     def is_dodge_permanent(self) -> bool:
-        return self._parse_defense_mechanics()["is_dodge_permanent"]
+        return self.defense_profile.is_dodge_permanent
 
     @property
     def dodge_turns_limit(self) -> int | None:
-        return self._parse_defense_mechanics()["dodge_turns_limit"]
+        return self.defense_profile.dodge_turns_limit
 
     @property
     def pre_hit_guard(self) -> bool:
-        if not (self.passive_skill or "").strip() and self.base_form:
-            return bool(self.base_form.passive_tags.pre_hit_guard)
-        return bool(self._parse_defense_mechanics().get("pre_hit_guard", False))
+        return self.defense_profile.pre_hit_guard
 
     @property
     def pre_hit_dr_percent(self) -> int:
-        if not (self.passive_skill or "").strip() and self.base_form:
-            return self.base_form.passive_tags.pre_hit_dr_percent
-        return int(self._parse_defense_mechanics().get("pre_hit_dr", 0))
+        return self.defense_profile.pre_hit_dr
 
     @property
     def has_on_hit_defense(self) -> bool:
-        """Indicates that character defense (Guard, DR, or DEF) triggers or stacks only after receiving attacks."""
-        if self.base_form and self.base_form.passive_tags.has_on_hit_defense:
-            return True
-        mech = self._parse_defense_mechanics()
-        return bool(
-            mech.get("has_on_hit_guard")
-            or mech.get("has_on_hit_dr")
-            or (
-                mech.get("has_on_hit_def")
-                and mech.get("pre_hit_dr", 0) < 50
-                and not mech.get("pre_hit_guard")
-            )
-            or (mech.get("is_once_only_dr") and mech.get("pre_hit_dr", 0) < 50)
-        )
+        return self.defense_profile.has_on_hit_defense
 
     @property
     def has_on_hit_guard(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_on_hit_guard:
-            return True
-        return bool(self._parse_defense_mechanics().get("has_on_hit_guard", False))
+        return self.defense_profile.has_on_hit_guard
 
     @property
     def has_on_hit_dr(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_on_hit_dr:
-            return True
-        return bool(self._parse_defense_mechanics().get("has_on_hit_dr", False))
+        return self.defense_profile.has_on_hit_dr
 
     @property
     def has_on_hit_def(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_on_hit_def:
-            return True
-        return bool(self._parse_defense_mechanics().get("has_on_hit_def", False))
+        return self.defense_profile.has_on_hit_def
 
     @property
     def is_once_only_dr(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.is_once_only_dr:
-            return True
-        return bool(self._parse_defense_mechanics().get("is_once_only_dr", False))
+        return self.defense_profile.is_once_only_dr
 
     @property
     def has_pre_attack_only_dr(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_pre_attack_only_dr", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_pre_attack_only_dr", False))
+        return self.defense_profile.has_pre_attack_only_dr
 
     @property
     def pre_attack_dr_percent(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "pre_attack_dr_percent", 0) > 0:
-            return self.base_form.passive_tags.pre_attack_dr_percent
-        return int(self._parse_defense_mechanics().get("pre_attack_dr", 0))
+        return self.defense_profile.pre_attack_dr
 
     @property
     def pre_attack_dr_ki_req(self) -> int | None:
-        if (
-            self.base_form
-            and getattr(self.base_form.passive_tags, "pre_attack_dr_ki_req", None) is not None
-        ):
-            return self.base_form.passive_tags.pre_attack_dr_ki_req
-        return self._parse_defense_mechanics().get("pre_attack_ki_req")
+        return self.defense_profile.pre_attack_ki_req
 
     @property
     def has_pre_attack_only_guard(self) -> bool:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "has_pre_attack_only_guard", False
-        ):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_pre_attack_only_guard", False))
+        return self.defense_profile.has_pre_attack_only_guard
 
     @property
     def has_slot_2_3_guard(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_2_3_guard", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_2_3_guard", False))
+        return self.defense_profile.has_slot_2_3_guard
 
     @property
     def has_slot_1_only_guard(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_1_only_guard", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_1_only_guard", False))
+        return self.defense_profile.has_slot_1_only_guard
 
     @property
     def has_slot_1_only_dr(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_1_only_dr", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_1_only_dr", False))
+        return self.defense_profile.has_slot_1_only_dr
 
     @property
     def has_enemy_conditional_defense(self) -> bool:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "has_enemy_conditional_defense", False
-        ):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_enemy_conditional_defense", False))
+        return self.defense_profile.has_enemy_conditional_defense
 
     @property
     def enemy_conditional_categories(self) -> list[str]:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "enemy_conditional_categories", None
-        ):
-            return list(self.base_form.passive_tags.enemy_conditional_categories)
-        return list(self._parse_defense_mechanics().get("enemy_conditional_categories", []))
+        return list(self.defense_profile.enemy_conditional_categories)
 
     @property
     def enemy_conditional_classes(self) -> list[str]:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "enemy_conditional_classes", None
-        ):
-            return list(self.base_form.passive_tags.enemy_conditional_classes)
-        return list(self._parse_defense_mechanics().get("enemy_conditional_classes", []))
+        return list(self.defense_profile.enemy_conditional_classes)
 
     @property
     def enemy_conditional_dr(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "enemy_conditional_dr", 0) > 0:
-            return self.base_form.passive_tags.enemy_conditional_dr
-        return int(self._parse_defense_mechanics().get("enemy_conditional_dr", 0))
+        return self.defense_profile.enemy_conditional_dr
 
     @property
     def enemy_conditional_guard(self) -> bool:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "enemy_conditional_guard", False
-        ):
-            return True
-        return bool(self._parse_defense_mechanics().get("enemy_conditional_guard", False))
+        return self.defense_profile.enemy_conditional_guard
 
     @property
     def enemy_conditional_dodge(self) -> int:
-        if (
-            self.base_form
-            and getattr(self.base_form.passive_tags, "enemy_conditional_dodge", 0) > 0
-        ):
-            return self.base_form.passive_tags.enemy_conditional_dodge
-        return int(self._parse_defense_mechanics().get("enemy_conditional_dodge", 0))
+        return self.defense_profile.enemy_conditional_dodge
 
     def check_enemy_conditions_match_phase(self, phase: Any) -> bool:
-        """Returns True if this card has no enemy conditions, or if the given phase satisfies them."""
-        if not self.has_enemy_conditional_defense:
+        """Returns True if this card has no enemy conditions, or if the phase satisfies them."""
+        prof = self.defense_profile
+        if not prof.has_enemy_conditional_defense:
             return True
         if not phase:
             return False
@@ -864,8 +1248,8 @@ class DokkanCard:
         if not bosses:
             return False
 
-        req_cats = [c.lower() for c in self.enemy_conditional_categories]
-        req_classes = [c.lower() for c in self.enemy_conditional_classes]
+        req_cats = [c.lower() for c in prof.enemy_conditional_categories]
+        req_classes = [c.lower() for c in prof.enemy_conditional_classes]
 
         for b in bosses:
             b_cats = [c.lower() for c in getattr(b, "categories", [])]
@@ -888,10 +1272,8 @@ class DokkanCard:
         return False
 
     def check_enemy_conditions_match_all_phases(self, boss_stage: Any) -> tuple[bool, list[int]]:
-        """Checks if enemy conditions are satisfied across ALL phases of boss_stage.
-        Returns (all_matched: bool, failing_phase_indices: list[int]).
-        """
-        if not self.has_enemy_conditional_defense:
+        """Checks whether enemy conditions match across all phases of boss_stage."""
+        if not self.defense_profile.has_enemy_conditional_defense:
             return True, []
         if not boss_stage or not getattr(boss_stage, "phases", None):
             return False, []
@@ -906,331 +1288,131 @@ class DokkanCard:
 
     @property
     def has_guard(self) -> bool:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags.has_guard
-        ):
-            return True
-        return bool(self._parse_defense_mechanics()["has_guard"])
+        return self.defense_profile.has_guard
 
     @property
     def has_damage_reduction(self) -> bool:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags.dr_base_percent > 0
-        ):
-            return True
-        return bool(self._parse_defense_mechanics()["max_dr"] > 0)
+        return self.defense_profile.max_dr > 0
 
     @property
     def damage_reduction_percent(self) -> int:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags.dr_base_percent > 0
-        ):
-            return self.base_form.passive_tags.dr_base_percent
-        return int(self._parse_defense_mechanics()["max_dr"])
+        return self.defense_profile.max_dr
 
     @property
     def has_dodge(self) -> bool:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags
-            and self.base_form.passive_tags.dodge_chance_percent > 0
-        ):
-            return True
-        if self._parse_defense_mechanics()["has_dodge"]:
-            return True
-        return parse_dodge_percentage_from_text(self.super_attack or "") > 0
+        return self.defense_profile.has_dodge
 
     @property
     def dodge_chance_percent(self) -> int:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags
-            and self.base_form.passive_tags.dodge_chance_percent > 0
-        ):
-            return self.base_form.passive_tags.dodge_chance_percent
-
-        mech = self._parse_defense_mechanics()
-        mech_dodge = int(mech.get("max_dodge") or 0)
-        if mech_dodge > 0:
-            return mech_dodge
-        sa_text = (self.super_attack or "").lower()
-        if "for 1 turn" in sa_text or "causes ultimate damage" in sa_text:
-            return 0
-        return parse_dodge_percentage_from_text(sa_text)
+        return self.defense_profile.dodge_chance_percent
 
     @property
     def has_stacking_def(self) -> bool:
-        if self.base_form and self.base_form.sa_tags.stacks_def:
-            return True
-        sa = self.super_attack.lower()
-        clean_sa = re.sub(
-            r"(?:greatly|massively)?\s*raises\s+(?:atk\s*(?:and|&)\s*def|def\s*(?:and|&)\s*atk|def|atk)\s+for\s+\d+\s+turns?",
-            "",
-            sa,
-        )
-        return bool(
-            re.search(r"raises\s+(?:atk\s*(?:and|&)\s*)?def", clean_sa)
-            or re.search(r"raises\s+def\s*(?:and|&)\s*atk", clean_sa)
-        )
+        return self.defense_profile.has_stacking_def
 
     @property
     def raises_def_on_sa(self) -> bool:
-        """Indicates whether character raises DEF on Super Attack (temporary 1-turn or permanent stack)."""
-        if self.has_stacking_def:
-            return True
-        if (
-            self.base_form
-            and self.base_form.sa_tags
-            and (self.base_form.sa_tags.stacks_def or self.base_form.sa_tags.raise_def_turns > 0)
-        ):
-            return True
-        sa = (self.super_attack or "").lower()
-        return bool(
-            re.search(r"raises\s+(?:atk\s*(?:and|&)\s*)?def", sa) or re.search(r"raises\s+def", sa)
-        )
+        return self.defense_profile.raises_def_on_sa
 
     @property
     def has_slot_2_3_buff(self) -> bool:
-        """Indicates character receives specific passive bonuses when positioned in 2nd or 3rd slot."""
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_2_3_buff", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_2_3_buff", False))
+        return self.defense_profile.has_slot_2_3_buff
 
     @property
     def has_slot_1_buff(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_1_buff", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_1_buff", False))
+        return self.defense_profile.has_slot_1_buff
 
     @property
     def has_slot_2_buff(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_2_buff", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_2_buff", False))
+        return self.defense_profile.has_slot_2_buff
 
     @property
     def has_slot_3_buff(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_slot_3_buff", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("has_slot_3_buff", False))
+        return self.defense_profile.has_slot_3_buff
 
     @property
     def is_slot_1_or_3_only(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "is_slot_1_or_3_only", False):
-            return True
-        return bool(self._parse_defense_mechanics().get("is_slot_1_or_3_only", False))
+        return self.defense_profile.is_slot_1_or_3_only
 
     @property
     def slot_1_dr_percent(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "slot_1_dr_percent", 0) > 0:
-            return self.base_form.passive_tags.slot_1_dr_percent
-        return int(self._parse_defense_mechanics().get("slot_1_dr", 0))
+        return self.defense_profile.slot_1_dr
 
     @property
     def slot_1_dodge_percent(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "slot_1_dodge_percent", 0) > 0:
-            return self.base_form.passive_tags.slot_1_dodge_percent
-        return int(self._parse_defense_mechanics().get("slot_1_dodge", 0))
+        return self.defense_profile.slot_1_dodge
 
     @property
     def slot_3_dr_percent(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "slot_3_dr_percent", 0) > 0:
-            return self.base_form.passive_tags.slot_3_dr_percent
-        return int(self._parse_defense_mechanics().get("slot_3_dr", 0))
+        return self.defense_profile.slot_3_dr
 
     @property
     def slot_3_dodge_percent(self) -> int:
-        if self.base_form and getattr(self.base_form.passive_tags, "slot_3_dodge_percent", 0) > 0:
-            return self.base_form.passive_tags.slot_3_dodge_percent
-        return int(self._parse_defense_mechanics().get("slot_3_dodge", 0))
+        return self.defense_profile.slot_3_dodge
 
     @property
     def has_stacking_atk(self) -> bool:
-        if self.base_form and self.base_form.sa_tags.stacks_atk:
-            return True
-        sa = self.super_attack.lower()
-        clean_sa = re.sub(
-            r"(?:greatly|massively)?\s*raises\s+(?:atk\s*(?:and|&)\s*def|def\s*(?:and|&)\s*atk|def|atk)\s+for\s+\d+\s+turns?",
-            "",
-            sa,
-        )
-        return bool(
-            re.search(r"raises\s+(?:def\s*(?:and|&)\s*)?atk", clean_sa)
-            or re.search(r"raises\s+atk\s*(?:and|&)\s*def", clean_sa)
-        )
+        return self.defense_profile.has_stacking_atk
 
     @property
     def has_revive(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_revive:
-            return True
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return "revive" in text or "revival" in text
+        return self.defense_profile.has_revive
 
     @property
     def has_standby(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_standby:
-            return True
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return "standby" in text
+        return self.defense_profile.has_standby
 
     @property
     def has_active_skill(self) -> bool:
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return "active skill" in text or "can be activated" in text or "ultimate attack" in text
+        return self.defense_profile.has_active_skill
 
     @property
     def has_domain(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_domain:
-            return True
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return "domain" in text
+        return self.defense_profile.has_domain
 
     @property
     def has_target_taunt(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_taunt:
-            return True
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return (
-            "target of enemy" in text
-            or "directs enemy" in text
-            or "redirects enemy" in text
-            or "taunt" in text
-        )
+        return self.defense_profile.has_target_taunt
 
     @property
     def has_support(self) -> bool:
-        if self.base_form and self.base_form.passive_tags.has_support:
-            return True
-        text = (self.passive_skill or "").lower()
-        return (
-            "allies' ki" in text
-            or "allies' atk" in text
-            or "allies' def" in text
-            or "allies ki" in text
-            or "allies atk" in text
-            or "allies def" in text
-            or "super class allies" in text
-            or "extreme class allies" in text
-            or "category allies" in text
-            or "for all allies" in text
-            or "to all allies" in text
-            or "for allies" in text
-        )
+        return self.defense_profile.has_support
 
     @property
     def has_rainbow_orb_changing(self) -> bool:
-        if self.base_form and getattr(
-            self.base_form.passive_tags, "has_rainbow_orb_changing", False
-        ):
-            return True
-        text = (self.passive_skill or "").lower()
-        return bool(
-            re.search(r"changes?\s+.*to\s+rainbow\s+ki sphere", text)
-            or re.search(r"randomly changes?\s+.*to\s+rainbow", text)
-            or re.search(
-                r"changes?\s+.*ki spheres?\s+(?:of\s+a\s+certain\s+type\s+)?to\s+rainbow", text
-            )
-        )
+        return self.defense_profile.has_rainbow_orb_changing
 
     @property
     def has_orb_changing(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "has_orb_changing", False):
-            return True
-        text = (self.passive_skill or "").lower()
-        return (
-            "changes ki spheres" in text
-            or "changes spheres" in text
-            or "orb changing" in text
-            or "rainbow ki sphere" in text
-        )
+        return self.defense_profile.has_orb_changing
 
     @property
     def has_orb_conditional_defense(self) -> bool:
-        if (
-            not (self.passive_skill or "").strip()
-            and self.base_form
-            and self.base_form.passive_tags
-        ):
-            t = self.base_form.passive_tags
-            return bool(
-                t.has_orb_conditional_dr
-                or t.has_orb_conditional_dodge
-                or t.has_orb_conditional_guard
-            )
-        return bool(self._parse_defense_mechanics().get("has_orb_conditional_defense", False))
+        return self.defense_profile.has_orb_conditional_defense
 
     @property
     def is_extreme(self) -> bool:
-        return getattr(self, "element", 0) >= 20
+        return self.element >= 20
 
     @property
     def is_super(self) -> bool:
-        return 10 <= getattr(self, "element", 0) < 20
-
-    def calculate_team_conditional_defense(self, team: list[Any] | None) -> dict[str, Any]:
-        """Calculates dynamic DR, Guard, and Dodge activated by team composition."""
-        from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
-
-        return calculate_team_conditional_defense(self, team)
+        return 10 <= self.element < 20
 
     @property
     def is_orb_hungry(self) -> bool:
-        if self.base_form and getattr(self.base_form.passive_tags, "is_orb_hungry", False):
-            return True
-        return self.has_orb_conditional_defense
+        return self.defense_profile.is_orb_hungry
 
     @property
     def has_additionals_or_crit(self) -> bool:
-        text = f"{self.passive_skill} {self.super_attack}".lower()
-        return (
-            "additional super attack" in text
-            or "launches an additional" in text
-            or "critical hit" in text
-            or "effective against all types" in text
-        )
-
-    @property
-    def is_slot1_tank(self) -> bool:
-        from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-        return DokkanConstraintSolver.is_slot1_viable(self)
+        return self.defense_profile.has_additionals_or_crit
 
     @property
     def has_aoe(self) -> bool:
-        if self.base_form and self.base_form.sa_tags and self.base_form.sa_tags.is_aoe:
-            return True
-        text = f"{self.super_attack} {self.passive_skill}".lower()
-        aoe_pattern = r"(?:causes\s+(?:mass|destructive|colossal|mega-colossal|extreme|supreme)\s+damage\s+to\s+all\s+enemies|attacks\s+all\s+enemies|damage\s+to\s+all\s+enemies)"
-        return bool(re.search(aoe_pattern, text))
+        return self.defense_profile.has_aoe
 
     @property
     def lowers_enemy_atk(self) -> bool:
-        text = f"{self.super_attack} {self.passive_skill}".lower()
-        debuff_pattern = r"(?:greatly\s+lowers?\s+atk|massively\s+lowers?\s+atk|lowers?\s+atk|reduces?\s+enemy(?:'s)?\s+atk)"
-        return bool(re.search(debuff_pattern, text))
-
-    def get_tactical_form_timeline(self) -> list[dict[str, str]]:
-        from dokkan_eza_link_farmer.ai.card_heuristics import get_tactical_form_timeline
-
-        return get_tactical_form_timeline(self)
-
-    def evaluate_kit_power(self) -> tuple[float, dict[str, Any]]:
-        from dokkan_eza_link_farmer.ai.card_heuristics import evaluate_kit_power
-
-        return evaluate_kit_power(self)
-
-    def is_covered_by_leader(self, leader: DokkanCard) -> tuple[bool, float, str]:
-        from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader
-
-        return is_covered_by_leader(self, leader)
+        return self.defense_profile.lowers_enemy_atk
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1277,10 +1459,7 @@ class DokkanCard:
             return data
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for DokkanCard.from_dict, got {type(data)}")
-        cid_val = data.get("id")
-        if cid_val is None:
-            cid_val = data.get("card_id", 0)
-        cid = _safe_int(cid_val, 0)
+        cid = _safe_int(data.get("id"), 0)
         leader_spec_data = data.get("leader_spec")
         leader_spec = LeaderSkillSpec.from_dict(leader_spec_data) if leader_spec_data else None
 
@@ -1304,7 +1483,7 @@ class DokkanCard:
         return cls(
             id=cid,
             name=_safe_str(data.get("name"), "Unknown") or "Unknown",
-            subname=_safe_str(data.get("subname") or data.get("title"), ""),
+            subname=_safe_str(data.get("subname"), ""),
             rarity=_safe_int(data.get("rarity"), 4),
             element=_safe_int(data.get("element"), 0),
             element_name=_safe_str(data.get("element_name"), ""),
@@ -1321,17 +1500,8 @@ class DokkanCard:
             has_eza=_safe_bool(data.get("has_eza"), False),
             is_eza=_safe_bool(data.get("is_eza"), False),
             is_seza=_safe_bool(data.get("is_seza"), False),
-            is_rainbow=_safe_bool(
-                data.get("is_rainbow")
-                if data.get("is_rainbow") is not None
-                else data.get("rainbow"),
-                False,
-            ),
-            potential_percent=snap_potential_percentage(
-                data.get("potential_percent")
-                if data.get("potential_percent") is not None
-                else data.get("potential_percentage")
-            ),
+            is_rainbow=_safe_bool(data.get("is_rainbow"), False),
+            potential_percent=snap_potential_percentage(data.get("potential_percent")),
             swipe_page=_safe_int(data.get("swipe_page"), 0),
             grid_slot=_safe_int(data.get("grid_slot"), 0),
             is_tank_override=is_tank_override,
@@ -1377,6 +1547,51 @@ class DokkanCard:
 
 
 @dataclass
+class RotationPair:
+    """A pair of cards locked together in main rotation."""
+
+    slot1: DokkanCard
+    slot2: DokkanCard
+    shared_links: list[str]
+    shared_ki_links: list[str]
+    synergy_score: float
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serializes RotationPair into a dictionary for JSON persistence."""
+        return {
+            "slot1": self.slot1.to_dict(),
+            "slot2": self.slot2.to_dict(),
+            "shared_links": list(self.shared_links),
+            "shared_ki_links": list(self.shared_ki_links),
+            "synergy_score": self.synergy_score,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | Any) -> RotationPair:
+        if isinstance(data, RotationPair):
+            return data
+        if not isinstance(data, dict):
+            raise TypeError(f"Expected dict for RotationPair.from_dict, got {type(data)}")
+
+        slot1_raw = data["slot1"]
+        slot2_raw = data["slot2"]
+        slot1 = slot1_raw if isinstance(slot1_raw, DokkanCard) else DokkanCard.from_dict(slot1_raw)
+        slot2 = slot2_raw if isinstance(slot2_raw, DokkanCard) else DokkanCard.from_dict(slot2_raw)
+
+        shared_links = list(data.get("shared_links") or [])
+        shared_ki_links = list(data.get("shared_ki_links") or [])
+        score = _safe_float(data.get("synergy_score"), 0.0)
+
+        return cls(
+            slot1=slot1,
+            slot2=slot2,
+            shared_links=shared_links,
+            shared_ki_links=shared_ki_links,
+            synergy_score=score,
+        )
+
+
+@dataclass
 class TeamRecommendation:
     """Complete team build suggestion with tactical instructions."""
 
@@ -1408,9 +1623,11 @@ class TeamRecommendation:
             "ai_reasoning": self.ai_reasoning,
             "target_missions": self.target_missions,
             "mission_summary": self.mission_summary,
-            "boss_stage": self.boss_stage.to_dict()
-            if hasattr(self.boss_stage, "to_dict")
-            else self.boss_stage,
+            "boss_stage": (
+                self.boss_stage.to_dict()
+                if hasattr(self.boss_stage, "to_dict")
+                else self.boss_stage
+            ),
         }
 
     @classmethod
@@ -1442,6 +1659,7 @@ __all__ = [
     "CANONICAL_POTENTIAL_PERCENTAGES",
     "TYPE_NAMES",
     "CardForm",
+    "DefenseProfile",
     "DokkanCard",
     "LeaderSkillSpec",
     "PassiveTags",
@@ -1449,6 +1667,11 @@ __all__ = [
     "SATags",
     "TeamConditionalBuff",
     "TeamRecommendation",
+    "build_defense_profile",
+    "leader_spec_from_parsed",
     "parse_dodge_percentage_from_text",
+    "passive_tags_from_snapshot",
+    "sa_tags_from_parsed",
     "snap_potential_percentage",
+    "team_buffs_from_parsed",
 ]

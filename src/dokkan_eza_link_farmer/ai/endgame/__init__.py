@@ -4,7 +4,7 @@ Provides:
 - EndgameRunner: Autonomous state machine for Red Zone / Blue Zone challenge events.
 - CombatTelemetryTracker & CombatRingBuffer: Pre-KO FIFO frame telemetry and action observation.
 - Culprit attribution: Slot 7 immunity, direct attribution, and vulnerability sharing.
-- EpisodicMemory & EpisodicMemoryManager: Persistent post-defeat decision tree and tactical retry memory.
+- EpisodicMemory: Persistent post-defeat decision tree and tactical retry memory.
 """
 
 from __future__ import annotations
@@ -19,13 +19,11 @@ from dokkan_eza_link_farmer.ai.endgame.runner import (
     apply_team_in_game,
 )
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
-    DEFAULT_MEMORY_CACHE_PATH,
     CombatFrame,
     CombatRingBuffer,
     CombatTelemetryTracker,
     CulpritAttribution,
     EpisodicMemory,
-    EpisodicMemoryManager,
     FailureReport,
     PostDefeatDecision,
     TurnSnapshot,
@@ -36,7 +34,6 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
 )
 
 __all__ = [
-    "DEFAULT_MEMORY_CACHE_PATH",
     "BattleSimulatorFn",
     "CombatFrame",
     "CombatRingBuffer",
@@ -47,7 +44,6 @@ __all__ = [
     "EndgameRunnerState",
     "EndgameStageOutcome",
     "EpisodicMemory",
-    "EpisodicMemoryManager",
     "FailureReport",
     "PostDefeatDecision",
     "TurnSnapshot",

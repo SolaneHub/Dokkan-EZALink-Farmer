@@ -8,12 +8,25 @@ from __future__ import annotations
 
 import copy
 import itertools
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
+from dokkan_eza_link_farmer.ai.card_heuristics import (
+    evaluate_kit_power,
+    is_covered_by_leader,
+    is_slot1_viable,
+    resolve_phase_timed_defenses,
+)
+from dokkan_eza_link_farmer.ai.card_models import RotationPair
+from dokkan_eza_link_farmer.ai.damage_engine import (
+    calculate_damage_taken,
+)
+from dokkan_eza_link_farmer.ai.damage_engine import (
+    check_type_matchup as _engine_check_type_matchup,
+)
+from dokkan_eza_link_farmer.ai.passive_parser import get_defense_profile
 from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 
 KI_LINKS = {
@@ -38,59 +51,6 @@ TOP_TIER_STAT_LINKS = {
     "Majin",
     "Power Bestowed by God",
 }
-
-
-@dataclass
-class RotationPair:
-    """A pair of cards locked together in main rotation."""
-
-    slot1: DokkanCard
-    slot2: DokkanCard
-    shared_links: list[str]
-    shared_ki_links: list[str]
-    synergy_score: float
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serializes RotationPair into a dictionary for JSON persistence."""
-        return {
-            "slot1": self.slot1.to_dict(),
-            "slot2": self.slot2.to_dict(),
-            "shared_links": list(self.shared_links),
-            "shared_ki_links": list(self.shared_ki_links),
-            "synergy_score": self.synergy_score,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any] | Any) -> RotationPair:
-        if isinstance(data, RotationPair):
-            return data
-        if not isinstance(data, dict):
-            raise TypeError(f"Expected dict for RotationPair.from_dict, got {type(data)}")
-        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-
-        slot1_raw = data["slot1"]
-        slot2_raw = data["slot2"]
-        slot1 = slot1_raw if isinstance(slot1_raw, DokkanCard) else DokkanCard.from_dict(slot1_raw)
-        slot2 = slot2_raw if isinstance(slot2_raw, DokkanCard) else DokkanCard.from_dict(slot2_raw)
-
-        shared_links = list(data.get("shared_links") or [])
-        shared_ki_links = list(data.get("shared_ki_links") or [])
-        raw_score = data.get("synergy_score")
-        if raw_score is not None:
-            try:
-                score = float(raw_score)
-            except (ValueError, TypeError):
-                score = 0.0
-        else:
-            score = 0.0
-
-        return cls(
-            slot1=slot1,
-            slot2=slot2,
-            shared_links=shared_links,
-            shared_ki_links=shared_ki_links,
-            synergy_score=score,
-        )
 
 
 def calculate_link_synergy(
@@ -125,7 +85,7 @@ def calculate_link_synergy(
             score += 2.0
 
     # Bonus if at least one card in the pair is a verified Slot 1 defensive tank
-    if card_a.is_slot1_tank or card_b.is_slot1_tank:
+    if is_slot1_viable(card_a) or is_slot1_viable(card_b):
         score += 2.5
 
     return score, shared, shared_ki
@@ -135,8 +95,6 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
     """Evaluates defensive priority for Slot 1 anchor: Permanent Guard > Permanent DR > Taunt/Revive > Infinite DEF Stack.
     Strictly penalizes units that rely on on-hit defense (receiving attacks first) or once-only DR.
     """
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
     priority = 0.0
     cancels_dodge = False
     is_long_event = False
@@ -145,22 +103,18 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
         cancels_dodge = any(getattr(p, "cancels_dodge", False) for p in phases)
         is_long_event = len(phases) >= 3 or getattr(boss_stage, "is_multi_battle", False)
 
-    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
-    pre_hit_guard = def_mech.get("pre_hit_guard", False)
-    pre_hit_dr = def_mech.get("pre_hit_dr", 0)
-    has_on_hit_guard = def_mech.get("has_on_hit_guard", False)
-    has_on_hit_dr = def_mech.get("has_on_hit_dr", False)
-    is_once_only_dr = def_mech.get("is_once_only_dr", False)
+    prof = get_defense_profile(card)
+    pre_hit_guard = prof.pre_hit_guard
+    pre_hit_dr = prof.pre_hit_dr
+    has_on_hit_guard = prof.has_on_hit_guard
+    has_on_hit_dr = prof.has_on_hit_dr
+    is_once_only_dr = prof.is_once_only_dr
 
-    has_guard = getattr(card, "has_guard", False)
-    guard_limit = getattr(card, "guard_turns_limit", None)
+    has_guard = prof.has_guard
+    guard_limit = prof.guard_turns_limit
 
     # 1. Guard Priority: only genuine pre-hit guard gets top priority
-    if (
-        getattr(card, "is_guard_permanent", False)
-        and getattr(card, "is_guard_unconditional", False)
-        and pre_hit_guard
-    ):
+    if prof.is_guard_permanent and prof.is_guard_unconditional and pre_hit_guard:
         priority += 50.0
     elif has_guard and not has_on_hit_guard:
         if is_long_event and guard_limit and guard_limit <= 6:
@@ -169,17 +123,15 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
             priority += 20.0
 
     # 2. Damage Reduction: only genuine pre-hit persistent DR gets full priority
-    perm_dr = (
-        pre_hit_dr if pre_hit_dr > 0 else getattr(card, "permanent_damage_reduction_percent", 0)
-    )
+    perm_dr = pre_hit_dr if pre_hit_dr > 0 else prof.permanent_dr
     if is_once_only_dr or has_on_hit_dr:
         perm_dr = pre_hit_dr
 
-    if perm_dr > 0 and not getattr(card, "has_pre_attack_only_dr", False):
+    if perm_dr > 0 and not prof.has_pre_attack_only_dr:
         priority += float(perm_dr) * 1.0
 
-    dr_limit = getattr(card, "dr_turns_limit", None)
-    dr_percent = getattr(card, "damage_reduction_percent", 0)
+    dr_limit = prof.dr_turns_limit
+    dr_percent = prof.max_dr
     if dr_limit and dr_limit <= 6 and is_long_event:
         priority += 2.0
     elif dr_limit and dr_limit <= 3:
@@ -187,50 +139,47 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
     elif dr_percent >= 40 and not perm_dr and not has_on_hit_dr and not is_once_only_dr:
         priority += 15.0
 
-    if getattr(card, "has_target_taunt", False):
+    if prof.has_target_taunt:
         priority += 35.0
-    if getattr(card, "has_revive", False):
+    if prof.has_revive:
         priority += 30.0
 
-    if getattr(card, "has_stacking_def", False):
+    if prof.has_stacking_def:
         priority += 10.0 if getattr(boss_stage, "is_multi_battle", False) else 20.0
 
     if not cancels_dodge:
-        dodge = getattr(card, "dodge_chance_percent", 0)
+        dodge = prof.dodge_chance_percent
         if dodge >= 70:
             priority += 15.0
         elif dodge >= 50:
             priority += 10.0
 
-    is_s1 = DokkanConstraintSolver.is_slot1_viable(card, boss_stage)
+    is_s1 = is_slot1_viable(card, boss_stage)
     if is_s1:
         priority += 25.0
     # Severe penalty for units whose defense is on-hit, once-only, or missing required enemy categories:
     # They MUST NOT take Slot 1 over true tanks or safer slot 1 units
-    elif getattr(card, "has_enemy_conditional_defense", False):
+    elif prof.has_enemy_conditional_defense:
         if boss_stage:
             all_match, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
-            if not all_match:
-                priority -= 60.0
-            else:
-                priority -= 20.0
+            priority -= 60.0 if not all_match else 20.0
         else:
             priority -= 40.0
     elif (
-        getattr(card, "has_on_hit_defense", False)
+        prof.has_on_hit_defense
         or has_on_hit_guard
         or has_on_hit_dr
         or is_once_only_dr
-        or getattr(card, "has_slot_2_3_guard", False)
-        or getattr(card, "has_orb_conditional_defense", False)
-        or getattr(card, "has_pre_attack_only_dr", False)
+        or prof.has_slot_2_3_guard
+        or prof.has_orb_conditional_defense
+        or prof.has_pre_attack_only_dr
     ):
         priority -= 45.0
     else:
         priority -= 20.0
 
     # Strict lock: Cards with guard/DR limited to slot 2/3 must never be placed in Slot 1
-    if getattr(card, "id", None) in SLOT_2_3_LOCKED_IDS:
+    if card.id in SLOT_2_3_LOCKED_IDS:
         priority -= 90.0
 
     return priority
@@ -238,57 +187,42 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
 
 def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> float:
     """Assigns rotation anchor fitness bonus: Heavily rewards god-tier permanent tanks in Slot 1."""
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-    if getattr(card, "id", None) in SLOT_2_3_LOCKED_IDS:
+    if card.id in SLOT_2_3_LOCKED_IDS:
         return 0.0
 
-    if getattr(card, "has_pre_attack_only_dr", False):
+    prof = get_defense_profile(card)
+    if prof.has_pre_attack_only_dr:
         return 0.0
 
-    if not DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+    if not is_slot1_viable(card, boss_stage):
         return 0.0
 
-    if getattr(card, "has_enemy_conditional_defense", False):
+    if prof.has_enemy_conditional_defense:
         if not boss_stage:
             return 0.0
         all_match, _ = card.check_enemy_conditions_match_all_phases(boss_stage)
         if not all_match:
             return 0.0
 
-    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
-    if def_mech.get("has_on_hit_defense", False) or getattr(card, "has_on_hit_defense", False):
-        # Only disqualify if unit lacks pre-hit guard or high pre-hit DR (>= 40%) or high dodge
-        has_solid_guard = (
-            getattr(card, "is_guard_permanent", False)
-            or getattr(card, "has_guard", False)
-            or def_mech.get("pre_hit_guard", False)
-        )
-        has_high_dr = (
-            def_mech.get("pre_hit_dr", 0) >= 40
-            or getattr(card, "slot_1_dr_percent", 0) >= 40
-            or def_mech.get("slot_1_dr", 0) >= 40
-        )
-        has_high_dodge = (
-            def_mech.get("base_dodge", 0) >= 50
-            or getattr(card, "slot_1_dodge_percent", 0) >= 40
-            or def_mech.get("slot_1_dodge", 0) >= 40
-        )
+    if prof.has_on_hit_defense:
+        has_solid_guard = prof.is_guard_permanent or prof.has_guard or prof.pre_hit_guard
+        has_high_dr = prof.pre_hit_dr >= 40 or prof.slot_1_dr >= 40
+        has_high_dodge = prof.base_dodge >= 50 or prof.slot_1_dodge >= 40
         if not (has_solid_guard and (has_high_dr or has_high_dodge)):
             return 0.0
 
     bonus = 0.0
     if (
-        getattr(card, "is_guard_permanent", False)
-        and (getattr(card, "is_guard_unconditional", False) or getattr(card, "has_guard", False))
-        and (def_mech.get("pre_hit_guard", False) or getattr(card, "has_guard", False))
+        prof.is_guard_permanent
+        and (prof.is_guard_unconditional or prof.has_guard)
+        and (prof.pre_hit_guard or prof.has_guard)
     ):
         bonus += 10.0
-    if def_mech.get("pre_hit_dr", 0) >= 40 or getattr(card, "slot_1_dr_percent", 0) >= 40:
+    if prof.pre_hit_dr >= 40 or prof.slot_1_dr >= 40:
         bonus += 8.0
-    if getattr(card, "has_target_taunt", False) or getattr(card, "has_revive", False):
+    if prof.has_target_taunt or prof.has_revive:
         bonus += 6.0
-    if getattr(card, "has_slot_1_buff", False):
+    if prof.has_slot_1_buff:
         bonus += 12.0
     bonus += 6.0
     return bonus
@@ -315,20 +249,21 @@ def _has_lethal_normal_risk(card: DokkanCard, boss_stage: Any) -> bool:
     if max_stage_sa < 1_800_000:
         return False
 
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-    def_mech = card.parse_defense_mechanics() if hasattr(card, "parse_defense_mechanics") else {}
-    has_on_hit = bool(
-        getattr(card, "has_on_hit_defense", False) or def_mech.get("has_on_hit_guard")
+    from dokkan_eza_link_farmer.ai.solver_scoring import (
+        estimate_sot_defense,
+        get_phase_matchup_and_class,
     )
-    base_dr = 0 if has_on_hit else int(def_mech.get("pre_hit_dr", 0))
-    base_guard = False if has_on_hit else bool(def_mech.get("pre_hit_guard", False))
-    if not (card.passive_skill or "").strip() and not has_on_hit:
-        base_dr = max(base_dr, int(getattr(card, "damage_reduction_percent", 0)))
-        base_guard = bool(getattr(card, "has_guard", False))
 
-    has_enemy_cond = bool(getattr(card, "has_enemy_conditional_defense", False))
-    est_sot_def = DokkanConstraintSolver.estimate_sot_defense(card, def_mech=def_mech)
+    prof = get_defense_profile(card)
+    has_on_hit = prof.has_on_hit_defense or prof.has_on_hit_guard
+    base_dr = 0 if has_on_hit else prof.pre_hit_dr
+    base_guard = False if has_on_hit else prof.pre_hit_guard
+    if not (card.passive_skill or "").strip() and not has_on_hit:
+        base_dr = max(base_dr, prof.max_dr)
+        base_guard = prof.has_guard
+
+    has_enemy_cond = prof.has_enemy_conditional_defense
+    est_sot_def = estimate_sot_defense(card, prof=prof)
     num_phases = len(phases)
 
     for p_idx, phase in enumerate(phases):
@@ -336,25 +271,21 @@ def _has_lethal_normal_risk(card: DokkanCard, boss_stage: Any) -> bool:
         p_norm_atk = getattr(phase, "atk", 0) or int(p_sa / 3)
         if p_norm_atk <= 0:
             continue
-        p_dr, p_guard, p_dodge = DokkanConstraintSolver.resolve_phase_timed_defenses(
+        p_dr, p_guard, p_dodge = resolve_phase_timed_defenses(
             card=card,
-            def_mech=def_mech,
+            def_mech_or_profile=prof,
             phase=phase,
             p_idx=p_idx,
             num_phases=num_phases,
             base_dr=base_dr,
             base_guard=base_guard,
-            base_dodge=getattr(card, "dodge_chance_percent", 0),
+            base_dodge=prof.dodge_chance_percent,
             has_enemy_cond=has_enemy_cond,
         )
-        if p_guard or getattr(card, "has_slot_2_3_guard", False) or p_dr > 55 or p_dodge >= 70:
+        if p_guard or prof.has_slot_2_3_guard or p_dr > 55 or p_dodge >= 70:
             continue
-        p_matchup, p_s_vs_e = DokkanConstraintSolver.get_phase_matchup_and_class(
-            getattr(card, "element", 0),
-            getattr(card, "card_class", ""),
-            phase,
-        )
-        sim_normal = DokkanConstraintSolver.calculate_damage_taken(
+        p_matchup, p_s_vs_e = get_phase_matchup_and_class(card.element, card.card_class, phase)
+        sim_normal = calculate_damage_taken(
             enemy_atk=p_norm_atk,
             type_matchup=p_matchup,
             has_passive_guard=False,
@@ -370,9 +301,7 @@ def _has_lethal_normal_risk(card: DokkanCard, boss_stage: Any) -> bool:
 
 def _is_coercion_safe(card: DokkanCard, boss_stage: Any = None) -> bool:
     """Return True if a unit retains high pre-attack survivability when Slot-Locked."""
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-    if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+    if is_slot1_viable(card, boss_stage):
         return True
 
     phases = getattr(boss_stage, "phases", []) if boss_stage else []
@@ -490,11 +419,8 @@ def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = No
     elif perm_dr >= 50:
         weight += 10.0 if max_boss_sa >= 1_800_000 else 6.0
 
-    if boss_stage is not None:
-        from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-        if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
-            weight += 8.0
+    if boss_stage is not None and is_slot1_viable(card, boss_stage):
+        weight += 8.0
 
     # 4. Slot 2 specific passive bonus
     if getattr(card, "has_slot_2_3_guard", False):
@@ -507,15 +433,13 @@ def calculate_slot2_partner_weight(card: DokkanCard | None, boss_stage: Any = No
         weight += 12.0
 
     # 6. Kit power / damage output in Slot 2
-    kit_power, _ = card.evaluate_kit_power() if hasattr(card, "evaluate_kit_power") else (0.0, None)
+    kit_power, _ = evaluate_kit_power(card)
     weight += min(kit_power * 0.15, 22.0)
 
     # 7. Coercion (Slot Lock) survivability in Slot 2:
     # Under locks_slots, Slot 2 units can be randomly dragged into Slot 1 before attacking.
     if _has_coercion_lock(boss_stage):
-        from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
-        if DokkanConstraintSolver.is_slot1_viable(card, boss_stage):
+        if is_slot1_viable(card, boss_stage):
             weight += 14.0
         elif _is_coercion_safe(card, boss_stage):
             weight += 6.0
@@ -534,17 +458,15 @@ def evaluate_rotation_pair(
     a_def_priority = calculate_slot1_def_priority(card_a, boss_stage=boss_stage)
     b_def_priority = calculate_slot1_def_priority(card_b, boss_stage=boss_stage)
 
-    kit_a, _ = card_a.evaluate_kit_power() if hasattr(card_a, "evaluate_kit_power") else (0.0, None)
-    kit_b, _ = card_b.evaluate_kit_power() if hasattr(card_b, "evaluate_kit_power") else (0.0, None)
-
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+    kit_a, _ = evaluate_kit_power(card_a)
+    kit_b, _ = evaluate_kit_power(card_b)
 
     # Check SLOT_2_3_LOCKED_IDS: Cards in this set must NEVER be in Slot 1
     a_locked = getattr(card_a, "id", None) in SLOT_2_3_LOCKED_IDS
     b_locked = getattr(card_b, "id", None) in SLOT_2_3_LOCKED_IDS
 
-    a_s1_viable = DokkanConstraintSolver.is_slot1_viable(card_a, boss_stage)
-    b_s1_viable = DokkanConstraintSolver.is_slot1_viable(card_b, boss_stage)
+    a_s1_viable = is_slot1_viable(card_a, boss_stage)
+    b_s1_viable = is_slot1_viable(card_b, boss_stage)
 
     if a_locked and not b_locked:
         slot1, slot2 = card_b, card_a
@@ -570,11 +492,9 @@ def evaluate_rotation_pair(
 
     # Symbiotic Tank + Slot 2 Specialist Bonus:
     # True Slot 1 Tank shields pre-attack hits, while Slot 2 attacks first, raises DEF/stacks, and safely absorbs hits
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-
     if (
         shared
-        and DokkanConstraintSolver.is_slot1_viable(slot1, boss_stage)
+        and is_slot1_viable(slot1, boss_stage)
         and (
             getattr(slot2, "has_stacking_def", False)
             or getattr(slot2, "has_on_hit_defense", False)
@@ -595,7 +515,7 @@ def evaluate_rotation_pair(
 
 def calculate_leader_boost_coverage(card: DokkanCard, leader: DokkanCard) -> float:
     """Calculates leader skill boost percentage for a card, supporting category name fallback."""
-    is_cov, boost, _ = card.is_covered_by_leader(leader)
+    is_cov, boost, _ = is_covered_by_leader(card, leader)
     if (
         (not is_cov or boost < 170.0)
         and not card.category_ids
@@ -622,11 +542,10 @@ def optimize_rotations_for_team(
     best_rot_b: RotationPair | None = None
     best_floaters: list[DokkanCard] = []
 
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+    from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
 
-    solver = DokkanConstraintSolver()
     locks_slots_any = _has_coercion_lock(boss_stage)
-    s1_map = {id(c): solver.is_slot1_viable(c, boss_stage) for c in cards}
+    s1_map = {id(c): is_slot1_viable(c, boss_stage) for c in cards}
     fragile_normal_map = {id(c): _has_lethal_normal_risk(c, boss_stage) for c in cards}
     coercion_safe_map = (
         {id(c): _is_coercion_safe(c, boss_stage) for c in cards} if locks_slots_any else {}
@@ -642,11 +561,10 @@ def optimize_rotations_for_team(
         for c in cards:
             if (
                 has_valid_lead
-                and hasattr(c, "is_covered_by_leader")
                 and getattr(c, "category_ids", None)
-                and c.is_covered_by_leader(leader_card)[1] >= 150.0
+                and is_covered_by_leader(c, leader_card)[1] >= 150.0
             ):
-                ev_score_map[id(c)] = solver.evaluate_card(c, leader_card, boss_stage).score
+                ev_score_map[id(c)] = evaluate_card(c, leader_card, boss_stage).score
     team_s1_count = sum(1 for c in cards if s1_map[id(c)])
 
     n = len(cards)
@@ -889,7 +807,7 @@ def select_best_friend_leader(
         score = 0.0
         covered_count = 0
         for c in cards:
-            is_cov, boost, _ = c.is_covered_by_leader(cand)
+            is_cov, boost, _ = is_covered_by_leader(c, cand)
             # Fallback: if category_ids is not populated on card, check if card.categories matches cand's main categories
             if (
                 (not is_cov or boost < 170.0)
@@ -907,9 +825,9 @@ def select_best_friend_leader(
         if covered_count < 5:
             continue
 
-        kit, _ = cand.evaluate_kit_power() if hasattr(cand, "evaluate_kit_power") else (0.0, None)
+        kit, _ = evaluate_kit_power(cand)
         score += kit * 0.2
-        if getattr(cand, "is_slot1_tank", False):
+        if is_slot1_viable(cand):
             score += 15.0
         if getattr(cand, "permanent_damage_reduction_percent", 0) >= 40:
             score += 20.0
@@ -983,7 +901,7 @@ def rate_leader_for_batch(card: DokkanCard, batch: Any) -> float:
     ):
         score += 6.0
 
-    kit_power, _ = card.evaluate_kit_power() if hasattr(card, "evaluate_kit_power") else (0.0, None)
+    kit_power, _ = evaluate_kit_power(card)
     score += kit_power * 0.1
 
     return score
@@ -991,7 +909,7 @@ def rate_leader_for_batch(card: DokkanCard, batch: Any) -> float:
 
 def rate_sub_unit(card: DokkanCard, leader: DokkanCard) -> float:
     """Rates an individual sub unit according to the 3-level Dokkan Battle priority hierarchy."""
-    is_covered, lead_pct, _ = card.is_covered_by_leader(leader)
+    is_covered, lead_pct, _ = is_covered_by_leader(card, leader)
     if not is_covered:
         return -100.0
 
@@ -1006,7 +924,7 @@ def rate_sub_unit(card: DokkanCard, leader: DokkanCard) -> float:
     else:
         lead_score = 5.0
 
-    kit_score, _ = card.evaluate_kit_power() if hasattr(card, "evaluate_kit_power") else (0.0, None)
+    kit_score, _ = evaluate_kit_power(card)
 
     name_card = (getattr(card, "name", "") or "").strip().lower()
     name_lead = (getattr(leader, "name", "") or "").strip().lower()
@@ -1030,17 +948,12 @@ def check_type_matchup(attacker_element: int, defender_element: int) -> int:
 
     Returns +1 for Type Advantage, -1 for Type Disadvantage, 0 for Neutral.
     """
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+    return _engine_check_type_matchup(attacker_element, defender_element)
 
-    return DokkanConstraintSolver.check_type_matchup(attacker_element, defender_element)
-
-
-RotationOptimizer = optimize_rotations_for_team
 
 __all__ = [
     "KI_LINKS",
     "TOP_TIER_STAT_LINKS",
-    "RotationOptimizer",
     "RotationPair",
     "calculate_leader_boost_coverage",
     "calculate_link_synergy",
