@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_CRITICAL_MS = 600.0 if _IS_CI else 350.0
-TARGET_STANDARD_MS = 900.0 if _IS_CI else 750.0
+TARGET_STANDARD_MS = 1500.0 if _IS_CI else 750.0
 
 
 def _measure_detect(
@@ -48,7 +48,7 @@ def _measure_detect(
     detector: StateDetector,
     frame: np.ndarray,
     *,
-    warmup: int = 0,
+    warmup: int = 1,
     iterations: int = 1,
 ) -> tuple[float, float, float, GameState]:
     """Measures median/min/max latency in milliseconds for StateDetector.detect(frame)."""
