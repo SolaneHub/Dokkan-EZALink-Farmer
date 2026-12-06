@@ -8,7 +8,13 @@ import cv2
 import numpy as np
 import pytest
 from tests.harness.fake_adb import FakeADBClient
-from tests.harness.fake_vision_frames import paste_template_on_canvas
+from tests.harness.fake_clock import VirtualClock
+from tests.harness.fake_vision_frames import (
+    create_synthetic_difficulty_frame,
+    create_synthetic_team_confirm_frame,
+    paste_template_on_canvas,
+)
+from tests.harness.scenario_runner import FakeVision
 
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
@@ -169,7 +175,7 @@ class TestFarmingBoostAndFriendReset:
         fake_adb = FakeADBClient()
         vision = Vision()
         config = {
-            "bot": {"loop_delay": 0.05, "tap_delay": 0.01},
+            "bot": {"loop_delay": 0.0, "tap_delay": 0.0},
             "farming": {"friend_selection_mode": "reset_on_confirm", "stamina_refill_mode": "none"},
         }
 
@@ -181,28 +187,28 @@ class TestFarmingBoostAndFriendReset:
             use_boost=True,
         )
 
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        meta = {
-            "screen_width": 1080,
-            "screen_height": 2400,
-            "start_button": (840, 2065),
-            "friend_refresh_button": (915, 1405),
-            "boost_off": (700, 1860),
-        }
+        screen = create_synthetic_team_confirm_frame(vision=vision)
+        paste_template_on_canvas(screen, "button_friend_refresh", 915, 1405, vision=vision)
+        paste_template_on_canvas(screen, "button_boost_off", 700, 1860, vision=vision)
+        fake_adb.set_current_frame(screen)
+        fake_adb.add_transition(
+            int(1080 * 0.75),
+            int(2400 * 0.88),
+            radius=80,
+            callback=lambda _x, _y: task.stop(),
+        )
 
-        with (
-            patch.object(task, "handle_boost_toggle") as mock_boost,
-            patch.object(task, "handle_team_confirm_friend_reset") as mock_reset,
-            patch.object(task, "tap_start_team") as mock_start,
-        ):
-            # Emulate step 4 in stage_farm loop
-            task.handle_boost_toggle(screen, 1080, 2400, meta)
-            task.handle_team_confirm_friend_reset(1080, 2400, meta, screen=screen)
-            task.tap_start_team(1080, 2400, meta)
+        with VirtualClock():
+            task.run()
 
-            mock_boost.assert_called_once()
-            mock_reset.assert_called_once()
-            mock_start.assert_called_once()
+        assert len(fake_adb.tap_history) == 3
+        boost_tap, refresh_tap, start_tap = fake_adb.tap_history
+        assert abs(boost_tap["x"] - 700) <= 20
+        assert abs(boost_tap["y"] - 1860) <= 20
+        assert abs(refresh_tap["x"] - 915) <= 20
+        assert abs(refresh_tap["y"] - 1405) <= 20
+        assert abs(start_tap["x"] - int(1080 * 0.75)) <= 20
+        assert abs(start_tap["y"] - int(2400 * 0.88)) <= 20
 
     def test_boost_depletion_modal_auto_switches_boost_off(self) -> None:
         fake_adb = FakeADBClient()
@@ -212,14 +218,19 @@ class TestFarmingBoostAndFriendReset:
         task.use_boost = True
 
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        meta = {"boost_off": (700, 1860)}
+        paste_template_on_canvas(screen, "button_boost_off", 700, 1860, vision=vision)
+        alert_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(alert_screen, "button_ok", 540, 1200, vision=vision)
+        fake_adb.set_current_frame(screen)
+        fake_adb.add_transition(700, 1860, radius=40, next_frame=alert_screen)
 
         # When tapping boost, an OK dialog appears (charges 0/3)
-        with patch.object(vision, "find_ok_button", return_value=(540, 1200, 0.95)):
-            task.handle_boost_toggle(screen, 1080, 2400, meta)
-            assert task.use_boost is False
-            # Verify OK was clicked to dismiss the dialog
-            assert any(tap["x"] == 540 and tap["y"] == 1200 for tap in fake_adb.tap_history)
+        task.handle_boost_toggle(screen, 1080, 2400, {"boost_off": (700, 1860)})
+        assert task.use_boost is False
+        # Verify OK was clicked to dismiss the dialog
+        assert any(
+            abs(tap["x"] - 540) <= 15 and abs(tap["y"] - 1200) <= 15 for tap in fake_adb.tap_history
+        )
 
     def test_boost_toggle_on_attempt_again_modal_does_not_false_deplete(self) -> None:
         fake_adb = FakeADBClient()
@@ -228,7 +239,10 @@ class TestFarmingBoostAndFriendReset:
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
 
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        modal_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(modal_screen, "button_ok", 750, 1400, vision=vision)
+        paste_template_on_canvas(modal_screen, "button_cancel", 320, 1400, vision=vision)
+        fake_adb.set_current_frame(modal_screen)
         # Attempt Again modal has ok_button and cancel_button
         meta = {
             "boost_off": (700, 1860),
@@ -236,19 +250,14 @@ class TestFarmingBoostAndFriendReset:
             "cancel_button": (320, 1400),
         }
 
-        def _find_cancel(_img: Any, name: str, **_kw: Any) -> tuple[int, int, float] | None:
-            return (320, 1400, 0.95) if name == "button_cancel" else None
-
         # Boost is enabled; Attempt Again modal still present with both OK and Cancel
-        with (
-            patch.object(vision, "find_ok_button", return_value=(750, 1400, 0.95)),
-            patch.object(vision, "find_template", side_effect=_find_cancel),
-        ):
-            task.handle_boost_toggle(screen, 1080, 2400, meta)
-            # Must NOT set use_boost to False!
-            assert task.use_boost is True
-            # Must NOT click OK on the Attempt Again modal here (dismiss_results_and_popups will click it)
-            assert not any(tap["x"] == 750 and tap["y"] == 1400 for tap in fake_adb.tap_history)
+        task.handle_boost_toggle(modal_screen, 1080, 2400, meta)
+        # Must NOT set use_boost to False!
+        assert task.use_boost is True
+        # Must NOT click OK on the Attempt Again modal here (dismiss_results_and_popups will click it)
+        assert not any(
+            abs(tap["x"] - 750) <= 20 and abs(tap["y"] - 1400) <= 20 for tap in fake_adb.tap_history
+        )
 
     def test_boost_depletion_on_modal_confirm_when_alert_covers_cancel(self) -> None:
         fake_adb = FakeADBClient()
@@ -257,7 +266,9 @@ class TestFarmingBoostAndFriendReset:
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
 
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        alert_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(alert_screen, "button_ok", 540, 1200, vision=vision)
+        fake_adb.set_current_frame(alert_screen)
         meta = {
             "boost_off": (700, 1860),
             "ok_button": (750, 1400),
@@ -265,15 +276,13 @@ class TestFarmingBoostAndFriendReset:
         }
 
         # Alert dialog pops up over modal: OK button present, cancel button absent
-        with (
-            patch.object(vision, "find_ok_button", return_value=(540, 1200, 0.95)),
-            patch.object(vision, "find_template", return_value=None),
-        ):
-            task.handle_boost_toggle(screen, 1080, 2400, meta)
-            # Depleted! Must set use_boost to False
-            assert task.use_boost is False
-            # Must tap alert OK (540, 1200)
-            assert any(tap["x"] == 540 and tap["y"] == 1200 for tap in fake_adb.tap_history)
+        task.handle_boost_toggle(alert_screen, 1080, 2400, meta)
+        # Depleted! Must set use_boost to False
+        assert task.use_boost is False
+        # Must tap alert OK (540, 1200)
+        assert any(
+            abs(tap["x"] - 540) <= 15 and abs(tap["y"] - 1200) <= 15 for tap in fake_adb.tap_history
+        )
 
     def test_friend_select_first_card_fallback(self) -> None:
         fake_adb = FakeADBClient()
@@ -301,11 +310,11 @@ class TestFarmingBoostAndFriendReset:
         # Case 2: Refill mode meat, but no meat available -> Cancel, NEVER Dragon Stones
         config2 = {"farming": {"stamina_refill_mode": "meat"}}
         task2 = BaseTask(adb=fake_adb, vision=vision, config=config2)
-        with patch.object(vision, "find_template", return_value=None):
-            res2 = task2.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
-            assert res2 is False
-            assert fake_adb.tap_history[-1]["x"] == 324
-            assert fake_adb.tap_history[-1]["y"] == 1440
+        fake_adb.set_current_frame(np.zeros((2400, 1080, 3), dtype=np.uint8))
+        res2 = task2.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
+        assert res2 is False
+        assert fake_adb.tap_history[-1]["x"] == 324
+        assert fake_adb.tap_history[-1]["y"] == 1440
 
 
 class TestLinkLevelFarmingRevamp:
@@ -330,20 +339,31 @@ class TestLinkLevelFarmingRevamp:
             }
         }
         task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
+        task.box_filter_initialized = True
 
-        # Mock: Slot 2 is missing from 'Level Up Possible' box (maxed to Lv. 10)
-        with (
-            patch.object(
-                task,
-                "check_team_links_via_filter",
-                return_value={1: False, 2: True, 3: False, 4: False, 5: False, 6: False},
-            ),
-            patch.object(task.detector, "detect", return_value=(GameState.TEAM_EDIT, {})),
-            patch.object(task, "rebuild_team_from_box", return_value=True) as mock_rebuild,
-        ):
+        # TEAM_EDIT frame with slot 2 missing from 'Level Up Possible' box (maxed to Lv. 10)
+        frame_missing_slot2 = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(
+            frame_missing_slot2, "button_confirm_formation", 950, 2112, vision=vision
+        )
+        paste_template_on_canvas(
+            frame_missing_slot2, "button_deck_remove_all", 982, 720, vision=vision
+        )
+        for slot in (1, 3, 4, 5, 6):
+            paste_template_on_canvas(
+                frame_missing_slot2, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
+            )
+
+        fake_adb.set_current_frame(frame_missing_slot2)
+        with VirtualClock():
             swapped = task.check_and_swap_team_via_filter(1080, 2400, {})
-            assert swapped is True
-            mock_rebuild.assert_called_once()
+
+        assert swapped is True
+        # Observable rebuild taps: Remove All + 6 box cards + Confirm Formation
+        taps = [(t["x"], t["y"]) for t in fake_adb.tap_history]
+        assert any(abs(x - 982) <= 20 and abs(y - 720) <= 20 for x, y in taps)
+        assert any(abs(x - 950) <= 20 and abs(y - 2112) <= 20 for x, y in taps)
+        assert len(taps) >= 8
 
     def test_link_farm_boost_toggle_called_when_boost_is_false(self) -> None:
         fake_adb = FakeADBClient()
@@ -356,50 +376,37 @@ class TestLinkLevelFarmingRevamp:
             use_boost=False,
         )
 
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        meta = {
-            "screen_width": 1080,
-            "screen_height": 2400,
-            "start_button": (840, 2065),
-            "friend_refresh_button": (915, 1405),
-        }
+        # Stage select screen with boost currently ON (no button_boost_off) -> must tap to disable boost
+        stage_screen = create_synthetic_difficulty_frame(vision=vision)
+        meta = {"diff_super": (540, 960)}
+        task.handle_boost_toggle(stage_screen, 1080, 2400, meta)
+        assert len(fake_adb.tap_history) == 1
+        assert fake_adb.tap_history[0]["x"] == int(1080 * 0.64)
+        assert fake_adb.tap_history[0]["y"] == int(2400 * 0.777)
 
-        with patch.object(task, "handle_boost_toggle") as mock_boost:
-            # Emulate step 5 in link farm main loop on TEAM_CONFIRM
-            if getattr(task, "use_boost", None) is not None:
-                task.handle_boost_toggle(screen, 1080, 2400, meta)
-            mock_boost.assert_called_once()
+        # When button_boost_off is already present, must NOT tap boost again
+        fake_adb.clear_history()
+        paste_template_on_canvas(stage_screen, "button_boost_off", 691, 1864, vision=vision)
+        task.handle_boost_toggle(stage_screen, 1080, 2400, meta)
+        assert fake_adb.tap_history == []
 
     def test_state_detector_quest_area_list_and_stage_select(self) -> None:
         vision = Vision()
         detector = StateDetector(vision)
 
-        def _find_quest(_img: Any, name: str, **_kw: Any) -> tuple[int, int] | None:
-            return (152, 1899) if name == "button_back_green" else None
-
         # 1. Quest Area Stage List with green back button at y < 0.88 * h
         canvas_quest = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        with (
-            patch.object(vision, "find_template", side_effect=_find_quest),
-            patch.object(vision, "find_badge_area_39", return_value=None),
-            patch.object(vision, "find_badge_area_35", return_value=None),
-            patch.object(vision, "find_chapter_6", return_value=None),
-        ):
-            st, meta = detector.detect(canvas_quest)
-            assert st == GameState.QUEST_SELECT
-            assert "back_green_button" in meta
+        paste_template_on_canvas(canvas_quest, "button_back_green", 152, 1899, vision=vision)
+        st, meta = detector.detect(canvas_quest)
+        assert st == GameState.QUEST_SELECT
+        assert "back_green_button" in meta
 
-        def _find_diff(_img: Any, name: str, **_kw: Any) -> tuple[int, int] | None:
-            return (194, 1389) if name == "diff_super" else None
-
-        # 2. Stage select with diff_super at threshold 0.50
+        # 2. Stage select with diff_super
         canvas_stage = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        with (
-            patch.object(vision, "find_template", side_effect=_find_diff),
-        ):
-            st_stage, meta_stage = detector.detect(canvas_stage)
-            assert st_stage == GameState.STAGE_SELECT
-            assert "diff_super" in meta_stage
+        paste_template_on_canvas(canvas_stage, "diff_super", 194, 1389, vision=vision)
+        st_stage, meta_stage = detector.detect(canvas_stage)
+        assert st_stage == GameState.STAGE_SELECT
+        assert "diff_super" in meta_stage
 
 
 class TestAutoControlHardening:
@@ -431,42 +438,68 @@ class TestAutoControlHardening:
         vision = Vision()
         task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(screen, "btn_auto_battle_off", 675, 2108, vision=vision)
 
-        with (
-            patch.object(vision, "find_auto_map_off", return_value=None),
-            patch.object(vision, "find_auto_battle_off", return_value=(675, 2108)),
-        ):
-            assert task.ensure_stage_auto_controls(screen) is True
-            # Immediate second call within cooldown must NOT tap again
-            assert task.ensure_stage_auto_controls(screen) is False
-            assert len(fake_adb.tap_history) == 1
+        assert task.ensure_stage_auto_controls(screen) is True
+        # Immediate second call within cooldown must NOT tap again
+        assert task.ensure_stage_auto_controls(screen) is False
+        assert len(fake_adb.tap_history) == 1
 
     def test_check_team_links_uses_only_level_up_possible_and_detects_missing_slot(self) -> None:
+        class _FilterStubVision(Vision):
+            def is_filter_dialog_open(self, screen: np.ndarray) -> bool:
+                _ = screen
+                return True
+
+            def is_filter_released_selected(self, screen: np.ndarray) -> bool:
+                _ = screen
+                return True
+
+            def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]:
+                _ = screen
+                return {
+                    "has_link_section": True,
+                    "level_up_possible": {"selected": False, "coords": (300, 1200)},
+                    "all_at_max": {"selected": False, "coords": (700, 1200)},
+                    "ok_button": (540, 2232),
+                }
+
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = _FilterStubVision()
         task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})
 
-        # First check: sets 'level_up_possible' once (never 'all_max'), all 6 slots visible -> none maxed
-        with (
-            patch.object(task, "set_box_link_filter", return_value=True) as mock_filter,
-            patch.object(task, "wait_check"),
-            patch.object(vision, "get_team_slots_in_box", return_value={1, 2, 3, 4, 5, 6}),
-        ):
+        frame_all_6 = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        for slot in range(1, 7):
+            paste_template_on_canvas(
+                frame_all_6, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
+            )
+        fake_adb.set_current_frame(frame_all_6)
+
+        # First check: sets 'level_up_possible' once (never 'all_at_max'), all 6 slots visible -> none maxed
+        with VirtualClock():
             status = task.check_team_links_via_filter(1080, 2400)
-            assert all(not v for v in status.values())
-            mock_filter.assert_called_once_with("level_up_possible", 1080, 2400)
+        assert all(not v for v in status.values())
+        assert task.box_filter_initialized is True
+        assert len(fake_adb.swipe_history) == 1
+        taps = [(t["x"], t["y"]) for t in fake_adb.tap_history]
+        assert (300, 1200) in taps
+        assert (700, 1200) not in taps
+        assert (540, 2232) in taps
 
         # Subsequent check (filter already initialized): does NOT reopen filter, detects missing slot 4 as maxed
-        task.box_filter_initialized = True
-        with (
-            patch.object(task, "set_box_link_filter", return_value=True) as mock_filter2,
-            patch.object(task, "wait_check"),
-            patch.object(vision, "get_team_slots_in_box", return_value={1, 2, 3, 5, 6}),
-        ):
-            status2 = task.check_team_links_via_filter(1080, 2400)
-            assert status2[4] is True
-            assert all(not status2[s] for s in (1, 2, 3, 5, 6))
-            mock_filter2.assert_not_called()
+        fake_adb.clear_history()
+        frame_missing_4 = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        for slot in (1, 2, 3, 5, 6):
+            paste_template_on_canvas(
+                frame_missing_4, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
+            )
+        fake_adb.set_current_frame(frame_missing_4)
+
+        status2 = task.check_team_links_via_filter(1080, 2400)
+        assert status2[4] is True
+        assert all(not status2[s] for s in (1, 2, 3, 5, 6))
+        assert fake_adb.tap_history == []
+        assert fake_adb.swipe_history == []
 
     def test_dismiss_results_never_clicks_right_shifted_ok_when_prefer_again(self) -> None:
         fake_adb = FakeADBClient()
@@ -475,8 +508,7 @@ class TestAutoControlHardening:
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         meta = {"ok_button": (780, 2050)}  # Right-shifted OK next to Attempt Again
 
-        with patch.object(vision, "find_attempt_again_button", return_value=None):
-            task.dismiss_results_and_popups(1080, 2400, meta, prefer_again=True, screen=screen)
+        task.dismiss_results_and_popups(1080, 2400, meta, prefer_again=True, screen=screen)
 
         assert len(fake_adb.tap_history) == 1
         # Must tap Attempt Again on the left (~302, 2050), NOT OK at (780, 2050)
@@ -615,6 +647,7 @@ class TestHomogeneousAgedMeatRefill:
     def test_ocr_inspection_ignores_dragon_stone_and_parses_meat_counts(self) -> None:
         vision = Vision()
         screen = np.full((2400, 1080, 3), 20, dtype=np.uint8)
+        paste_template_on_canvas(screen, "button_ok", 720, 1650, vision=vision)
         fake_ocr_results = [
             ([[100, 600], [500, 600], [500, 640], [100, 640]], "Dragon Stone"),
             ([[700, 600], [850, 600], [850, 640], [700, 640]], "x608"),
@@ -632,15 +665,11 @@ class TestHomogeneousAgedMeatRefill:
         def _fake_ocr(_img: Any) -> tuple[list[Any], None]:
             return (fake_ocr_results, None)
 
-        with (
-            patch.object(vision, "find_template", return_value=None),
-            patch.object(vision, "find_ok_button", return_value=(720, 1650, 0.98)),
-        ):
-            insp = inspect_restore_sta_screen(screen, vision, ocr=_fake_ocr)
-            assert insp.counts == {"S": 12, "M": 8, "L": 3}
-            assert insp.items["S"].tap_coords == (850, 920)
-            assert insp.items["M"].tap_coords == (850, 1120)
-            assert insp.items["L"].tap_coords == (850, 1320)
+        insp = inspect_restore_sta_screen(screen, vision, ocr=_fake_ocr)
+        assert insp.counts == {"S": 12, "M": 8, "L": 3}
+        assert insp.items["S"].tap_coords == (850, 920)
+        assert insp.items["M"].tap_coords == (850, 1120)
+        assert insp.items["L"].tap_coords == (850, 1320)
 
     def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(self) -> None:
         fake_adb = FakeADBClient()
@@ -666,22 +695,19 @@ class TestHomogeneousAgedMeatRefill:
             return (fake_ocr_results, None)
 
         non_blank = np.full((2400, 1080, 3), 25, dtype=np.uint8)
-        fake_adb.screencap = lambda: non_blank
-        with (
-            patch.object(vision, "find_template", return_value=None),
-            patch.object(vision, "find_ok_button", return_value=(720, 1650, 0.98)),
-            patch(
-                "dokkan_eza_link_farmer.automation.stamina_meat._get_ocr_engine",
-                return_value=_fake_ocr_engine,
-            ),
+        paste_template_on_canvas(non_blank, "button_ok", 720, 1650, vision=vision)
+        fake_adb.set_current_frame(non_blank)
+        with patch(
+            "dokkan_eza_link_farmer.automation.stamina_meat._get_ocr_engine",
+            return_value=_fake_ocr_engine,
         ):
             ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
             assert ok is True
-            # Must tap S (+ button at 850, 920) then OK (720, 1650)
+            # Must tap S (+ button at 850, 920) then OK (near 720, 1650)
             assert fake_adb.tap_history[0]["x"] == 850
             assert fake_adb.tap_history[0]["y"] == 920
-            assert fake_adb.tap_history[1]["x"] == 720
-            assert fake_adb.tap_history[1]["y"] == 1650
+            assert abs(fake_adb.tap_history[1]["x"] - 720) <= 15
+            assert abs(fake_adb.tap_history[1]["y"] - 1650) <= 15
             assert task.meat_planner.session_used == {"S": 1, "M": 0, "L": 0}
 
     def test_zero_overflow_never_exceeds_max_sta(self) -> None:
@@ -780,19 +806,18 @@ class TestHomogeneousAgedMeatRefill:
             ),
         ]
 
-        def _find_select_hdr(_img: Any, name: str, **_kw: Any) -> tuple[int, int, float] | None:
-            return (550, 765, 1.0) if name == "header_select_sta_item" else None
+        select_item_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        paste_template_on_canvas(
+            select_item_frame, "header_select_sta_item", 550, 765, vision=vision
+        )
+        blank_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        fake_adb.set_current_frame(blank_frame)
+        fake_adb.add_transition(845, 1026, radius=40, next_frame=select_item_frame)
+        fake_adb.add_transition(153, 1692, radius=40, next_frame=blank_frame)
 
-        with (
-            patch(
-                "dokkan_eza_link_farmer.automation.tasks.base_task.inspect_restore_sta_screen",
-                side_effect=seq,
-            ),
-            patch.object(
-                vision,
-                "find_template",
-                side_effect=_find_select_hdr,
-            ),
+        with patch(
+            "dokkan_eza_link_farmer.automation.tasks.base_task.inspect_restore_sta_screen",
+            side_effect=seq,
         ):
             ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (538, 1770)})
 
@@ -838,8 +863,7 @@ class TestHomogeneousAgedMeatRefill:
                 None,
             )
 
-        with patch.object(vision, "find_template", return_value=None):
-            insp_confirm = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr)
+        insp_confirm = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr)
         assert insp_confirm.modal_kind == "confirm_item"
         assert insp_confirm.selected_size == "M"
         assert insp_confirm.qty_to_use == 7
@@ -860,8 +884,7 @@ class TestHomogeneousAgedMeatRefill:
                 None,
             )
 
-        with patch.object(vision, "find_template", return_value=None):
-            insp_use = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr_confirm_use)
+        insp_use = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr_confirm_use)
         assert insp_use.modal_kind == "confirm_use"
         assert insp_use.after_sta == 63
         assert insp_use.max_sta == 422
@@ -880,8 +903,7 @@ class TestHomogeneousAgedMeatRefill:
                 None,
             )
 
-        with patch.object(vision, "find_template", return_value=None):
-            insp_done = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr_restored)
+        insp_done = inspect_restore_sta_screen(screen, vision, ocr=fake_ocr_restored)
         assert insp_done.modal_kind == "restored"
         assert insp_done.ok_button == (540, int(2400 * 0.556))
 
@@ -899,43 +921,37 @@ class TestHomogeneousAgedMeatRefill:
             return ([(None, "STA 27", 0.99)], None)
 
         # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
-        with (
-            patch(
-                "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-                return_value=_ocr_54,
-            ),
-            patch.object(vision, "find_template", return_value=None),
+        with patch(
+            "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
+            return_value=_ocr_54,
         ):
             task.record_stage_sta_from_row(screen, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
-        with (
-            patch(
-                "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-                return_value=_ocr_27,
-            ),
-            patch.object(vision, "find_template", return_value=(700, 1850, 0.95)),
+        screen_boost_off = np.full((2400, 1080, 3), 25, dtype=np.uint8)
+        paste_template_on_canvas(screen_boost_off, "button_boost_off", 700, 1850, vision=vision)
+        with patch(
+            "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
+            return_value=_ocr_27,
         ):
-            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+            task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
         before_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         after_screen = np.ones((2400, 1080, 3), dtype=np.uint8)
-        fake_adb.screencap = lambda: after_screen
+        fake_adb.set_current_frame(before_screen)
+        fake_adb.add_transition(685, 1310, radius=40, next_frame=after_screen)
         parsed_screens: list[np.ndarray] = []
 
         def fake_parse(sc: np.ndarray) -> tuple[int, int, int]:
             parsed_screens.append(sc)
             return (54, 22, 422)
 
-        with (
-            patch.object(task, "handle_boost_toggle"),
-            patch(
-                "dokkan_eza_link_farmer.automation.tasks.base_task.parse_confirm_sta_requirements",
-                side_effect=fake_parse,
-            ),
+        with patch(
+            "dokkan_eza_link_farmer.automation.tasks.base_task.parse_confirm_sta_requirements",
+            side_effect=fake_parse,
         ):
             task.dismiss_results_and_popups(
                 1080,
@@ -951,8 +967,6 @@ class TestHomogeneousAgedMeatRefill:
         assert task.last_sta_max == 422
 
     def test_battle_and_map_do_not_tap_when_auto_controls_active(self) -> None:
-        from tests.harness.scenario_runner import FakeVision
-
         fake_adb = FakeADBClient()
         vision = FakeVision()
         task = BaseTask(adb=fake_adb, vision=vision, config={})
@@ -964,7 +978,22 @@ class TestHomogeneousAgedMeatRefill:
         assert fake_adb.tap_history == []
 
     def test_state_detector_expected_states_fast_path(self) -> None:
-        vision = Vision()
+        calls: list[str] = []
+
+        class _TrackingVision(Vision):
+            def find_template(
+                self,
+                screen: np.ndarray,
+                template_name: str,
+                threshold: float | None = None,
+                scales: list[float] | None = None,
+            ) -> tuple[int, int, float] | None:
+                calls.append(template_name)
+                return super().find_template(
+                    screen, template_name, threshold=threshold, scales=scales
+                )
+
+        vision = _TrackingVision()
         detector = StateDetector(vision)
         canvas = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl_map = np.full((60, 60, 3), 180, dtype=np.uint8)
@@ -972,22 +1001,9 @@ class TestHomogeneousAgedMeatRefill:
         vision.register_template("btn_auto_map_off", tmpl_map)
         canvas[200:260, 80:140] = tmpl_map
 
-        calls: list[str] = []
-        orig_find = vision.find_template
-
-        def tracking_find(
-            screen: np.ndarray,
-            template_name: str,
-            threshold: float | None = None,
-            scales: list[float] | None = None,
-        ) -> tuple[int, int, float] | None:
-            calls.append(template_name)
-            return orig_find(screen, template_name, threshold=threshold, scales=scales)
-
-        with patch.object(vision, "find_template", side_effect=tracking_find):
-            state, meta = detector.detect(
-                canvas, expected_states=(GameState.MAP_SCREEN,), prev_state=GameState.BATTLE_SCREEN
-            )
+        state, meta = detector.detect(
+            canvas, expected_states=(GameState.MAP_SCREEN,), prev_state=GameState.BATTLE_SCREEN
+        )
 
         assert state == GameState.MAP_SCREEN
         assert "auto_map_button" in meta

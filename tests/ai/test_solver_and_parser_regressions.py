@@ -75,6 +75,8 @@ class TestEzaSezaAndEnrichmentRegressions:
         assert lr_seza_true is True
 
     def test_enrich_card_populates_super_attack(self) -> None:
+        from dokkan_eza_link_farmer.ai.syncer import enrich_card_data
+
         client = DokkanDBClient()
         sample_api_card = {
             "id": 1016031,
@@ -93,7 +95,7 @@ class TestEzaSezaAndEnrichmentRegressions:
             patch.object(client, "get_card", return_value=sample_api_card),
             patch.object(client, "get_links", return_value=[{"id": 1, "name": "Super Saiyan"}]),
         ):
-            enriched = client.enrich_card({"id": 1016031, "is_eza": True})
+            enriched = enrich_card_data(client, {"id": 1016031, "is_eza": True})
         assert enriched["super_attack"] == "Raises DEF for 1 turn and causes supreme damage"
 
     def test_effective_potential_baseline_on_ur_lr_zero(self) -> None:

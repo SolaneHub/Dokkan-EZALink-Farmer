@@ -9,11 +9,13 @@ import numpy as np
 import questionary
 from rich.console import Console
 from rich.prompt import Prompt
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
 from dokkan_eza_link_farmer.ai.client import DokkanAIClient
 from dokkan_eza_link_farmer.ai.llm_advisor import AIConfig
+from dokkan_eza_link_farmer.ai.mission_solver import MissionParser
 from dokkan_eza_link_farmer.ai.synergy import RotationPair
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.ui import briefing, panels, wizards
@@ -87,18 +89,30 @@ class FakeUIDokkanDB:
 
 
 class FakeUITeamBuilder:
-    """In-memory TeamBuilder stub recording select_best_team_for_boss calls."""
+    """In-memory TeamBuilder stub recording select_best_team_for_boss and catalog calls."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+        self.catalog_calls: list[dict[str, Any]] = []
         self.result: tuple[Any, list[Any]] = (None, [])
         self.user_box: list[DokkanCard] = []
+        self.catalog_pool: list[DokkanCard] = []
+        self.catalog_error: Exception | None = None
+        self.solve_fn: Callable[..., tuple[Any, list[Any]]] | None = None
 
     def load_user_box(self, *_args: Any, **_kwargs: Any) -> list[DokkanCard]:
         return self.user_box
 
+    def load_catalog_pool(self, dokkandb: Any, **kwargs: Any) -> list[DokkanCard]:
+        self.catalog_calls.append({"dokkandb": dokkandb, **kwargs})
+        if self.catalog_error is not None:
+            raise self.catalog_error
+        return self.catalog_pool
+
     def select_best_team_for_boss(self, **kwargs: Any) -> tuple[Any, list[Any]]:
         self.calls.append(kwargs)
+        if self.solve_fn is not None:
+            return self.solve_fn(**kwargs)
         return self.result
 
 
@@ -1335,9 +1349,6 @@ class TestUITerminalCLI:
 def test_ai_build_team_for_stage_bis_and_lazy_modes(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock, patch
-
     pool = [
         DokkanCard(id=2000 + i, name=f"Unit {i}", element=10 + (i % 5), category_ids=[91])
         for i in range(8)
@@ -1349,15 +1360,15 @@ def test_ai_build_team_for_stage_bis_and_lazy_modes(
         stage_name="Stage 14",
         phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
     )
-    engine = MagicMock()
-    engine.dokkandb = MagicMock()
-    engine.team_builder.load_catalog_pool.return_value = pool
+    engine = FakeBotEngine()
+    engine.dokkandb = FakeDokkanDBClient()  # type: ignore[assignment]
+    engine.team_builder.catalog_pool = pool
 
     def _fake_solve(candidate_pool: list[DokkanCard], **_kw: Any) -> tuple[Any, list[Any]]:
         team = candidate_pool[:6]
         return SimpleNamespace(team_cards=team, leader=team[0]), []
 
-    engine.team_builder.select_best_team_for_boss.side_effect = _fake_solve
+    engine.team_builder.solve_fn = _fake_solve
 
     console, buf = _create_test_console()
     rendered: list[Any] = []
@@ -1374,36 +1385,34 @@ def test_ai_build_team_for_stage_bis_and_lazy_modes(
         pool_mode="bis",
     )
     assert len(rendered) == 1
-    assert engine.team_builder.load_catalog_pool.call_count == 1
+    assert len(engine.team_builder.catalog_calls) == 1
     assert "Loaded 8 playable candidates" in buf.getvalue()
 
-    engine.team_builder.load_catalog_pool.reset_mock()
+    engine.team_builder.catalog_calls.clear()
     rendered.clear()
     monkeypatch.setattr(
         "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
         lambda: str(tmp_path),
     )
-    with patch("questionary.checkbox") as mock_cb:
-        mock_cb.return_value.ask.side_effect = [
-            [2001, 2002, 2003, 2004, 2005],
-            [2006],
-        ]
-        wizards.ai_build_team_for_stage(
-            engine=engine,
-            console=console,
-            stage=stage,
-            on_render=_capture,
-            prompt_missions=False,
-            pool_mode="lazy",
-        )
-    assert engine.team_builder.load_catalog_pool.call_count == 1
+    monkeypatch.setattr(
+        questionary,
+        "checkbox",
+        _ScriptedPrompts([[2001, 2002, 2003, 2004, 2005], [2006]]),
+    )
+    wizards.ai_build_team_for_stage(
+        engine=engine,
+        console=console,
+        stage=stage,
+        on_render=_capture,
+        prompt_missions=False,
+        pool_mode="lazy",
+    )
+    assert len(engine.team_builder.catalog_calls) == 1
     assert len(rendered) == 1
     assert [c.card_id for c in rendered[0].team_cards] == [2001, 2002, 2003, 2004, 2005, 2006]
 
 
 def test_ai_build_team_for_stage_catalog_error_prints_message() -> None:
-    from unittest.mock import MagicMock
-
     stage = BossStage(
         stage_id=17380143,
         event_id=1738,
@@ -1411,9 +1420,9 @@ def test_ai_build_team_for_stage_catalog_error_prints_message() -> None:
         stage_name="Stage 14",
         phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
     )
-    engine = MagicMock()
-    engine.dokkandb = MagicMock()
-    engine.team_builder.load_catalog_pool.side_effect = RuntimeError("network down")
+    engine = FakeBotEngine()
+    engine.dokkandb = FakeDokkanDBClient()  # type: ignore[assignment]
+    engine.team_builder.catalog_error = RuntimeError("network down")
     console, buf = _create_test_console()
     rendered: list[Any] = []
 
@@ -1435,10 +1444,6 @@ def test_ai_build_team_for_stage_catalog_error_prints_message() -> None:
 def test_extract_six_team_cards_and_mission_category_names_real_models(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from unittest.mock import MagicMock, patch
-
-    from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-
     cards = [
         DokkanCard(id=3000 + i, name=f"Card {i}", element=10 + (i % 5), category_ids=[91])
         for i in range(6)
@@ -1459,14 +1464,6 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
         tactical_analysis="OK",
     )
 
-    extracted = wizards._extract_six_team_cards(rec)  # pyright: ignore[reportPrivateUsage]
-    assert [c.card_id for c in extracted] == [3000 + i for i in range(6)]
-
-    batch = MissionBatch(missions=[], required_categories=[(6, "Tournament Participants")])
-    assert wizards._extract_mission_category_names(batch) == [  # pyright: ignore[reportPrivateUsage]
-        "Tournament Participants"
-    ]
-
     stage = BossStage(
         stage_id=17380143,
         event_id=1738,
@@ -1474,24 +1471,44 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
         stage_name="Stage 14",
         phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=500_000)],
     )
-    engine = MagicMock()
-    engine.dokkandb = MagicMock()
-    engine.team_builder.load_catalog_pool.return_value = cards
-    engine.team_builder.select_best_team_for_boss.return_value = (rec, [])
+    mission_raw = {
+        "id": 1,
+        "name": "Tournament Participants",
+        "description": 'Clear Stage 14 with 6 "Tournament Participants" Category characters',
+    }
+    parsed_mission = MissionParser.parse(mission_raw)
+
+    engine = FakeBotEngine()
+    engine.dokkandb.event_missions = [mission_raw]
+    engine.team_builder.catalog_pool = cards
+    engine.team_builder.result = (rec, [])
 
     monkeypatch.setattr(
         "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
         lambda: str(tmp_path),
     )
     console, _buf = _create_test_console()
-    with patch("questionary.checkbox") as mock_cb:
-        mock_cb.return_value.ask.return_value = [c.card_id for c in cards]
-        wizards.ai_build_team_for_stage(
-            engine=engine,
-            console=console,
-            stage=stage,
-            on_render=lambda *_a, **_kw: None,
-            prompt_missions=False,
-            pool_mode="lazy",
-        )
-    assert mock_cb.call_count == 1
+    checkbox_prompts = _ScriptedPrompts([[parsed_mission], [c.card_id for c in cards]])
+    monkeypatch.setattr(questionary, "checkbox", checkbox_prompts)
+
+    rendered: list[Any] = []
+
+    def _capture(rec: Any, **_kw: Any) -> None:
+        rendered.append(rec)
+
+    wizards.ai_build_team_for_stage(
+        engine=engine,
+        console=console,
+        stage=stage,
+        on_render=_capture,
+        prompt_missions=True,
+        pool_mode="lazy",
+    )
+    assert len(checkbox_prompts.calls) == 2
+    # First checkbox: mission selection; second checkbox: 6 cards extracted from TeamRecommendation
+    card_choices = checkbox_prompts.calls[1][1]["choices"]
+    assert [ch.value for ch in card_choices] == [3000 + i for i in range(6)]
+    assert engine.team_builder.catalog_calls[0]["required_category_names"] == [
+        "Tournament Participants"
+    ]
+    assert len(rendered) == 1

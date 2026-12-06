@@ -398,7 +398,7 @@ def test_team_builder_blackbox_pipeline(
     two_phase_boss_stage: BossStage,
 ) -> None:
     """Black-box integration test: Box JSON -> Solver -> Rotations -> TeamRecommendation."""
-    # 1. Write synthetic box to file simulating config/box.json
+    # 1. Write synthetic box to file simulating user_box.json
     box_file = tmp_path / "box.json"
     with open(box_file, "w", encoding="utf-8") as f:
         json.dump({"schema_version": 3, "cards": synthetic_box_15_cards}, f)
