@@ -81,6 +81,16 @@ _COMMON_CHECKS: list[MatrixStep] = [
     MatrixStep("Ruff Linting", resolve_tool_command("ruff", "check", ".")),
     MatrixStep("Ruff Formatting", resolve_tool_command("ruff", "format", "--check", ".")),
     MatrixStep("Pyright Type Check", resolve_tool_command("pyright")),
+    MatrixStep(
+        "Architectural & Version Gates",
+        resolve_tool_command(
+            "pytest",
+            "tests/ci/test_architectural_invariants.py",
+            "tests/ci/test_version_parity.py",
+            "-q",
+        ),
+        env_overrides=_THREAD_GUARDS,
+    ),
 ]
 
 _PR_EXTRA_STEPS: list[MatrixStep] = [
@@ -103,7 +113,14 @@ _PR_EXTRA_STEPS: list[MatrixStep] = [
 _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
     MatrixStep(
         "CI Invariant Tests",
-        resolve_tool_command("pytest", "-m", "ci", "-v"),
+        resolve_tool_command(
+            "pytest",
+            "-m",
+            "ci",
+            "--ignore=tests/ci/test_architectural_invariants.py",
+            "--ignore=tests/ci/test_version_parity.py",
+            "-v",
+        ),
         env_overrides=_THREAD_GUARDS,
     ),
     MatrixStep(
