@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -287,7 +286,10 @@ class TeamBuilder:
         use_ai_advisor: bool | None = False,
         generate_tactics: bool = False,
         mission_batch: Any | None = None,
+        excluded_ids: set[int] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
+        if excluded_ids:
+            candidate_pool = [c for c in candidate_pool if c.card_id not in excluded_ids]
         if len(candidate_pool) < 6:
             raise ValueError(f"Need at least 6 cards in pool, found {len(candidate_pool)}")
 
@@ -431,25 +433,115 @@ class TeamBuilder:
     # =========================================================================
 
     @staticmethod
+    def load_catalog_pool(
+        dokkandb: DokkanDBClient,
+        category_ids: list[int] | set[int] | None = None,
+        required_category_names: list[str] | None = None,
+        excluded_ids: set[int] | None = None,
+        max_unfiltered_candidates: int = 180,
+        region: str = "glb",
+    ) -> list[DokkanCard]:
+        """Pre-filters playable catalog stubs and selectively hydrates them with local cache."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        target_cats: set[int] = {int(c) for c in (category_ids or [])}
+        if required_category_names:
+            target_cats.update(
+                dokkandb.resolve_category_ids(required_category_names, region=region)
+            )
+
+        all_stubs = dokkandb.get_playable_catalog(category_ids=None, region=region)
+        excluded = excluded_ids or set()
+
+        def _stub_id(raw: dict[str, Any]) -> int:
+            try:
+                return int(raw.get("id") or raw.get("card_id") or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        def _stub_cats(raw: dict[str, Any]) -> set[int]:
+            cats: set[int] = set()
+            for c in raw.get("category_ids") or raw.get("categories") or []:
+                if isinstance(c, dict) and c.get("id") is not None:
+                    cats.add(int(c["id"]))
+                elif isinstance(c, (int, str)) and str(c).isdigit():
+                    cats.add(int(c))
+            return cats
+
+        non_excluded = [s for s in all_stubs if (cid := _stub_id(s)) > 0 and cid not in excluded]
+        if target_cats:
+            selected_stubs = [s for s in non_excluded if _stub_cats(s) & target_cats]
+        else:
+            sorted_stubs = sorted(
+                non_excluded,
+                key=lambda s: str(s.get("open_at_update") or s.get("open_at") or ""),
+                reverse=True,
+            )
+            cards_dir = os.path.join(dokkandb.cache_dir, "cards")
+            reg_lower = region.lower()
+            top_stubs = sorted_stubs[:max_unfiltered_candidates]
+            top_ids = {_stub_id(s) for s in top_stubs}
+            cached_extras = [
+                s
+                for s in sorted_stubs[max_unfiltered_candidates:]
+                if os.path.exists(os.path.join(cards_dir, f"card_{_stub_id(s)}_{reg_lower}.json"))
+                and _stub_id(s) not in top_ids
+            ]
+            selected_stubs = top_stubs + cached_extras
+
+        if not selected_stubs:
+            return []
+
+        def _hydrate_one(stub: dict[str, Any]) -> DokkanCard | None:
+            cid = _stub_id(stub)
+            try:
+                full = dokkandb.get_card(cid, region=region)
+                dokkandb.get_card_stats_with_hp(cid, region=region)
+                dokkandb.get_card_calculator_passive(cid, region=region)
+                merged = {**stub, **full} if isinstance(full, dict) else stub
+                return DokkanCard.from_dokkandb(merged)
+            except Exception as e:
+                logger.debug(f"Failed hydrating catalog card {cid}: {e}")
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            cards = [c for c in pool.map(_hydrate_one, selected_stubs) if c is not None]
+
+        all_link_ids = sorted(
+            {
+                int(lid)
+                for c in cards
+                for lid in (getattr(c, "link_ids", None) or [])
+                if int(lid) > 0
+            }
+        )
+        if all_link_ids:
+            try:
+                dokkandb.get_link_skills_lv10(all_link_ids, region=region)
+            except Exception as e:
+                logger.debug(f"Prefetching link skills failed: {e}")
+
+        return cards
+
+    @staticmethod
     def load_user_box(
         box_path: str | None = None,
         dokkandb: DokkanDBClient | None = None,
     ) -> list[DokkanCard]:
         del dokkandb
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
+        from dokkan_eza_link_farmer.automation.scanner.box_storage import (
+            load_and_migrate_box,
+            resolve_box_path,
+        )
 
         box_path = resolve_box_path(box_path)
         if not os.path.exists(box_path):
-            logger.warning(f"Box file {box_path} not found.")
-            return []
+            raise FileNotFoundError(
+                f"Box file {box_path} not found. Run a box scan first or check your box path."
+            )
 
-        with open(box_path, encoding="utf-8") as f:
-            data = json.load(f)
-
-        if not isinstance(data, dict) or data.get("schema_version") != 3:
-            logger.warning(f"Unsupported box schema in {box_path}: expected schema_version == 3.")
-            return []
+        data = load_and_migrate_box(box_path)
 
         card_dicts = data.get("cards", [])
         syncer = DokkanSyncer()
@@ -465,6 +557,11 @@ class TeamBuilder:
                     cards.append(syncer.build_dokkan_card(c))
                 except Exception as inner_e:
                     logger.debug(f"Failed parsing card {c.get('id')}: {inner_e}")
+
+        if not cards:
+            raise ValueError(
+                f"Box file {box_path} contains 0 valid cards. Run a box scan or check the file."
+            )
 
         logger.info(f"Loaded {len(cards)} cards from {box_path}")
         return cards

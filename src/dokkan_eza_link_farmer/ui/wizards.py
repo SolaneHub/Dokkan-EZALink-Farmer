@@ -1179,6 +1179,98 @@ def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "
         render_linking_partners(target_card, partners, console=console)
 
 
+def _extract_six_team_cards(rec: Any) -> list[Any]:
+    """Extracts the 6 player-owned team cards (excluding Friend) from a TeamRecommendation."""
+    raw_cards = getattr(rec, "all_cards", None) or getattr(rec, "team_cards", None) or []
+    cards: list[Any] = []
+    seen: set[int] = set()
+    for c in raw_cards:
+        if getattr(c, "is_friend_leader", False):
+            continue
+        cid = int(getattr(c, "card_id", getattr(c, "id", 0)) or 0)
+        if cid and cid not in seen:
+            seen.add(cid)
+            cards.append(c)
+        if len(cards) >= 6:
+            break
+    return cards
+
+
+def _extract_mission_category_ids(mission_batch: Any) -> list[int] | None:
+    """Extracts category IDs from a mission batch if present."""
+    if not mission_batch:
+        return None
+    cat_ids: set[int] = set()
+    missions = getattr(mission_batch, "missions", None) or (
+        mission_batch if isinstance(mission_batch, list) else [mission_batch]
+    )
+    for m in missions:
+        for cid in getattr(m, "category_ids", []) or []:
+            if isinstance(cid, int) or (isinstance(cid, str) and cid.isdigit()):
+                cat_ids.add(int(cid))
+    return sorted(cat_ids) if cat_ids else None
+
+
+def _extract_mission_category_names(mission_batch: Any) -> list[str] | None:
+    """Extracts required category names from a mission batch if present."""
+    if not mission_batch:
+        return None
+    names: list[str] = []
+    seen: set[str] = set()
+
+    def _add_name(val: Any) -> None:
+        if isinstance(val, tuple) and len(val) >= 2:
+            val = val[1]
+        s = str(val).strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            names.append(s)
+
+    for entry in getattr(mission_batch, "required_categories", []) or []:
+        _add_name(entry)
+
+    missions = getattr(mission_batch, "missions", None) or (
+        mission_batch if isinstance(mission_batch, list) else [mission_batch]
+    )
+    for m in missions:
+        for attr in ("required_categories", "categories", "category_names", "category"):
+            val = getattr(m, attr, None)
+            if isinstance(val, (list, tuple, set)):
+                for item in val:
+                    _add_name(item)
+            elif val:
+                _add_name(val)
+    return names or None
+
+
+def _manage_ownership_menu(console: Console) -> None:
+    """Interactive menu to inspect or reset ~/.dokkan-farmer/ownership.json."""
+    from dokkan_eza_link_farmer.ai.ownership_store import OwnershipStore
+
+    store = OwnershipStore()
+    console.print(
+        f"\n[bold cyan]📦 Lazy Box Ownership[/bold cyan] "
+        f"(owned: [green]{len(store.owned_ids)}[/green], "
+        f"missing: [yellow]{len(store.excluded_ids)}[/yellow])"
+    )
+    choice = questionary.select(
+        "Manage ownership.json:",
+        choices=[
+            questionary.Choice(title="Reset missing units only", value="reset_missing"),
+            questionary.Choice(title="Reset all (owned + missing)", value="reset_all"),
+            questionary.Choice(title="Back", value="back"),
+        ],
+    ).ask()
+    if choice == "reset_missing":
+        store.reset_missing()
+        store.save()
+        console.print("[green]✅ Cleared missing units in ownership.json.[/green]")
+    elif choice == "reset_all":
+        store.reset_all()
+        store.save()
+        console.print("[green]✅ Reset ownership.json.[/green]")
+
+
 def ai_build_team_for_stage(
     engine: BotEngineProtocol,
     console: Console,
@@ -1187,42 +1279,190 @@ def ai_build_team_for_stage(
     use_ai_advisor: bool = False,
     generate_tactics: bool = False,
     prompt_missions: bool = True,
+    pool_mode: str | None = None,
 ) -> None:
     """Solves and optimizes the best team against a specific Challenge BossStage using the AI Teambuilder."""
     with _ui_boundary(console):
-        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+        from dokkan_eza_link_farmer.ai.ownership_store import OwnershipStore
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
         render_ai_stage_synthesis_header(stage, console=console)
         mission_batch = (
             prompt_stage_missions(stage, engine.dokkandb, console) if prompt_missions else None
         )
 
-        candidate_pool = engine.team_builder.load_user_box()
-        if len(candidate_pool) < 6:
-            catalog = engine.dokkandb.get_cards_catalog()
-            candidate_pool = [DokkanCard.from_dokkandb(raw) for raw in catalog[:400]]
+        selected_mode = pool_mode
+        if selected_mode is None:
+            pool_choices = [
+                questionary.Choice(
+                    title="Lazy Box (DokkanDB) — interactive ownership", value="lazy"
+                ),
+                questionary.Choice(
+                    title="Best-in-Slot (Theoretical — ignore ownership)", value="bis"
+                ),
+            ]
+            if os.path.exists(AppPaths.get_user_box_path()):
+                pool_choices.append(
+                    questionary.Choice(title="Scanned Box (user_box.json)", value="scanned")
+                )
+            has_user_box = os.path.exists(AppPaths.get_user_box_path()) or bool(
+                getattr(engine.team_builder, "user_box", None)
+            )
+            if prompt_missions and os.isatty(0):
+                selected_mode = questionary.select(
+                    "Select candidate pool:", choices=pool_choices, default=pool_choices[0]
+                ).ask()
+                if not selected_mode:
+                    return
+            else:
+                selected_mode = "scanned" if has_user_box else "lazy"
 
+        if selected_mode == "scanned":
+            try:
+                candidate_pool = engine.team_builder.load_user_box()
+            except (FileNotFoundError, ValueError) as exc:
+                console.print(f"[bold red]❌ {exc}[/bold red]")
+                return
+            shortlist = None
+            try:
+                with console.status(
+                    f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
+                ):
+                    rec, shortlist = engine.team_builder.select_best_team_for_boss(
+                        candidate_pool=candidate_pool,
+                        boss_stage=stage,
+                        language=get_language(),
+                        use_ai_advisor=use_ai_advisor,
+                        generate_tactics=generate_tactics,
+                        mission_batch=mission_batch,
+                    )
+            except Exception as e:
+                console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
+                rec = engine.team_builder.build_team_plan(
+                    candidate_pool[:6],
+                    language=get_language(),
+                    generate_tactics=generate_tactics,
+                    boss_stage=stage,
+                )
+            (on_render or render_team_presentation)(
+                rec,
+                title=f"🔄 {t('cli.ai.rotations_for_stage', stage=stage.stage_name)}",
+                shortlist=shortlist,
+            )
+            return
+
+        cat_ids = _extract_mission_category_ids(mission_batch)
+        cat_names = _extract_mission_category_names(mission_batch)
+        store = OwnershipStore()
+        max_iterations = 1 if selected_mode == "bis" else 10
+        rec = None
         shortlist = None
+
         try:
             with console.status(
-                f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
+                "[bold cyan]⏳ Loading & hydrating DokkanDB catalog candidates...[/bold cyan]",
+                spinner="dots",
             ):
-                rec, shortlist = engine.team_builder.select_best_team_for_boss(
-                    candidate_pool=candidate_pool,
-                    boss_stage=stage,
-                    language=get_language(),
-                    use_ai_advisor=use_ai_advisor,
-                    generate_tactics=generate_tactics,
-                    mission_batch=mission_batch,
+                full_pool = engine.team_builder.load_catalog_pool(
+                    engine.dokkandb,
+                    category_ids=cat_ids,
+                    required_category_names=cat_names,
                 )
-        except Exception as e:
-            console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
-            rec = engine.team_builder.build_team_plan(
-                candidate_pool[:6],
-                language=get_language(),
-                generate_tactics=generate_tactics,
-                boss_stage=stage,
+                if len(full_pool) < 6 and (cat_ids or cat_names):
+                    full_pool = engine.team_builder.load_catalog_pool(
+                        engine.dokkandb, category_ids=None
+                    )
+        except Exception as exc:
+            console.print(f"[bold red]❌ Failed to load catalog pool: {exc}[/bold red]")
+            return
+
+        console.print(f"[dim]Loaded {len(full_pool)} playable candidates from DokkanDB.[/dim]")
+
+        for _iteration in range(max_iterations):
+            excluded = set() if selected_mode == "bis" else store.excluded_ids
+            candidate_pool = [
+                c
+                for c in full_pool
+                if int(getattr(c, "card_id", getattr(c, "id", 0)) or 0) not in excluded
+            ]
+            if len(candidate_pool) < 6:
+                if len(candidate_pool) == 0:
+                    console.print(
+                        "[bold red]❌ No playable units loaded from catalog for these filters.[/bold red]"
+                    )
+                elif selected_mode == "bis":
+                    console.print(
+                        f"[bold red]❌ No valid Best-in-Slot team found for this stage/mission "
+                        f"(candidates hydrated: {len(candidate_pool)}).[/bold red]"
+                    )
+                else:
+                    console.print(
+                        f"[bold red]❌ No valid team remains after excluding {len(excluded)} "
+                        f"missing units (candidates left: {len(candidate_pool)}).[/bold red]"
+                    )
+                return
+
+            try:
+                with console.status(
+                    f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
+                ):
+                    rec, shortlist = engine.team_builder.select_best_team_for_boss(
+                        candidate_pool=candidate_pool,
+                        boss_stage=stage,
+                        language=get_language(),
+                        use_ai_advisor=use_ai_advisor,
+                        generate_tactics=generate_tactics,
+                        mission_batch=mission_batch,
+                        excluded_ids=excluded,
+                    )
+            except Exception as e:
+                console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
+                rec = engine.team_builder.build_team_plan(
+                    candidate_pool[:6],
+                    language=get_language(),
+                    generate_tactics=generate_tactics,
+                    boss_stage=stage,
+                )
+
+            if selected_mode == "bis":
+                break
+
+            six_cards = _extract_six_team_cards(rec)
+            unconfirmed = [c for c in six_cards if not store.is_owned(c.card_id)]
+            if not unconfirmed:
+                break
+
+            console.print("\n[bold cyan]🆕 New proposed units to confirm:[/bold cyan]")
+            choices = []
+            for c in unconfirmed:
+                rarity = getattr(c, "rarity", "UR")
+                elem = getattr(c, "element", "")
+                title_str = getattr(c, "title", "")
+                label = f"{c.card_id} · {c.name} · {elem} · {rarity} · {title_str}".strip(" ·")
+                console.print(f"  • {label}")
+                choices.append(questionary.Choice(title=label, value=c.card_id, checked=True))
+
+            selected_owned = questionary.checkbox(
+                "Confirm owned units (Space to uncheck units you do NOT own, Enter to confirm)",
+                choices=choices,
+            ).ask()
+            if selected_owned is None:
+                return
+
+            owned_set = {int(cid) for cid in selected_owned}
+            missing_set = {c.card_id for c in unconfirmed if c.card_id not in owned_set}
+            store.mark_owned(owned_set)
+            store.mark_missing(missing_set)
+            store.save()
+
+            if not missing_set:
+                break
+
+        if rec is None:
+            console.print(
+                "[bold red]❌ Team synthesis failed: no recommendation was generated.[/bold red]"
             )
+            return
 
         (on_render or render_team_presentation)(
             rec,
@@ -1483,6 +1723,9 @@ def handle_ai_interactive(
                 questionary.Choice(title=t("cli.ai.opt_partner"), value="partner"),
                 questionary.Choice(title=t("cli.ai.opt_status"), value="status"),
                 questionary.Choice(title=t("cli.ai.opt_config"), value="config"),
+                questionary.Choice(
+                    title="📦 Manage Lazy Box Ownership (ownership.json)", value="ownership"
+                ),
                 questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"),
             ]
             action = questionary.select(t("cli.ai.menu_title"), choices=choices).ask()
@@ -1549,6 +1792,8 @@ def handle_ai_interactive(
                 )
         elif action in ("config", "switch"):
             (on_config or (lambda: ai_configure_model(engine, console, on_status=on_status)))()
+        elif action == "ownership":
+            _manage_ownership_menu(console)
         elif action in ("run", "endgame", "ai-run"):
             stage_target = explicit_stage or (remaining[0] if remaining else None)
             stage = (
