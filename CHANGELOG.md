@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.1.0] - 2026-12-06
+
+### Architecture, Resilience & Atomic Persistence
+- **Atomic Writes & Config Deep-Merge (`core.system_tools`, `core.bot_engine`, `automation.vision`, `ai/`, `integrations/`)**: added `atomic_write_json` and `atomic_write_yaml` across config and cache persistence, deep-merged user `settings.yaml` onto packaged defaults with schema convergence and corrupted-YAML fallback, and delegated screenshot saving from `BotEngine` to `Vision.save_frame` to remove `cv2` from `core/`.
+- **HTTP Boundary Isolation & Diagnostics (`integrations.dokkandb_client`, `integrations.adb_client`, `ai.syncer`, `core.system_tools`)**: moved catalog chunk, thumbnail, retry/429 backoff, and rate-limit cooldown HTTP operations from `DokkanSyncer` into `DokkanDBClient` with client injection, and replaced silent `except Exception: pass` blocks with narrowed exceptions and debug/warning logs.
+
+### Verification Matrix, Tooling & Testing
+- **Fast-Tier Invariant Gates & Cleanup (`tools/run_matrix.py`, `tests/ci/test_architectural_invariants.py`, `ARCHITECTURE.md`)**: promoted `test_architectural_invariants.py` and `test_version_parity.py` into `_COMMON_CHECKS` (`fast`/`pr`/`release`), added AST gates banning `cv2` in `core/` and HTTP clients in `ai/`, removed obsolete `tools/self_improve_scanner.py`, and updated `ARCHITECTURE.md`.
+- **Expanded & Faster Test Suites (`tests/`)**: added unit coverage for atomic writes, config deep-merge/fallback, `DokkanSyncer` client delegation, and corrupted JSON cache warnings; reused module-scoped `shared_vision` and injected `fake_dokkandb` across automation and endgame suites.
+
 ## [v3.0.0] - 2026-12-06
 
 ### Breaking Changes
