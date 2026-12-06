@@ -478,13 +478,13 @@ class TestSchemaSerializationImmutability:
         assert loaded_card.name == "Pickle Goku"
 
     def test_pyinstaller_hidden_imports(self) -> None:
-        """Verifies scripts/build_dist.py has hidden-import declarations for modular submodules."""
+        """Verifies build_exe.py has hidden-import declarations for modular submodules."""
         import ast
         from pathlib import Path
 
         # Resolve repository root: tests/ai -> tests -> repo root
-        build_file = Path(__file__).resolve().parent.parent.parent / "scripts" / "build_dist.py"
-        assert build_file.exists(), "scripts/build_dist.py must exist"
+        build_file = Path(__file__).resolve().parent.parent.parent / "build_exe.py"
+        assert build_file.exists(), "build_exe.py must exist"
         tree = ast.parse(build_file.read_text(encoding="utf-8"))
 
         hidden_imports: list[str] = []

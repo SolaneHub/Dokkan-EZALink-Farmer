@@ -7,7 +7,7 @@ and real-time pauses in test loops without altering production semantics.
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import Any, Self
 from unittest.mock import patch
 
 
@@ -65,7 +65,7 @@ class VirtualClock:
         with self._lock:
             return sum(self._sleep_history)
 
-    def start(self) -> VirtualClock:
+    def start(self) -> Self:
         """Applies monkeypatches to `time.time`, `time.monotonic`, `time.sleep`, and `asyncio.sleep`."""
         if self._patches:
             return self
@@ -86,7 +86,7 @@ class VirtualClock:
             p = self._patches.pop()
             p.stop()
 
-    def __enter__(self) -> VirtualClock:
+    def __enter__(self) -> Self:
         return self.start()
 
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:

@@ -1,3 +1,0 @@
-"""
-DokkanBattleBot Test Suite.
-"""
