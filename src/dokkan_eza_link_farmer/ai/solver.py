@@ -51,6 +51,7 @@ from dokkan_eza_link_farmer.ai.solver_scoring import (
     get_base_form_name,
     get_phase_matchup_and_class,
 )
+from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
@@ -455,6 +456,60 @@ class DokkanConstraintSolver:
                 scored.sort(key=lambda item: (item[2], item[1]), reverse=True)
             else:
                 scored.sort(key=lambda item: item[1], reverse=True)
+
+            if boss_stage is not None and len(scored) > 1:
+                cand_map = {c.id: eligible_pairs for c, _, eligible_pairs in tier_cands}
+                top_k = scored[:8]
+                reranked: list[tuple[DokkanCard, float, int]] = []
+                for c, base_l_score, cov_prio in top_k:
+                    l_ev = evaluate_card(c, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache)
+                    pairs = cand_map.get(c.id, [])
+                    sub_pool = [o for o, _ in pairs]
+                    if has_mission_reqs and mission_batch is not None:
+                        req_cats = set(getattr(mission_batch, "required_categories", []) or [])
+                        if req_cats:
+                            mission_subs = [
+                                o for o in sub_pool if set(o.categories or []) & req_cats
+                            ]
+                            if len(mission_subs) >= 5:
+                                sub_pool = mission_subs
+                    sub_scored = sorted(
+                        (
+                            (
+                                o,
+                                evaluate_card(
+                                    o, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache
+                                ).score,
+                            )
+                            for o in sub_pool
+                        ),
+                        key=lambda pair: pair[1],
+                        reverse=True,
+                    )[:5]
+                    sub_scores = [s for _, s in sub_scored]
+                    neg_penalty = sum(25.0 for s in sub_scores if s < 0)
+                    synergy_bonus = 0.0
+                    if len(sub_scored) == 5:
+                        cand_team = [c, *(o for o, _ in sub_scored)]
+                        rots = optimize_rotations_for_team(cand_team, boss_stage=boss_stage)
+                        for rp in rots[:2]:
+                            n_links = len(rp.shared_links)
+                            ki_links = getattr(rp, "ki_from_links", 0)
+                            if n_links <= 1:
+                                synergy_bonus -= 35.0
+                            if ki_links == 0:
+                                synergy_bonus -= 20.0
+                            if n_links > 1 and ki_links > 0:
+                                synergy_bonus += n_links * 4.0 + ki_links * 1.5
+                    team_total = 2.0 * l_ev.score + sum(sub_scores) - neg_penalty + synergy_bonus
+                    combined = base_l_score * 0.25 + team_total * 0.15
+                    reranked.append((c, combined, cov_prio))
+                if has_mission_reqs:
+                    reranked.sort(key=lambda item: (item[2], item[1]), reverse=True)
+                else:
+                    reranked.sort(key=lambda item: item[1], reverse=True)
+                return reranked[0][0], reranked[0][1]
+
             return scored[0][0], scored[0][1]
 
         raise ValueError(

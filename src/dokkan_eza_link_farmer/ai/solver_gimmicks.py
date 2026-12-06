@@ -376,28 +376,15 @@ def evaluate_boss_gimmicks(
 
     delta += _score_phase_matchups(card, prof, ctx, card_dr, card_has_guard, counters, penalties)
 
-    if ctx.cancels_dodge_any and (prof.dodge_chance_percent > 0 or prof.has_dodge):
-        effective_dodge = prof.dodge_chance_percent if prof.dodge_chance_percent > 0 else 30
-        penalties.append(f"Dodge ({effective_dodge}%) neutralized by Boss (Cancels Dodge)")
-        dr_base = max(
-            prof.max_dr,
-            card.base_form.passive_tags.dr_base_percent
-            if card.base_form and card.base_form.passive_tags
-            else 0,
+    if ctx.cancels_dodge_any and (
+        prof.dodge_chance_percent > 0 or prof.has_dodge or prof.enemy_conditional_dodge > 0
+    ):
+        effective_dodge = (
+            prof.dodge_chance_percent
+            if prof.dodge_chance_percent > 0
+            else (prof.enemy_conditional_dodge if prof.enemy_conditional_dodge > 0 else 30)
         )
-        effective_dr = prof.permanent_dr if ctx.is_long_event else dr_base
-        if cond_dr > effective_dr:
-            effective_dr = cond_dr
-        elif has_enemy_cond and not enemy_cond_matched and not ctx.is_long_event:
-            effective_dr = prof.permanent_dr
-        stacking_reliable = prof.has_stacking_def and not ctx.is_multi_battle
-        if not card_has_guard and effective_dr < 40 and not stacking_reliable:
-            delta -= 60.0
-            penalties.append(
-                "Severe Glass Cannon Vulnerability: relies on dodge but lacks Guard/DR against Cancels Dodge (-60.0)"
-            )
-        else:
-            counters.append("Resilience preserved via Guard/DR/Stacking despite Cancels Dodge")
+        penalties.append(f"Dodge ({effective_dodge}%) neutralized by Boss (Cancels Dodge)")
 
     if ctx.is_multi_battle:
         is_intro_only = (

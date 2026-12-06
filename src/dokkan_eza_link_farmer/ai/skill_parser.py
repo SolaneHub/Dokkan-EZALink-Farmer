@@ -129,6 +129,8 @@ class _PassiveScanState:
     has_on_hit_dr: bool = False
     has_on_hit_def: bool = False
     is_once_only_dr: bool = False
+    has_post_attack_dr: bool = False
+    post_attack_dr_percent: int = 0
     has_pre_attack_only_dr: bool = False
     pre_attack_dr: int = 0
     pre_attack_ki_req: int | None = None
@@ -313,8 +315,24 @@ def _apply_dr_line(line: str, lf: _LineFlags, hctx: _HeaderContext, st: _Passive
             st.has_orb_conditional_dr = True
         if lf.on_hit:
             st.has_on_hit_dr = True
-        if lf.once_only or lf.before_receiving:
+        is_multi_turn_entrance = (
+            "entrance animation" in hctx.header.lower() and lf.turns is not None and lf.turns >= 3
+        )
+        if lf.before_receiving or (lf.once_only and not is_multi_turn_entrance):
             st.is_once_only_dr = True
+        hdr_l = hctx.header.lower()
+        line_l = line.lower()
+        if (
+            "per attack performed" in hdr_l
+            or "each attack performed" in hdr_l
+            or "for every attack performed" in hdr_l
+            or "when attacking" in hdr_l
+        ) and ("within the turn" in line_l or "within the turn" in hdr_l):
+            st.has_post_attack_dr = True
+            extra_dr = 30 if val <= 10 else val
+            st.post_attack_dr_percent = max(
+                st.post_attack_dr_percent, min(80, st.pre_hit_dr + extra_dr)
+            )
         if lf.pre_attack:
             st.has_pre_attack_only_dr = True
             st.pre_attack_dr = max(st.pre_attack_dr, val)
@@ -653,6 +671,10 @@ def _finalize_passive_state(
         has_on_hit_dr=st.has_on_hit_dr,
         has_on_hit_def=st.has_on_hit_def,
         is_once_only_dr=st.is_once_only_dr,
+        has_post_attack_dr=st.has_post_attack_dr,
+        post_attack_dr_percent=(
+            min(80, st.pre_hit_dr + st.post_attack_dr_percent) if st.has_post_attack_dr else 0
+        ),
         has_pre_attack_only_dr=st.has_pre_attack_only_dr,
         pre_attack_dr=st.pre_attack_dr,
         pre_attack_ki_req=st.pre_attack_ki_req,

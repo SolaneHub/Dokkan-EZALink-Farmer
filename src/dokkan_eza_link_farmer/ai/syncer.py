@@ -787,10 +787,64 @@ def enrich_card_data(
                 t if isinstance(t, dict) else t.to_dict() for t in card_data["transformations"]
             ]
 
+        if not trans_list:
+            tids = parse_transformation_ids(
+                card_data.get("transformation_ids") or enriched.get("transformation_ids")
+            )
+            for idx, tid in enumerate(tids):
+                try:
+                    side_b_raw = client.get_card(tid) if client else None
+                except Exception:
+                    side_b_raw = None
+                if not isinstance(side_b_raw, dict):
+                    continue
+                side_b_name = str(side_b_raw.get("name", "") or "").replace("\n", " ").strip()
+                side_b_passive = str(
+                    side_b_raw.get("eza_passive_skill_description")
+                    or side_b_raw.get("passive_skill_description")
+                    or ""
+                )
+                side_b_elem = int(side_b_raw.get("element", enriched.get("element", 0)) or 0)
+                side_b_tags = parse_passive_tags(side_b_passive)
+                trans_list.append(
+                    {
+                        "form_id": tid,
+                        "form_index": idx + 1,
+                        "form_name": side_b_name,
+                        "element": side_b_elem,
+                        "min_turn": 4,
+                        "passive_skill_text": side_b_passive,
+                        "passive_tags": side_b_tags.to_dict(),
+                    }
+                )
+
         if trans_list:
             enriched["transformations"] = trans_list
 
     return enriched
+
+
+def parse_transformation_ids(raw_tids: Any) -> list[int]:
+    """Parses DokkanDB transformation_ids from JSON string, list, or None."""
+    if not raw_tids:
+        return []
+    if isinstance(raw_tids, str):
+        try:
+            parsed = json.loads(raw_tids)
+            raw_tids = parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+    if not isinstance(raw_tids, list):
+        return []
+    out: list[int] = []
+    for item in raw_tids:
+        try:
+            tid = int(item)
+            if tid > 0 and tid not in out:
+                out.append(tid)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def enrich_box_cards(

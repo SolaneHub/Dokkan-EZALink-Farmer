@@ -28,6 +28,10 @@ from dokkan_eza_link_farmer.ai.solver_gimmicks import (
     get_phase_matchup_and_class,
     resolve_enemy_cond,
 )
+from dokkan_eza_link_farmer.ai.stats_engine import (
+    StructuredDefenseProfile,
+    compute_defense_profile,
+)
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.boss_models import BossStage
@@ -66,6 +70,18 @@ class CandidateEvaluation:
         return ", ".join(self.card.categories[:3]) if self.card.categories else ""
 
 
+def _try_structured_profile(card: DokkanCard, lead_pct: float) -> StructuredDefenseProfile | None:
+    """Best-effort lookup of 55% HiPo / Link Lv.10 structured defense profile."""
+    cid = int(getattr(card, "id", 0) or 0)
+    if cid <= 0:
+        return None
+    try:
+        prof = compute_defense_profile(cid, lead_pct=lead_pct, cache_only=True)
+    except Exception:
+        return None
+    return prof if prof.base_def_55 > 0 else None
+
+
 def estimate_sot_defense(
     card: DokkanCard,
     lead_pct: float = 170.0,
@@ -76,6 +92,11 @@ def estimate_sot_defense(
     raw_def = int(card.defense or 0)
     if raw_def >= 50_000:
         return raw_def
+
+    if def_mech is None:
+        struct_prof = _try_structured_profile(card, lead_pct)
+        if struct_prof is not None and struct_prof.pre_attack_def > 0:
+            return int(struct_prof.pre_attack_def)
 
     if raw_def > 0:
         base_def = raw_def
@@ -125,7 +146,9 @@ def _simulate_damage_across_phases(
     has_passive_txt = bool((card.passive_skill or "").strip())
     if has_passive_txt:
         base_pre_hit_dr = prof.pre_hit_dr
-        base_pass_guard = prof.pre_hit_guard or (prof.has_guard and not prof.has_domain_only_guard)
+        base_pass_guard = prof.pre_hit_guard or (
+            prof.has_guard and prof.is_guard_unconditional and not prof.has_domain_only_guard
+        )
     else:
         bt = (
             card.base_form.passive_tags
@@ -139,12 +162,13 @@ def _simulate_damage_across_phases(
         )
         base_pass_guard = bool(
             prof.pre_hit_guard
-            or (prof.has_guard and not prof.has_domain_only_guard)
-            or (bt.has_guard if bt else False)
+            or (prof.has_guard and prof.is_guard_unconditional and not prof.has_domain_only_guard)
+            or (bt.has_guard and bt.is_guard_unconditional if bt else False)
         )
 
-    if prof.has_on_hit_defense or prof.has_on_hit_guard:
+    if prof.has_on_hit_guard:
         base_pass_guard = False
+    if prof.has_on_hit_dr and prof.pre_hit_dr == 0:
         base_pre_hit_dr = 0
     if prof.has_slot_1_only_guard and not base_s1:
         base_pass_guard = False
@@ -232,17 +256,11 @@ def _simulate_damage_across_phases(
                     worst_sa_guard = p_guard
                     worst_sa_dr = p_dr
                     worst_sa_matchup = p_matchup
-            if (
-                ctx.max_stage_sa >= 1_800_000
-                and ps.normal_atk > 0
-                and not p_guard
-                and p_dr <= 55
-                and p_dodge < 70
-            ):
+            if ctx.max_stage_sa >= 1_800_000 and ps.normal_atk > 0 and p_dr <= 55 and p_dodge < 70:
                 p_norm_dmg = calculate_damage_taken(
                     enemy_atk=ps.normal_atk,
                     type_matchup=p_matchup,
-                    has_passive_guard=False,
+                    has_passive_guard=p_guard,
                     dr_pct=p_dr,
                     def_stat=est_sot_def,
                     is_super_vs_extreme=p_s_vs_e,
@@ -559,6 +577,21 @@ def evaluate_card(
 
     if enemy_matched and prof.enemy_conditional_guard:
         has_pass_guard = True
+    struct_prof = _try_structured_profile(card, lead_pct)
+    dodge_pct = prof.dodge_chance_percent
+    post_attack_dr = prof.post_attack_dr_percent
+    if struct_prof is not None:
+        pre_hit_dr = round(struct_prof.pre_hit_dr)
+        post_attack_dr = round(struct_prof.post_attack_dr)
+        dodge_pct = round(struct_prof.dodge_chance)
+        has_pass_guard = bool(struct_prof.pre_hit_guard)
+        if pre_hit_dr >= 30:
+            score += (pre_hit_dr - 20) * 0.4
+        if post_attack_dr >= 40:
+            score += (post_attack_dr - 30) * 0.25
+        if post_attack_dr >= 50:
+            score += 35.0
+
     if enemy_matched:
         pre_hit_dr = max(pre_hit_dr, prof.enemy_conditional_dr)
 
@@ -605,21 +638,67 @@ def evaluate_card(
             )
 
     if worst_norm_dmg >= 500_000 and worst_norm_phase is not None:
+        # Evaluate floater survivability post-SA and after collecting orbs in Slot 2/3
+        sa_mult = 2.0 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.25
+        floater_def = int(est_sot_def * sa_mult)
+        floater_dr = min(80, worst_norm_dr + (15 if prof.has_orb_conditional_defense else 0))
+        raw_norm_pre_def = worst_norm_dmg + est_sot_def
+        raw_atk_est = int(raw_norm_pre_def / max(0.2, 1.0 - worst_norm_dr / 100.0))
+        floater_norm_dmg = max(0, int(raw_atk_est * (1.0 - floater_dr / 100.0)) - floater_def)
+        if floater_norm_dmg >= 500_000:
+            score -= 35.0
+            penalty_points.append(
+                f"Lethal Normal Attack Vulnerability: Naked {worst_norm_dr}% DR without Guard takes simulated {floater_norm_dmg:,} damage per normal hit in Phase {worst_norm_phase} from endgame boss (lethal even as floater) (-35.0)"
+            )
+    elif (
+        has_pass_guard
+        and worst_norm_dr < 30
+        and worst_norm_dmg >= 180_000
+        and worst_norm_phase is not None
+    ):
+        heavy_pen = 30.0 if (prof.has_on_hit_defense and est_sot_def < 180_000) else 20.0
+        score -= heavy_pen
+        penalty_points.append(
+            f"Heavy Normal Vulnerability: Naked Guard ({worst_norm_dr}% DR) takes {worst_norm_dmg:,} per normal pre-SA in Phase {worst_norm_phase} (-{heavy_pen:.1f})"
+        )
+
+    if (
+        boss_stage is not None
+        and any(getattr(p, "cancels_dodge", False) for p in boss_stage.phases)
+        and (prof.dodge_chance_percent > 0 or prof.enemy_conditional_dodge > 0)
+        and est_sot_def < 160_000
+        and pre_hit_dr == 0
+        and post_attack_dr < 40
+        and not has_pass_guard
+        and sim_sa_dmg >= 2_000_000
+    ):
         score -= 35.0
         penalty_points.append(
-            f"Lethal Normal Attack Vulnerability: Naked {worst_norm_dr}% DR without Guard takes simulated {worst_norm_dmg:,} damage per normal hit in Phase {worst_norm_phase} from endgame boss (lethal even as floater) (-35.0)"
+            "Low-DEF Dodge-Reliant Glass Cannon: neutralized dodge exposes <160k DEF to >=2M SA (-35.0)"
+        )
+    elif (
+        stage_ctx is not None
+        and stage_ctx.cancels_dodge_any
+        and pre_hit_dr < 30
+        and post_attack_dr < 40
+        and not has_pass_guard
+        and dodge_pct >= 50
+    ):
+        score -= 35.0
+        penalty_points.append(
+            "Cancels Dodge Exposure: dodge-reliant unit with <30% pre-DR & <40% post-DR (-35.0)"
         )
 
     if has_pass_guard and pre_hit_dr >= 30:
         def_tier = f"God Tank (Passive Guard + {pre_hit_dr}% DR)"
-    elif pre_hit_dr >= 60:
+    elif pre_hit_dr >= 50:
         def_tier = f"Heavy DR Tank ({pre_hit_dr}% DR)"
-    elif guard_type == "natural_guard":
-        def_tier = "Natural Guard Tank (Type Advantage)"
     elif has_pass_guard:
         def_tier = "Naked Guard Tank (Guard without DR)"
-    elif prof.dodge_chance_percent >= 70:
-        def_tier = f"High Dodge Specialist ({prof.dodge_chance_percent}%)"
+    elif post_attack_dr >= 50:
+        def_tier = f"Post-SA DR Tank ({post_attack_dr}% post-SA DR)"
+    elif dodge_pct >= 70:
+        def_tier = f"High Dodge Specialist ({dodge_pct}%)"
     else:
         def_tier = "Standard / Offensive Unit"
 

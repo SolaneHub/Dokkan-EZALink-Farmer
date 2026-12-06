@@ -178,6 +178,8 @@ class PassiveTags:
     has_on_hit_dr: bool = False
     has_on_hit_def: bool = False
     is_once_only_dr: bool = False
+    has_post_attack_dr: bool = False
+    post_attack_dr_percent: int = 0
     has_pre_attack_only_dr: bool = False
     pre_attack_dr_percent: int = 0
     pre_attack_dr_ki_req: int | None = None
@@ -603,6 +605,8 @@ class DefenseProfile:
     has_on_hit_dr: bool = False
     has_on_hit_def: bool = False
     is_once_only_dr: bool = False
+    has_post_attack_dr: bool = False
+    post_attack_dr_percent: int = 0
     has_pre_attack_only_dr: bool = False
     pre_attack_dr: int = 0
     pre_attack_ki_req: int | None = None
@@ -883,6 +887,8 @@ def build_defense_profile(
         has_on_hit_dr=has_on_hit_dr,
         has_on_hit_def=has_on_hit_def,
         is_once_only_dr=is_once_only_dr,
+        has_post_attack_dr=snap.has_post_attack_dr,
+        post_attack_dr_percent=snap.post_attack_dr_percent,
         has_pre_attack_only_dr=has_pre_attack_only_dr,
         pre_attack_dr=pre_attack_dr,
         pre_attack_ki_req=pre_attack_ki_req,

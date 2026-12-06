@@ -88,6 +88,23 @@ def calculate_link_synergy(
     if is_slot1_viable(card_a) or is_slot1_viable(card_b):
         score += 2.5
 
+    # Exact Link Lv.10 defensive bonus when both cards expose numeric link_ids
+    ids_a = {int(x) for x in (getattr(card_a, "link_ids", None) or []) if int(x) > 0}
+    ids_b = {int(x) for x in (getattr(card_b, "link_ids", None) or []) if int(x) > 0}
+    shared_ids = sorted(ids_a.intersection(ids_b))
+    if shared_ids:
+        try:
+            from dokkan_eza_link_farmer.ai.stats_engine import sum_link_def_and_survival
+            from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+
+            link_map = DokkanDBClient().get_link_skills_lv10(shared_ids)
+            link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(
+                link_map, shared_ids
+            )
+            score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
+        except Exception:
+            pass
+
     return score, shared, shared_ki
 
 
@@ -467,6 +484,33 @@ def evaluate_rotation_pair(
 
     a_s1_viable = is_slot1_viable(card_a, boss_stage)
     b_s1_viable = is_slot1_viable(card_b, boss_stage)
+
+    if not a_s1_viable and not b_s1_viable:
+        phases = getattr(boss_stage, "phases", None) or []
+        p1_cancels_dodge = bool(phases and getattr(phases[0], "cancels_dodge", False))
+
+        def _s1_fallback_adj(c: DokkanCard, other: DokkanCard) -> float:
+            p = get_defense_profile(c)
+            po = get_defense_profile(other)
+            adj = 0.0
+            # Penalize post-attack DR (Slot 2/3 profile) in Slot 1
+            if p.has_post_attack_dr:
+                adj -= 90.0
+            # Only penalize on-hit defense if unit lacks F1 dodge and partner has better pre-hit DR or base DEF
+            if (
+                p.has_on_hit_defense
+                and not (not p1_cancels_dodge and p.dodge_chance_percent >= 50)
+                and (po.pre_hit_dr > p.pre_hit_dr or po.sot_def_pct >= p.sot_def_pct)
+            ):
+                adj -= 80.0
+            if not p1_cancels_dodge and p.dodge_chance_percent >= 50:
+                adj += 60.0
+            # Prefer higher pre-hit DR and higher SOT DEF when both are S1=False
+            adj += p.pre_hit_dr * 1.5 + (p.sot_def_pct * 0.05)
+            return adj
+
+        a_def_priority += _s1_fallback_adj(card_a, card_b)
+        b_def_priority += _s1_fallback_adj(card_b, card_a)
 
     if a_locked and not b_locked:
         slot1, slot2 = card_b, card_a
