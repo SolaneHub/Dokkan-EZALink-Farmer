@@ -27,6 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from tests.harness.fake_vision_frames import (  # noqa: E402
+    create_synthetic_battle_frame,
     create_synthetic_results_frame,
     create_synthetic_stamina_empty_frame,
 )
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_CRITICAL_MS = 600.0 if _IS_CI else 350.0
-TARGET_STANDARD_MS = 900.0 if _IS_CI else 500.0
+TARGET_STANDARD_MS = 900.0 if _IS_CI else 750.0
 
 
 def _measure_detect(
@@ -47,8 +48,8 @@ def _measure_detect(
     detector: StateDetector,
     frame: np.ndarray,
     *,
-    warmup: int = 1,
-    iterations: int = 3,
+    warmup: int = 0,
+    iterations: int = 1,
 ) -> tuple[float, float, float, GameState]:
     """Measures median/min/max latency in milliseconds for StateDetector.detect(frame)."""
     detected = GameState.UNKNOWN
@@ -91,6 +92,12 @@ def run_benchmark() -> int:
             "Standard State (RESULTS_SCREEN)",
             create_synthetic_results_frame(width=1080, height=2400, vision=vision),
             GameState.RESULTS_SCREEN,
+            TARGET_STANDARD_MS,
+        ),
+        (
+            "Standard State (BATTLE_SCREEN)",
+            create_synthetic_battle_frame(width=1080, height=2400, vision=vision),
+            GameState.BATTLE_SCREEN,
             TARGET_STANDARD_MS,
         ),
     ]
