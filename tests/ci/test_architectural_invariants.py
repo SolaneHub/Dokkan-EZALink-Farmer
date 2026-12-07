@@ -138,11 +138,7 @@ def test_ai_layer_does_not_import_http_clients() -> None:
 def test_automation_tasks_do_not_import_cv2() -> None:
     """Verify automation/tasks/*.py never imports cv2 directly."""
     tasks_dir = SRC_DIR / "automation" / "tasks"
-    # Legacy eza_farm.py is outside the current refactor perimeter.
-    legacy_exempt = {"eza_farm.py"}
     for py_file in tasks_dir.glob("*.py"):
-        if py_file.name in legacy_exempt:
-            continue
         imported = _extract_imported_modules(py_file)
         forbidden = [mod for mod in imported if mod == "cv2" or mod.startswith("cv2.")]
         rel = py_file.relative_to(SRC_DIR)
@@ -269,12 +265,9 @@ def test_settings_yaml_contract() -> None:
 
 _DEFAULT_MAX_LOC = 1000
 _LEGACY_LOC_CEILINGS: dict[str, int] = {
-    "ai/card_models.py": 1233,
     "ai/endgame/runner.py": 1119,
-    "ai/endgame/telemetry.py": 1066,
     "ai/synergy.py": 1034,
     "automation/tasks/link_level_farm.py": 1080,
-    "automation/vision.py": 1231,
     "integrations/dokkandb_client.py": 1097,
 }
 

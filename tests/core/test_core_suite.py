@@ -301,7 +301,7 @@ class TestAppPaths:
     def test_episodic_memory_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_eza_link_farmer.ai.endgame.telemetry import EpisodicMemory
+        from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         mem = EpisodicMemory()

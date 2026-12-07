@@ -7,7 +7,7 @@ FakeADBClient, VirtualClock, and synthetic frame sequences without emulators or 
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
@@ -64,20 +64,6 @@ class FakeVision:
             return meta.get(template_name)
         return self._fallback.find_template(screen, template_name, threshold, scales)
 
-    def find_ok_button(
-        self, screen: np.ndarray, threshold: float = 0.80
-    ) -> tuple[int, int, float] | None:
-        meta = getattr(screen, "meta_lookup", None)
-        if meta is not None:
-            return meta.get("button_ok")
-        return self._fallback.find_ok_button(screen, threshold)
-
-    def find_attempt_again_button(self, screen: np.ndarray) -> tuple[int, int] | None:
-        meta = getattr(screen, "meta_lookup", None)
-        if meta is not None:
-            return cast("tuple[int, int] | None", meta.get("button_attempt_again"))
-        return self._fallback.find_attempt_again_button(screen)
-
     def find_any_template(
         self,
         screen: np.ndarray,
@@ -93,58 +79,6 @@ class FakeVision:
             return None
         return self._fallback.find_any_template(screen, template_names, threshold)
 
-    def has_auto_controls(self, screen: np.ndarray) -> bool:
-        _ = screen
-        return True
-
-    def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        _ = screen
-        return None
-
-    def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        _ = screen
-        return None
-
-    def _find_xy(self, screen: np.ndarray, template_name: str) -> tuple[int, int] | None:
-        match = self.find_template(screen, template_name)
-        return (match[0], match[1]) if match is not None else None
-
-    def find_quest_button(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "button_quest")
-
-    def find_badge_area_39(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "badge_area_39")
-
-    def find_badge_area_35(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "badge_area_35")
-
-    def find_stage_area39_3(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "stage_area39_3")
-
-    def find_stage_area35_1(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "stage_area35_1")
-
-    def find_chapter_6(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "chapter_6")
-
-    def is_boost_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "button_boost_off")
-
-    def find_stage_saiyan_training(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "stage_saiyan_training")
-
-    def find_deck_remove_all(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "button_deck_remove_all")
-
-    def find_yellow_sort_button(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "button_sort_yellow")
-
-    def find_auto_map_on(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "map_auto_on")
-
-    def find_auto_battle_on(self, screen: np.ndarray) -> tuple[int, int] | None:
-        return self._find_xy(screen, "button_auto_battle")
-
     def load_template(self, template_name: str) -> np.ndarray | None:
         return self._fallback.load_template(template_name)
 
@@ -159,6 +93,10 @@ class FakeVision:
         threshold: float = 0.78,
         min_distance: int = 80,
     ) -> list[tuple[int, int, float]]:
+        meta = getattr(screen, "meta_lookup", None)
+        if meta is not None:
+            match = meta.get(template_name)
+            return [match] if match is not None else []
         return self._fallback.find_all_templates(screen, template_name, threshold, min_distance)
 
     def find_banner_on_screen(
@@ -169,36 +107,6 @@ class FakeVision:
         scales: list[float] | None = None,
     ) -> tuple[int, int, float] | None:
         return self._fallback.find_banner_on_screen(screen, banner_img, threshold, scales)
-
-    def is_filter_dialog_open(self, screen: np.ndarray) -> bool:
-        return self._fallback.is_filter_dialog_open(screen)
-
-    def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]:
-        return self._fallback.get_link_level_filter_status(screen)
-
-    def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
-        return self._fallback.get_team_slots_in_box(screen)
-
-    def is_filter_released_selected(self, screen: np.ndarray) -> bool:
-        return self._fallback.is_filter_released_selected(screen)
-
-    def is_filter_ur_selected(self, screen: np.ndarray) -> bool:
-        return self._fallback.is_filter_ur_selected(screen)
-
-    def is_filter_lr_selected(self, screen: np.ndarray) -> bool:
-        return self._fallback.is_filter_lr_selected(screen)
-
-    def get_filter_ur_coords(self, screen: np.ndarray) -> tuple[int, int]:
-        return self._fallback.get_filter_ur_coords(screen)
-
-    def get_filter_lr_coords(self, screen: np.ndarray) -> tuple[int, int]:
-        return self._fallback.get_filter_lr_coords(screen)
-
-    def get_top_box_card_coords(self, screen: np.ndarray, count: int = 6) -> list[tuple[int, int]]:
-        return self._fallback.get_top_box_card_coords(screen, count)
-
-    def find_first_unselected_card(self, screen: np.ndarray) -> tuple[int, int]:
-        return self._fallback.find_first_unselected_card(screen)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._fallback, name)
@@ -292,7 +200,10 @@ class AutomatedScenarioRunner:
         # BATTLE_SCREEN
         self._state_frames[GameState.BATTLE_SCREEN] = self._create_fast_frame(
             GameState.BATTLE_SCREEN,
-            {"button_auto_battle": (int(w * 0.85), int(h * 0.05), 1.0)},
+            {
+                "button_auto_battle": (int(w * 0.85), int(h * 0.05), 1.0),
+                "btn_auto_battle_on": (int(w * 0.85), int(h * 0.88), 1.0),
+            },
         )
 
         # KO_SCREEN
@@ -304,7 +215,10 @@ class AutomatedScenarioRunner:
         # MAP_SCREEN
         self._state_frames[GameState.MAP_SCREEN] = self._create_fast_frame(
             GameState.MAP_SCREEN,
-            {"map_auto_on": (int(w * 0.15), int(h * 0.10), 1.0)},
+            {
+                "map_auto_on": (int(w * 0.15), int(h * 0.10), 1.0),
+                "btn_auto_map_on": (int(w * 0.15), int(h * 0.88), 1.0),
+            },
         )
 
         # STAMINA_EMPTY

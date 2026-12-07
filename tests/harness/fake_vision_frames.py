@@ -155,6 +155,23 @@ def draw_level_and_sa(
     )
 
 
+def draw_detail_page_dot(
+    img: np.ndarray,
+    detail_page: int = 3,
+) -> None:
+    """Highlights the requested pagination dot (1..5) in orange for detect_current_card_detail_page."""
+    from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
+        DOT_X_RATIOS,
+        get_detail_dots_y_ratio,
+    )
+
+    h, w = img.shape[:2]
+    idx = max(0, min(len(DOT_X_RATIOS) - 1, detail_page - 1))
+    cx = int(w * DOT_X_RATIOS[idx])
+    cy = int(h * get_detail_dots_y_ratio(h / float(w)))
+    cv2.circle(img, (cx, cy), 10, (20, 140, 220), -1)
+
+
 def create_synthetic_card_detail_frame(
     subname: str,
     name: str,
@@ -169,9 +186,21 @@ def create_synthetic_card_detail_frame(
     has_back_button: bool = True,
     width: int = 1080,
     height: int = 2400,
+    detail_page: int | None = None,
+    art_seed: int | None = None,
 ) -> np.ndarray:
     """Creates a complete synthetic Dokkan Battle 1080x2400 Character Details screen."""
     frame = np.zeros((height, width, 3), dtype=np.uint8)
+
+    if art_seed is not None:
+        color = (
+            (art_seed * 67 + 40) % 255,
+            (art_seed * 131 + 80) % 255,
+            (art_seed * 197 + 120) % 255,
+        )
+        frame[int(height * 0.30) : int(height * 0.55), int(width * 0.25) : int(width * 0.75)] = (
+            color
+        )
 
     draw_navigation_controls(
         frame,
@@ -188,6 +217,8 @@ def create_synthetic_card_detail_frame(
         curr_sa=curr_sa,
         max_sa=max_sa,
     )
+    if detail_page is not None:
+        draw_detail_page_dot(frame, detail_page=detail_page)
 
     return frame
 

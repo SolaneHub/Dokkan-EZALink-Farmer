@@ -13,9 +13,9 @@ from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.mission_solver import MissionParser
-from dokkan_eza_link_farmer.ai.synergy import RotationPair
+from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.ui import briefing, panels, wizards
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI
@@ -1554,7 +1554,8 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
 def test_briefing_mirrored_domain_leader_always_warns_even_when_friend_is_none() -> None:
     """Mirrored Domain leaders (friend_leader=None or same ID) always print the Domain warning."""
     from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard, RotationPair, TeamRecommendation
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
     from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
 
     domain_lead = DokkanCard(

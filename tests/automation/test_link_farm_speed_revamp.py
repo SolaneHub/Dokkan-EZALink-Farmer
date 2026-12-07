@@ -340,24 +340,8 @@ class TestLinkLevelFarmingRevamp:
     def test_check_and_swap_rebuilds_team_when_any_slot_missing(
         self, shared_vision: Vision
     ) -> None:
-        class _SwapFakeVision(FakeVision):
-            def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
-                meta = getattr(screen, "meta_lookup", None)
-                if meta is not None:
-                    return [s for s in range(1, 7) if f"badge_team_slot_{s}" in meta]
-                return super().get_team_slots_in_box(screen)
-
-            def get_top_box_card_coords(
-                self, screen: np.ndarray, count: int = 6
-            ) -> list[tuple[int, int]]:
-                h, w = screen.shape[:2]
-                return [
-                    (int(w * (0.12 + (i % 5) * 0.19)), int(h * (0.50 + (i // 5) * 0.10)))
-                    for i in range(count)
-                ]
-
         fake_adb = FakeADBClient()
-        vision = _SwapFakeVision(fallback=shared_vision)
+        vision = FakeVision(fallback=shared_vision)
         config = {
             "link_leveling": {
                 "auto_swap_maxed_units": True,
@@ -454,15 +438,17 @@ class TestAutoControlHardening:
         gray3 = cv2.cvtColor(cv2.cvtColor(on_tmpl, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
         desat_on = cv2.addWeighted(on_tmpl, 0.55, gray3, 0.45, 0)
 
+        from dokkan_eza_link_farmer.automation import screen_finders
+
         canvas_on = np.zeros((2400, 1080, 3), dtype=np.uint8)
         canvas_on[2078 : 2078 + on_tmpl.shape[0], 620 : 620 + on_tmpl.shape[1]] = desat_on
-        assert vision.find_auto_battle_off(canvas_on) is None
-        assert vision.find_auto_battle_on(canvas_on) is not None
+        assert screen_finders.find_auto_battle_off(vision, canvas_on) is None
+        assert screen_finders.find_auto_battle_on(vision, canvas_on) is not None
 
         # Genuine grey OFF button must still be detected
         canvas_off = np.zeros((2400, 1080, 3), dtype=np.uint8)
         canvas_off[2078 : 2078 + off_tmpl.shape[0], 620 : 620 + off_tmpl.shape[1]] = off_tmpl
-        assert vision.find_auto_battle_off(canvas_off) is not None
+        assert screen_finders.find_auto_battle_off(vision, canvas_off) is not None
 
     def test_ensure_stage_auto_controls_cooldown_prevents_double_toggle(
         self, shared_vision: Vision
@@ -479,26 +465,10 @@ class TestAutoControlHardening:
         assert len(fake_adb.tap_history) == 1
 
     def test_check_team_links_uses_only_level_up_possible_and_detects_missing_slot(self) -> None:
-        class _FilterStubVision(Vision):
-            def is_filter_dialog_open(self, screen: np.ndarray) -> bool:
-                _ = screen
-                return True
-
-            def is_filter_released_selected(self, screen: np.ndarray) -> bool:
-                _ = screen
-                return True
-
-            def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]:
-                _ = screen
-                return {
-                    "has_link_section": True,
-                    "level_up_possible": {"selected": False, "coords": (300, 1200)},
-                    "all_at_max": {"selected": False, "coords": (700, 1200)},
-                    "ok_button": (540, 2232),
-                }
+        from unittest.mock import patch
 
         fake_adb = FakeADBClient()
-        vision = _FilterStubVision()
+        vision = Vision()
         task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})
 
         frame_all_6 = np.zeros((2400, 1080, 3), dtype=np.uint8)
@@ -508,8 +478,28 @@ class TestAutoControlHardening:
             )
         fake_adb.set_current_frame(frame_all_6)
 
+        filter_status = {
+            "has_link_section": True,
+            "level_up_possible": {"selected": False, "coords": (300, 1200)},
+            "all_at_max": {"selected": False, "coords": (700, 1200)},
+            "ok_button": (540, 2232),
+        }
         # First check: sets 'level_up_possible' once (never 'all_at_max'), all 6 slots visible -> none maxed
-        with VirtualClock():
+        with (
+            patch(
+                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_dialog_open",
+                return_value=True,
+            ),
+            patch(
+                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_released_selected",
+                return_value=True,
+            ),
+            patch(
+                "dokkan_eza_link_farmer.automation.screen_finders.get_link_level_filter_status",
+                return_value=filter_status,
+            ),
+            VirtualClock(),
+        ):
             status = task.check_team_links_via_filter(1080, 2400)
         assert all(not v for v in status.values())
         assert task.box_filter_initialized is True
@@ -1004,13 +994,19 @@ class TestHomogeneousAgedMeatRefill:
         assert task.last_sta_max == 422
 
     def test_battle_and_map_do_not_tap_when_auto_controls_active(self) -> None:
+        from unittest.mock import patch
+
         fake_adb = FakeADBClient()
         vision = FakeVision()
         task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
-        task.handle_battle(1080, 2400, {}, screen=screen)
-        task.handle_map(1080, 2400, {}, screen=screen)
+        with patch(
+            "dokkan_eza_link_farmer.automation.screen_finders.has_auto_controls",
+            return_value=True,
+        ):
+            task.handle_battle(1080, 2400, {}, screen=screen)
+            task.handle_map(1080, 2400, {}, screen=screen)
 
         assert fake_adb.tap_history == []
 

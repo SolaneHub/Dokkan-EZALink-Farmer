@@ -18,16 +18,15 @@ from dokkan_eza_link_farmer.ai.card_models import (
     LeaderSkillSpec,
     PassiveTags,
     SATags,
-    TeamRecommendation,
 )
 from dokkan_eza_link_farmer.ai.synergy import (
-    RotationPair,
     calculate_link_synergy,
     check_type_matchup,
     evaluate_rotation_pair,
     optimize_rotations_for_team,
 )
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder, build_team
+from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 
 
 @pytest.fixture

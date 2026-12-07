@@ -14,7 +14,7 @@ import sys
 import pytest
 
 import dokkan_eza_link_farmer.ai as ai_pkg
-from dokkan_eza_link_farmer.ai import boss_models, card_models
+from dokkan_eza_link_farmer.ai import boss_models, card_models, team_models
 
 
 class TestModularExtraction:
@@ -398,14 +398,14 @@ class TestSchemaSerializationImmutability:
         c6 = card_models.DokkanCard.from_dict({"id": 6, "name": "Floater 2"})
         c7 = card_models.DokkanCard.from_dict({"id": 7, "name": "Friend Leader"})
 
-        rot_a = card_models.RotationPair(
+        rot_a = team_models.RotationPair(
             slot1=c1,
             slot2=c2,
             shared_links=["Super Saiyan"],
             shared_ki_links=[],
             synergy_score=15.0,
         )
-        rot_b = card_models.RotationPair(
+        rot_b = team_models.RotationPair(
             slot1=c3,
             slot2=c4,
             shared_links=["Prepared for Battle"],
@@ -416,7 +416,7 @@ class TestSchemaSerializationImmutability:
             stage_id=9901, event_id=100, stage_name="Ultimate Clash", event_name="Red Zone"
         )
 
-        rec = card_models.TeamRecommendation(
+        rec = team_models.TeamRecommendation(
             leader=c1,
             friend_leader=c7,
             rotation_a=rot_a,
@@ -434,15 +434,15 @@ class TestSchemaSerializationImmutability:
         assert d["leader"]["name"] == "Leader Goku"
         assert d["boss_stage"]["stage_id"] == 9901
 
-        rehydrated = card_models.TeamRecommendation.from_dict(d)
+        rehydrated = team_models.TeamRecommendation.from_dict(d)
         assert rehydrated.leader.name == "Leader Goku"
         assert rehydrated.rotation_a.slot1.id == 1
         assert rehydrated.boss_stage is not None
         assert rehydrated.boss_stage.stage_id == 9901
-        assert card_models.TeamRecommendation.from_dict(rehydrated) is rehydrated
+        assert team_models.TeamRecommendation.from_dict(rehydrated) is rehydrated
 
         # Also verify with boss_stage as None
-        rec_no_stage = card_models.TeamRecommendation(
+        rec_no_stage = team_models.TeamRecommendation(
             leader=c1,
             friend_leader=c7,
             rotation_a=rot_a,
@@ -454,7 +454,7 @@ class TestSchemaSerializationImmutability:
         )
         d_none = rec_no_stage.to_dict()
         assert d_none["boss_stage"] is None
-        rehydrated_none = card_models.TeamRecommendation.from_dict(d_none)
+        rehydrated_none = team_models.TeamRecommendation.from_dict(d_none)
         assert rehydrated_none.boss_stage is None
 
     def test_wildcard_imports_parity(self) -> None:
@@ -712,7 +712,7 @@ class TestSchemaSerializationImmutability:
         assert bs.total_battles == 1
         assert bs.phases == []
 
-        rot = card_models.RotationPair.from_dict(
+        rot = team_models.RotationPair.from_dict(
             {
                 "slot1": c,
                 "slot2": c,
@@ -725,7 +725,7 @@ class TestSchemaSerializationImmutability:
         assert rot.shared_ki_links == []
         assert rot.synergy_score == 0.0
 
-        rec = card_models.TeamRecommendation.from_dict(
+        rec = team_models.TeamRecommendation.from_dict(
             {
                 "leader": c,
                 "friend_leader": c,

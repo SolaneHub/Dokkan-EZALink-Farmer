@@ -50,11 +50,11 @@ from dokkan_eza_link_farmer.ai.endgame import (
     EndgameRunner,
     EndgameRunnerState,
 )
+from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatFrame,
     CombatTelemetryTracker,
     CulpritAttribution,
-    EpisodicMemory,
     TurnSnapshot,
     attribute_culprit,
     create_failure_report,
@@ -984,16 +984,7 @@ class TestEndgameRunnerFullLifecycle:
     ) -> None:
         _cards, stage, box_path, memory_path = test_box_and_stage
 
-        formation_calls: list[list[int]] = []
-        formation_slots: list[int | None] = []
-
-        def mock_formation(
-            team_cards: list[DokkanCard], target_slot: int | None = None, **_kwargs: Any
-        ) -> bool:
-            formation_calls.append([c.id for c in team_cards])
-            formation_slots.append(target_slot)
-            return True
-
+        status_logs: list[str] = []
         recorded_culprit_id: list[int] = []
 
         def battle_simulator(
@@ -1086,13 +1077,10 @@ class TestEndgameRunnerFullLifecycle:
             max_attempts=10,
             dry_run=True,
             battle_simulator=battle_simulator,
+            on_status=status_logs.append,
         )
 
-        with patch(
-            "dokkan_eza_link_farmer.ai.endgame.runner.apply_team_in_game",
-            side_effect=mock_formation,
-        ):
-            result: EndgameResult = runner.run(stage)
+        result: EndgameResult = runner.run(stage)
 
         assert result.success is True
         assert result.attempts == 3
@@ -1109,8 +1097,11 @@ class TestEndgameRunnerFullLifecycle:
         assert decision_run2.replaced_card_ids == []
         assert "Final Phase Boss HP < 20%" in decision_run2.reason
 
-        assert len(formation_calls) == 2
-        assert formation_slots == [None, 5]
+        formation_logs = [m for m in status_logs if "[Step B] Team modified" in m]
+        assert len(formation_logs) == 2
+        assert "target_slot=None" in formation_logs[0]
+        assert "target_slot=5" in formation_logs[1]
+        assert runner.equipped_team_ids == [c.id for c in result.winning_team]
 
         assert memory_path.exists()
         saved_memory = json.loads(memory_path.read_text(encoding="utf-8"))
@@ -1284,71 +1275,183 @@ class TestEndgameRunnerEdgeCases:
         assert "Friend Leader (Slot 7)" in res.decisions[0].reason
 
     def test_bot_engine_run_ai_endgame_sync(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
-        cards, stage, _box_path, _memory_path = test_box_and_stage
-        engine = BotEngine()
+        _cards, stage, box_path, memory_path = test_box_and_stage
 
-        with patch("dokkan_eza_link_farmer.ai.endgame.runner.EndgameRunner.run") as mock_runner_run:
-            mock_runner_run.return_value = EndgameResult(
-                success=True,
-                attempts=1,
-                winning_team=cards[:6],
-                stage=stage,
+        def win_sim(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
+            snap = TurnSnapshot(
+                turn_number=1,
+                boss_phase_index=1,
+                boss_element=24,
+                boss_element_name="Extreme PHY",
+                boss_hp_percent=0.0,
+                player_hp_percent=95.0,
+                active_rotation=[current_team[0], current_team[1], current_team[2]],
             )
-            res = engine.run_ai_endgame_sync(10101, dry_run=True, max_attempts=5)
-            assert res.success is True
-            assert res.attempts == 1
-            assert mock_runner_run.called
+            return ("victory", snap, [])
+
+        class _HarnessBotEngine(BotEngine):
+            def _create_endgame_runner(
+                self,
+                stage_identifier: int | str | Any = 10101,
+                max_attempts: int | None = None,
+                dry_run: bool = False,
+                force_solve: bool = False,
+                mission_batch: Any | None = None,
+                mission_batches: list[Any] | None = None,
+                auto_bundle_missions: bool = False,
+                enable_telemetry: bool = False,
+                target_event: dict[str, Any] | None = None,
+                stage_num: int | None = None,
+                preferred_difficulty: str | None = None,
+                difficulty: int | None = None,
+            ) -> EndgameRunner:
+                _ = (
+                    stage_identifier,
+                    force_solve,
+                    mission_batch,
+                    mission_batches,
+                    auto_bundle_missions,
+                    enable_telemetry,
+                    target_event,
+                    stage_num,
+                    preferred_difficulty,
+                    difficulty,
+                )
+                return EndgameRunner(
+                    adb=FakeADBClient(),
+                    dokkandb=fake_dokkandb,
+                    user_box_path=box_path,
+                    memory_path=memory_path,
+                    boss_stage=stage,
+                    max_attempts=max_attempts or 5,
+                    dry_run=dry_run,
+                    battle_simulator=win_sim,
+                )
+
+        engine = _HarnessBotEngine()
+        res = engine.run_ai_endgame_sync(10101, dry_run=True, max_attempts=5)
+        assert res.success is True
+        assert res.attempts == 1
+        assert len(res.winning_team) == 6
+        assert res.stage is not None
+        assert res.stage.stage_id == stage.stage_id
 
     def test_bot_engine_start_ai_endgame_background(
-        self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
     ) -> None:
-        cards, stage, _box_path, _memory_path = test_box_and_stage
-        engine = BotEngine()
+        _cards, stage, box_path, memory_path = test_box_and_stage
 
-        with patch("dokkan_eza_link_farmer.ai.endgame.runner.EndgameRunner.run") as mock_runner_run:
-            mock_runner_run.return_value = EndgameResult(
-                success=True,
-                attempts=1,
-                winning_team=cards[:6],
-                stage=stage,
+        def slow_win_sim(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
+            snap = TurnSnapshot(
+                turn_number=1,
+                boss_phase_index=1,
+                boss_element=24,
+                boss_element_name="Extreme PHY",
+                boss_hp_percent=0.0,
+                player_hp_percent=95.0,
+                active_rotation=[current_team[0], current_team[1], current_team[2]],
             )
-            started = engine.start_ai_endgame(10101, dry_run=True, max_attempts=2)
-            assert started is True
-            assert engine.current_task is not None
-            engine.stop_task()
-            assert engine.is_task_running() is False
+            return ("victory", snap, [])
 
-    def test_cli_ai_run_argument_parsing(self) -> None:
+        class _HarnessBotEngine(BotEngine):
+            def _create_endgame_runner(
+                self,
+                stage_identifier: int | str | Any = 10101,
+                max_attempts: int | None = None,
+                dry_run: bool = False,
+                force_solve: bool = False,
+                mission_batch: Any | None = None,
+                mission_batches: list[Any] | None = None,
+                auto_bundle_missions: bool = False,
+                enable_telemetry: bool = False,
+                target_event: dict[str, Any] | None = None,
+                stage_num: int | None = None,
+                preferred_difficulty: str | None = None,
+                difficulty: int | None = None,
+            ) -> EndgameRunner:
+                _ = (
+                    stage_identifier,
+                    force_solve,
+                    mission_batch,
+                    mission_batches,
+                    auto_bundle_missions,
+                    enable_telemetry,
+                    target_event,
+                    stage_num,
+                    preferred_difficulty,
+                    difficulty,
+                )
+                return EndgameRunner(
+                    adb=FakeADBClient(),
+                    dokkandb=fake_dokkandb,
+                    user_box_path=box_path,
+                    memory_path=memory_path,
+                    boss_stage=stage,
+                    max_attempts=max_attempts or 2,
+                    dry_run=dry_run,
+                    battle_simulator=slow_win_sim,
+                )
+
+        engine = _HarnessBotEngine()
+        started = engine.start_ai_endgame(10101, dry_run=True, max_attempts=2)
+        assert started is True
+        assert engine.current_task is not None
+        engine.stop_task()
+        assert engine.is_task_running() is False
+
+    @pytest.mark.parametrize(
+        ("argv", "expected_stage"),
+        [
+            (["dokkan-farmer", "ai-run", "--stage", "10101", "--dry-run"], "10101"),
+            (["dokkan-farmer", "ai-run", "--dry-run"], None),
+        ],
+    )
+    def test_cli_ai_run_argument_parsing(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        argv: list[str],
+        expected_stage: str | None,
+    ) -> None:
+        import sys
+
         from dokkan_eza_link_farmer.__main__ import main
+        from dokkan_eza_link_farmer.core.system_tools import SingleInstanceMutex
+        from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
-        with (
-            patch("dokkan_eza_link_farmer.ui.cli.TerminalCLI.handle_ai_endgame_run") as mock_handle,
-            patch("sys.argv", ["dokkan-farmer", "ai-run", "--stage", "10101", "--dry-run"]),
-            patch(
-                "dokkan_eza_link_farmer.core.system_tools.SingleInstanceMutex.acquire",
-                return_value=True,
-            ),
-            patch("dokkan_eza_link_farmer.core.system_tools.SingleInstanceMutex.release"),
-        ):
-            main()
-        mock_handle.assert_called_once_with("10101", dry_run=True, max_attempts=None)
+        calls: list[tuple[Any, bool, int | None]] = []
 
-    def test_cli_ai_run_interactive_selection_when_no_stage(self) -> None:
-        from dokkan_eza_link_farmer.__main__ import main
+        def _record_handle(
+            _self: Any,
+            target_stage: Any = None,
+            *,
+            dry_run: bool = False,
+            max_attempts: int | None = None,
+        ) -> None:
+            calls.append((target_stage, dry_run, max_attempts))
 
-        with (
-            patch("dokkan_eza_link_farmer.ui.cli.TerminalCLI.handle_ai_endgame_run") as mock_handle,
-            patch("sys.argv", ["dokkan-farmer", "ai-run", "--dry-run"]),
-            patch(
-                "dokkan_eza_link_farmer.core.system_tools.SingleInstanceMutex.acquire",
-                return_value=True,
-            ),
-            patch("dokkan_eza_link_farmer.core.system_tools.SingleInstanceMutex.release"),
-        ):
-            main()
-        mock_handle.assert_called_once_with(None, dry_run=True, max_attempts=None)
+        def _acquire(_self: SingleInstanceMutex) -> bool:
+            return True
+
+        def _release(_self: SingleInstanceMutex) -> None:
+            return None
+
+        monkeypatch.setattr(sys, "argv", argv)
+        monkeypatch.setattr(SingleInstanceMutex, "acquire", _acquire)
+        monkeypatch.setattr(SingleInstanceMutex, "release", _release)
+        monkeypatch.setattr(TerminalCLI, "handle_ai_endgame_run", _record_handle)
+
+        main()
+        assert calls == [(expected_stage, True, None)]
 
     def test_dokkandb_user_box_cache_path_priority(self, tmp_path: Path) -> None:
         from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
@@ -1357,12 +1460,8 @@ class TestEndgameRunnerEdgeCases:
         test_payload = {"schema_version": 3, "cards": [{"id": 1099991, "name": "Test Card"}]}
         test_box.write_text(json.dumps(test_payload), encoding="utf-8")
 
-        with patch(
-            "dokkan_eza_link_farmer.automation.scanner.box_storage.AppPaths.get_user_box_path",
-            return_value=str(test_box),
-        ):
-            box_ids = get_user_box_card_ids()
-            assert 1099991 in box_ids
+        box_ids = get_user_box_card_ids(path=str(test_box))
+        assert 1099991 in box_ids
 
     def test_get_boss_stage_dokkandb_numeric_stage_id(self) -> None:
         class _StageDokkanDB(FakeDokkanDBClient):
@@ -1575,39 +1674,75 @@ class TestSubsystemIsolation:
         assert len(adb.swipe_history) == 1
         assert adb.tap_history == [{"x": 540, "y": 800, "delay_after": 2.5}]
 
-    def test_start_ai_endgame_run_contract_and_alias(self) -> None:
+    def test_start_ai_endgame_run_contract_and_alias(
+        self,
+        test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path],
+        fake_dokkandb: FakeDokkanDBClient,
+    ) -> None:
         """Verifies start_ai_endgame_run public contract and on-demand initialization."""
-        engine = BotEngine()
+        _cards, fake_stage, box_path, memory_path = test_box_and_stage
+
+        def win_sim(
+            _attempt_num: int, current_team: list[DokkanCard], _target_stage: BossStage
+        ) -> tuple[Literal["victory"], TurnSnapshot, list[CombatFrame]]:
+            snap = TurnSnapshot(
+                turn_number=1,
+                boss_phase_index=1,
+                boss_element=1,
+                boss_element_name="Super TEQ",
+                boss_hp_percent=0.0,
+                player_hp_percent=100.0,
+                active_rotation=[current_team[0], current_team[1], current_team[2]],
+            )
+            return ("victory", snap, [])
+
+        class _HarnessBotEngine(BotEngine):
+            def _create_endgame_runner(
+                self,
+                stage_identifier: int | str | Any = 10101,
+                max_attempts: int | None = None,
+                dry_run: bool = False,
+                force_solve: bool = False,
+                mission_batch: Any | None = None,
+                mission_batches: list[Any] | None = None,
+                auto_bundle_missions: bool = False,
+                enable_telemetry: bool = False,
+                target_event: dict[str, Any] | None = None,
+                stage_num: int | None = None,
+                preferred_difficulty: str | None = None,
+                difficulty: int | None = None,
+            ) -> EndgameRunner:
+                _ = (
+                    stage_identifier,
+                    force_solve,
+                    mission_batch,
+                    mission_batches,
+                    auto_bundle_missions,
+                    enable_telemetry,
+                    target_event,
+                    stage_num,
+                    preferred_difficulty,
+                    difficulty,
+                )
+                return EndgameRunner(
+                    adb=FakeADBClient(),
+                    dokkandb=fake_dokkandb,
+                    user_box_path=box_path,
+                    memory_path=memory_path,
+                    boss_stage=fake_stage,
+                    max_attempts=max_attempts or 2,
+                    dry_run=dry_run,
+                    battle_simulator=win_sim,
+                )
+
+        engine = _HarnessBotEngine()
         assert hasattr(engine, "start_ai_endgame_run")
         assert engine.start_ai_endgame_run == engine.start_ai_endgame
 
-        fake_stage = BossStage(
-            stage_id=10101,
-            event_id=101,
-            event_name="Red Zone",
-            stage_name="Stage 1",
-            phases=[
-                BossPhase(
-                    phase_index=1,
-                    element=1,
-                    hp=1000000,
-                )
-            ],
-        )
-
-        dummy_card = make_card(101, "Goku", element=1)
-
-        with patch("dokkan_eza_link_farmer.ai.endgame.runner.EndgameRunner.run") as mock_run:
-            mock_run.return_value = EndgameResult(
-                success=True,
-                attempts=1,
-                winning_team=[dummy_card] * 6,
-                stage=fake_stage,
-            )
-            started = engine.start_ai_endgame_run(stage_identifier=fake_stage, dry_run=True)
-            assert started is True
-            assert engine.current_task is not None
-            engine.stop_task()
+        started = engine.start_ai_endgame_run(stage_identifier=fake_stage, dry_run=True)
+        assert started is True
+        assert engine.current_task is not None
+        engine.stop_task()
 
 
 # ==============================================================================

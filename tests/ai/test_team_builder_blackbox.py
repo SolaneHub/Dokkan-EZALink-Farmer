@@ -15,8 +15,9 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.ai.team_models import TeamRecommendation
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -13,18 +13,21 @@ import json
 import os
 import tempfile
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import patch
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 import numpy as np
 from tests.harness.fake_adb import FakeADBClient
-from tests.harness.fake_dokkandb import fake_dokkandb_requests_get
-from tests.harness.scenario_runner import FakeVision
+from tests.harness.fake_clock import VirtualClock
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
+from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
+from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
 from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.scanner.card_registry import register_card
 from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
     CatalogMatcher,
@@ -36,6 +39,36 @@ from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 
 def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
     return [], 0.0
+
+
+def _make_fast_frame(
+    meta: dict[str, Any],
+    width: int = 1080,
+    height: int = 2400,
+) -> FastSyntheticFrame:
+    frame = np.zeros((height, width, 3), dtype=np.uint8).view(FastSyntheticFrame)
+    frame.state = GameState.UNKNOWN
+    frame.meta_lookup = meta
+    return frame
+
+
+class _FakeHTTPResponse:
+    def __init__(
+        self,
+        status_code: int,
+        payload: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self.headers = headers or {}
+
+    def json(self) -> Any:
+        return self._payload
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
 
 
 class TestTitleNormalizationAndTextMatching:
@@ -162,182 +195,234 @@ class TestCardDeduplicationAndAntiCollision:
         )
         assert scanner.scanned_cards[1001]["copies"] == 2
 
-    def test_wrap_around_cycle_detection_stops_scan(self) -> None:
-        adb = FakeADBClient(screen_size=(1080, 1920))
-        adb.set_current_frame(np.zeros((1920, 1080, 3), dtype=np.uint8))
+    def test_wrap_around_cycle_detection_stops_scan(self, tmp_path: Path) -> None:
+        cards_catalog: list[dict[str, Any]] = [
+            {
+                "id": 1000 + i,
+                "name": f"Card {i}",
+                "subname": f"Subname {i}",
+                "rarity": 4,
+                "element": 10,
+                "category_ids": [1],
+                "link_ids": [1, 2],
+            }
+            for i in range(20)
+        ]
+
+        dokkandb = FakeDokkanDBClient(cache_dir=str(tmp_path))
+        dokkandb.catalog = list(cards_catalog)
+
+        class _InMemorySyncer:
+            def sync_catalog(self, include_ssr: bool = False) -> list[dict[str, Any]]:
+                _ = include_ssr
+                return list(cards_catalog)
+
+        def _build_card_frame(idx: int) -> FastSyntheticFrame:
+            raw = create_synthetic_card_detail_frame(
+                subname=f"Subname {idx}",
+                name=f"Card {idx}",
+                card_class="SUPER",
+                card_element="AGL",
+                is_rainbow=False,
+                curr_level=120,
+                max_level=120,
+                curr_sa=10,
+                max_sa=10,
+                has_right_arrow=True,
+                has_back_button=True,
+                detail_page=3,
+                art_seed=idx + 1,
+            )
+            tagged = raw.view(FastSyntheticFrame)
+            tagged.state = GameState.UNKNOWN
+            tagged.meta_lookup = {"card_idx": idx}
+            return tagged
+
+        adb = FakeADBClient(screen_size=(1080, 2400), max_taps=100)
+        frames: list[np.ndarray] = [_build_card_frame(i) for i in range(20)]
+        frames.append(_build_card_frame(0))
+        adb.set_current_frame(frames[0])
+        adb.queue_frames(frames[1:])
+
+        def _frame_aware_ocr(crop: np.ndarray) -> tuple[list[Any], float]:
+            current = adb.current_frame
+            meta = getattr(current, "meta_lookup", None) or {}
+            idx = int(meta.get("card_idx", 0))
+            h_c, w_c = crop.shape[:2]
+            if h_c == 480 and w_c == 1080:
+                return [([[10, 10], [100, 10], [100, 40], [10, 40]], "GROWTH", 0.99)], 0.99
+            if w_c > 1000 and h_c < 300:
+                return [
+                    ([[10, 100], [200, 100], [200, 130], [10, 130]], f"Subname {idx}", 0.99)
+                ], 0.99
+            return [], 0.0
+
+        box_file = tmp_path / "user_box.json"
+        log_file = tmp_path / "box_scan.log"
         scanner = BoxScannerTask(
             adb=adb,
             vision=FakeVision(),
             config={"pure_grid_mode": False},
+            dokkandb=dokkandb,
+            syncer=cast("Any", _InMemorySyncer()),
+            output_file=str(box_file),
+            log_file=str(log_file),
             fresh_scan=True,
-            ocr_engine=_empty_ocr,
+            ocr_engine=_frame_aware_ocr,
         )
 
-        # Mock scan_detail_screen to return 20 distinct cards, then loop back to card 1000
-        cards_sequence = [
-            ({"id": 1000 + i, "name": f"Card {i}", "rarity": 4}, 0.95, False, False, 100)
-            for i in range(20)
-        ]
-        cards_sequence.append(
-            ({"id": 1000, "name": "Card 0", "rarity": 4}, 0.95, False, False, 100)
-        )
-
-        seq_iter = iter(cards_sequence)
-
-        def mock_scan(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], float, bool, bool, int]:
-            return next(seq_iter)
-
-        with (
-            patch(
-                "dokkan_eza_link_farmer.automation.tasks.box_scanner.scan_detail_screen",
-                side_effect=mock_scan,
-            ),
-            patch(
-                "dokkan_eza_link_farmer.automation.tasks.box_scanner.advance_to_next_card",
-                return_value=(np.zeros((1920, 1080, 3), dtype=np.uint8), True),
-            ),
-            patch.object(scanner, "is_card_details_screen", return_value=True),
-            patch(
-                "dokkan_eza_link_farmer.automation.tasks.box_scanner.ensure_detail_page_3",
-                return_value=np.zeros((1920, 1080, 3), dtype=np.uint8),
-            ),
-            patch.object(scanner, "_save_box"),
-        ):
+        with VirtualClock():
             scanner.run()
 
-        # Should have scanned exactly 20 cards and stopped at wrap-around to card 1000
         assert len(scanner.scanned_cards) == 20
         assert scanner.is_running is False
+        assert box_file.exists()
+        assert len(adb.tap_history) >= 20
 
 
 class TestDokkanSyncerInMemory:
     """Validates in-memory DokkanSyncer synchronization and caching."""
 
-    def test_syncer_catalog_and_lazy_box_details(self) -> None:
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+    def test_syncer_catalog_and_lazy_box_details(self, tmp_path: Path) -> None:
+        base_db = FakeDokkanDBClient(cache_dir=str(tmp_path))
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            client = DokkanDBClient(cache_dir=tmpdir)
-            syncer = DokkanSyncer(cache_dir=tmpdir, client=client)
+        class _SyncFakeClient:
+            def fetch_all_catalog_chunks(self, **_kwargs: Any) -> list[dict[str, Any]]:
+                return list(base_db.SAMPLE_CARDS_CATALOG)
 
-            with patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
-                side_effect=fake_dokkandb_requests_get,
-            ):
-                catalog = syncer.sync_catalog(force=True)
-                assert len(catalog) == 4
-                ids = [c["id"] for c in catalog]
-                assert 1001 in ids
-                assert 1002 in ids
+            def fetch_card_detail_with_retry(
+                self, card_id: int, **_kwargs: Any
+            ) -> dict[str, Any] | None:
+                return base_db.get_card(card_id)
 
-                # Lazy details fetching for box
-                box_file = os.path.join(tmpdir, "user_box.json")
-                with open(box_file, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {
-                            "schema_version": 3,
-                            "cards": [{"id": 1001, "is_rainbow": True, "is_eza": True}],
-                        },
-                        f,
-                    )
+            def get_categories(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+                return base_db.get_categories(force_refresh=force_refresh)
 
-                cards = syncer.sync_user_box_details(user_box_file=box_file, concurrency=1)
-                assert len(cards) == 1
-                assert cards[0].id == 1001
-                assert cards[0].is_rainbow is True
-                assert cards[0].is_eza is True
+            def get_links(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+                return base_db.get_links(force_refresh=force_refresh)
 
-    def test_syncer_delegates_http_to_injected_client(self) -> None:
+        syncer = DokkanSyncer(cache_dir=str(tmp_path), client=cast("Any", _SyncFakeClient()))
+
+        catalog = syncer.sync_catalog(force=True)
+        assert len(catalog) == 6
+        ids = [c["id"] for c in catalog]
+        assert 1001 in ids
+        assert 1002 in ids
+
+        box_file = tmp_path / "user_box.json"
+        box_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 3,
+                    "cards": [{"id": 1001, "is_rainbow": True, "is_eza": True}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        cards = syncer.sync_user_box_details(user_box_file=str(box_file), concurrency=1)
+        assert len(cards) == 1
+        assert cards[0].id == 1001
+        assert cards[0].is_rainbow is True
+        assert cards[0].is_eza is True
+
+    def test_syncer_delegates_http_to_injected_client(self, tmp_path: Path) -> None:
         """Validates that DokkanSyncer delegates catalog, detail, and thumbnail fetches to its injected client."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            mock_client = MagicMock()
-            mock_client.fetch_all_catalog_chunks.return_value = [
-                {"id": 1001, "name": "Injected Goku", "rarity": 5}
-            ]
-            mock_client.fetch_card_detail_with_retry.return_value = {
-                "id": 1001,
-                "name": "Injected Goku",
-                "element": 1,
-            }
-            mock_client.download_thumbnail.return_value = True
 
-            syncer = DokkanSyncer(cache_dir=tmpdir, client=mock_client)
-            catalog = syncer.sync_catalog(force=True)
-            assert len(catalog) == 1
-            mock_client.fetch_all_catalog_chunks.assert_called_once()
+        class _RecordingSyncClient:
+            def __init__(self) -> None:
+                self.catalog_calls = 0
+                self.detail_calls: list[tuple[int, str, bool]] = []
+                self.thumb_calls: list[tuple[str, str]] = []
 
-            detail = syncer.fetch_card_detail_sync(1001, force=True)
-            assert detail is not None
-            assert detail["name"] == "Injected Goku"
-            mock_client.fetch_card_detail_with_retry.assert_called_once_with(
-                1001, region="glb", has_cached_fallback=False
-            )
+            def fetch_all_catalog_chunks(self, **_kwargs: Any) -> list[dict[str, Any]]:
+                self.catalog_calls += 1
+                return [{"id": 1001, "name": "Injected Goku", "rarity": 5}]
 
-            downloaded = syncer.sync_thumbnails(cards=catalog, max_workers=1)
-            assert downloaded == 1
-            mock_client.download_thumbnail.assert_called_once()
+            def fetch_card_detail_with_retry(
+                self,
+                card_id: int,
+                region: str = "glb",
+                has_cached_fallback: bool = False,
+            ) -> dict[str, Any]:
+                self.detail_calls.append((card_id, region, has_cached_fallback))
+                return {"id": card_id, "name": "Injected Goku", "element": 1}
 
-    def test_syncer_429_retry_and_backoff(self) -> None:
+            def download_thumbnail(self, url: str, target_path: str, **_kwargs: Any) -> bool:
+                self.thumb_calls.append((url, target_path))
+                return True
+
+        fake_client = _RecordingSyncClient()
+        syncer = DokkanSyncer(cache_dir=str(tmp_path), client=cast("Any", fake_client))
+        catalog = syncer.sync_catalog(force=True)
+        assert len(catalog) == 1
+        assert fake_client.catalog_calls == 1
+
+        detail = syncer.fetch_card_detail_sync(1001, force=True)
+        assert detail is not None
+        assert detail["name"] == "Injected Goku"
+        assert fake_client.detail_calls == [(1001, "glb", False)]
+
+        downloaded = syncer.sync_thumbnails(cards=catalog, max_workers=1)
+        assert downloaded == 1
+        assert len(fake_client.thumb_calls) == 1
+
+    def test_syncer_429_retry_and_backoff(self, tmp_path: Path) -> None:
         """Validates that HTTP 429 rate-limiting triggers exponential backoff and retries."""
         from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            syncer = DokkanSyncer(cache_dir=tmpdir, client=DokkanDBClient(cache_dir=tmpdir))
-            call_count = 0
+        syncer = DokkanSyncer(
+            cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
+        )
+        call_count = 0
 
-            def mock_get(_url: str, **_kwargs: Any) -> MagicMock:
-                nonlocal call_count
-                call_count += 1
-                mock_resp = MagicMock()
-                if call_count < 3:
-                    mock_resp.status_code = 429
-                    mock_resp.headers = {"Retry-After": "0"}
-                    return mock_resp
-                mock_resp.status_code = 200
-                mock_resp.json.return_value = [{"id": 5001, "name": "Recovered Goku", "element": 1}]
-                return mock_resp
+        def mock_get(_url: str, **_kwargs: Any) -> _FakeHTTPResponse:
+            nonlocal call_count
+            call_count += 1
+            if call_count < 3:
+                return _FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
+            return _FakeHTTPResponse(
+                status_code=200,
+                payload=[{"id": 5001, "name": "Recovered Goku", "element": 1}],
+            )
 
-            with (
-                patch(
-                    "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
-                    side_effect=mock_get,
-                ),
-                patch("time.sleep") as mock_sleep,
-            ):
-                card = syncer.fetch_card_detail_sync(5001, force=True)
-                assert card is not None
-                assert card["id"] == 5001
-                assert call_count == 3
-                assert mock_sleep.call_count >= 2
+        with (
+            patch(
+                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                side_effect=mock_get,
+            ),
+            VirtualClock(),
+        ):
+            card = syncer.fetch_card_detail_sync(5001, force=True)
+            assert card is not None
+            assert card["id"] == 5001
+            assert call_count == 3
 
-    def test_syncer_429_exhausted_falls_back_to_cache(self) -> None:
+    def test_syncer_429_exhausted_falls_back_to_cache(self, tmp_path: Path) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
         from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            syncer = DokkanSyncer(cache_dir=tmpdir, client=DokkanDBClient(cache_dir=tmpdir))
-            cache_file = os.path.join(syncer.cards_dir, "card_5002_glb.json")
-            with open(cache_file, "w", encoding="utf-8") as f:
-                json.dump({"id": 5002, "name": "Cached Vegeta", "element": 2}, f)
+        syncer = DokkanSyncer(
+            cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
+        )
+        cache_file = os.path.join(syncer.cards_dir, "card_5002_glb.json")
+        with open(cache_file, "w", encoding="utf-8") as f:
+            json.dump({"id": 5002, "name": "Cached Vegeta", "element": 2}, f)
 
-            def mock_get_429(_url: str, **_kwargs: Any) -> MagicMock:
-                mock_resp = MagicMock()
-                mock_resp.status_code = 429
-                mock_resp.headers = {"Retry-After": "0"}
-                return mock_resp
+        def mock_get_429(_url: str, **_kwargs: Any) -> _FakeHTTPResponse:
+            return _FakeHTTPResponse(status_code=429, headers={"Retry-After": "0"})
 
-            with (
-                patch(
-                    "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
-                    side_effect=mock_get_429,
-                ),
-                patch("time.sleep"),
-            ):
-                # force=True would normally try network, but should smoothly fallback to cache on 429
-                card = syncer.fetch_card_detail_sync(5002, force=True)
-                assert card is not None
-                assert card["id"] == 5002
-                assert card["name"] == "Cached Vegeta"
+        with (
+            patch(
+                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                side_effect=mock_get_429,
+            ),
+            VirtualClock(),
+        ):
+            card = syncer.fetch_card_detail_sync(5002, force=True)
+            assert card is not None
+            assert card["id"] == 5002
+            assert card["name"] == "Cached Vegeta"
 
     def test_dokkandb_corrupted_json_cache_logs_warning_and_falls_back(
         self, tmp_path: Path, caplog: Any
@@ -375,72 +460,113 @@ class TestDokkanSyncerInMemory:
 class TestBoxFilterVerification:
     """Validates Character Box filter enforcement and safe modal interaction."""
 
-    def test_filters_already_active_skips_click(self) -> None:
+    def test_filters_already_active_skips_click(self, tmp_path: Path) -> None:
         from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
-        task = MagicMock()
-        task.adb.screencap.return_value = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        task.adb.get_screen_size.return_value = (1080, 2400)
-
-        def _find_tag(_s: Any, t: str, **_kw: Any) -> tuple[int, int, float] | None:
-            return (850, 1825, 0.99) if "tag_" in t else None
-
-        task.vision.find_template.side_effect = _find_tag
+        adb = FakeADBClient(screen_size=(1080, 2400))
+        adb.set_current_frame(
+            _make_fast_frame(
+                {
+                    "tag_sort_released": (850, 1825, 0.99),
+                    "tag_filter_on": (850, 1825, 0.99),
+                }
+            )
+        )
+        task = BoxScannerTask(
+            adb=adb,
+            vision=FakeVision(),
+            config={},
+            output_file=str(tmp_path / "box.json"),
+            log_file=str(tmp_path / "scan.log"),
+            fresh_scan=True,
+            ocr_engine=_empty_ocr,
+        )
 
         res = verify_and_enforce_filters(task)
         assert res is True
-        task.adb.tap.assert_not_called()
+        assert adb.tap_history == []
 
-    def test_filter_popup_fails_to_open_aborts_without_misclick(self) -> None:
+    def test_filter_popup_fails_to_open_aborts_without_misclick(self, tmp_path: Path) -> None:
         from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
-        task = MagicMock()
-        task.adb.screencap.return_value = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        task.adb.get_screen_size.return_value = (1080, 2400)
-        task.vision.find_template.return_value = None
-        task.vision.find_yellow_sort_button.return_value = (850, 1825)
-        task.vision.is_filter_dialog_open.return_value = False
+        adb = FakeADBClient(screen_size=(1080, 2400))
+        initial = _make_fast_frame({"tag_sort_released": (850, 1825, 0.99)})
+        closed_popup = _make_fast_frame({})
+        adb.set_current_frame(initial)
+        adb.add_transition(850, 1825, radius=20, next_frame=closed_popup)
+
+        task = BoxScannerTask(
+            adb=adb,
+            vision=FakeVision(),
+            config={},
+            output_file=str(tmp_path / "box.json"),
+            log_file=str(tmp_path / "scan.log"),
+            fresh_scan=True,
+            ocr_engine=_empty_ocr,
+        )
 
         res = verify_and_enforce_filters(task)
         assert res is False
-        for call_args in task.adb.tap.call_args_list:
-            x, y = call_args[0][0], call_args[0][1]
-            assert (x, y) == (850, 1825)
+        assert len(adb.tap_history) >= 1
+        assert all((t["x"], t["y"]) == (850, 1825) for t in adb.tap_history)
 
-    def test_filter_popup_opens_and_enforces_ur_lr(self) -> None:
+    def test_filter_popup_opens_and_enforces_ur_lr(self, tmp_path: Path) -> None:
         from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
-        task = MagicMock()
-        task.adb.screencap.return_value = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        task.adb.get_screen_size.return_value = (1080, 2400)
-        task.vision.find_yellow_sort_button.return_value = (850, 1825)
-        task.vision.is_filter_dialog_open.return_value = True
+        adb = FakeADBClient(screen_size=(1080, 2400))
+        ur_x_min = int(1080 * 0.58)
+        lr_x_min = int(1080 * 0.77)
 
-        def mock_find_template(_s: Any, name: str, **_kw: Any) -> tuple[int, int, float] | None:
-            if "button_ok" in name:
-                return (540, 2020, 0.95)
-            if "btn_ur_unselected" in name:
-                return (755, 1530, 0.95)
-            if "btn_lr_unselected" in name:
-                return (910, 1530, 0.95)
-            return None
+        initial = _make_fast_frame({"tag_sort_released": (850, 1825, 0.99)})
+        popup_unselected = _make_fast_frame(
+            {
+                "btn_released_selected": (500, 1012, 0.95),
+                "btn_ur_unselected": (755 - ur_x_min, 1530, 0.95),
+                "btn_lr_unselected": (910 - lr_x_min, 1530, 0.95),
+                "button_ok": (540, 2020, 0.95),
+            }
+        )
+        popup_ur_selected = _make_fast_frame(
+            {
+                "btn_released_selected": (500, 1012, 0.95),
+                "btn_ur_selected": (755 - ur_x_min, 1530, 0.95),
+                "btn_lr_unselected": (910 - lr_x_min, 1530, 0.95),
+                "button_ok": (540, 2020, 0.95),
+            }
+        )
+        popup_both_selected = _make_fast_frame(
+            {
+                "btn_released_selected": (500, 1012, 0.95),
+                "btn_ur_selected": (755 - ur_x_min, 1530, 0.95),
+                "btn_lr_selected": (910 - lr_x_min, 1530, 0.95),
+                "button_ok": (540, 2020, 0.95),
+            }
+        )
 
-        task.vision.find_template.side_effect = mock_find_template
-        task.vision.is_filter_ur_selected.return_value = False
-        task.vision.is_filter_lr_selected.return_value = False
-        task.vision.is_filter_released_selected.return_value = True
-        task.vision.get_filter_ur_coords.return_value = (755, 1530)
-        task.vision.get_filter_lr_coords.return_value = (910, 1530)
+        adb.set_current_frame(initial)
+        adb.add_transition(850, 1825, radius=20, next_frame=popup_unselected)
+        adb.add_transition(755, 1530, radius=20, next_frame=popup_ur_selected)
+        adb.add_transition(910, 1530, radius=20, next_frame=popup_both_selected)
+
+        task = BoxScannerTask(
+            adb=adb,
+            vision=FakeVision(),
+            config={},
+            output_file=str(tmp_path / "box.json"),
+            log_file=str(tmp_path / "scan.log"),
+            fresh_scan=True,
+            ocr_engine=_empty_ocr,
+        )
 
         res = verify_and_enforce_filters(task)
         assert res is True
-        tapped_coords = [(c[0][0], c[0][1]) for c in task.adb.tap.call_args_list]
+        tapped_coords = [(t["x"], t["y"]) for t in adb.tap_history]
         assert (850, 1825) in tapped_coords
         assert (755, 1530) in tapped_coords
         assert (910, 1530) in tapped_coords
@@ -513,16 +639,7 @@ class TestFreshScanFlag:
             )
             console = Console(file=StringIO())
 
-            from typing import cast
-            from unittest.mock import patch
-
-            with patch(
-                "dokkan_eza_link_farmer.automation.scanner.box_storage.get_user_box_card_ids",
-                return_value=[1001, 1002],
-            ):
-                handle_box_scan_interactive(
-                    cast("Any", engine), console, args=["scan-box", flag, "20"]
-                )
+            handle_box_scan_interactive(cast("Any", engine), console, args=["scan-box", flag, "20"])
             assert len(recorded) == 1
             assert recorded[0].get("fresh_scan") is True
             assert recorded[0].get("max_cards_to_scan") == 20

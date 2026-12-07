@@ -996,8 +996,8 @@ class TestDokkanAI:
 
         from rich.table import Table
 
-        from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
-        from dokkan_eza_link_farmer.ai.synergy import RotationPair
+        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+        from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
         engine = MagicMock()
