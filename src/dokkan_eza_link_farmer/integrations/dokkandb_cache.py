@@ -252,3 +252,54 @@ class DokkanDBCache:
             logger.debug(f"Failed saving thumbnail to {target_path}: {e}")
             return False
         return True
+
+
+def is_event_currently_open(
+    item: dict[str, Any], now: Any, *, allow_portal: bool = False, label: str = "event"
+) -> bool:
+    """Returns True if an event/zbattle dict is currently active within its date window."""
+    from datetime import UTC, datetime
+
+    active_status = item.get("active")
+    is_open = active_status == "normal" or (allow_portal and active_status == "portal")
+    st_str, et_str = item.get("start_at"), item.get("end_at")
+    if st_str and et_str and (allow_portal or not is_open):
+        try:
+            st = datetime.fromisoformat(st_str)
+            et = datetime.fromisoformat(et_str)
+            st = st.replace(tzinfo=UTC) if st.tzinfo is None else st
+            et = et.replace(tzinfo=UTC) if et.tzinfo is None else et
+            if st <= now <= et:
+                return True
+            if allow_portal and et < now and active_status not in ("normal", "portal"):
+                return False
+        except (ValueError, TypeError) as e:
+            logger.debug(
+                f"Invalid {label} date window ({st_str!r}, {et_str!r}) for id={item.get('id')}: {e}"
+            )
+    return is_open
+
+
+def filter_missions_by_stage(
+    missions: list[dict[str, Any]], stage_num: int | None
+) -> list[dict[str, Any]]:
+    """Filters mission dicts to those matching ``stage_num`` (or stage-agnostic missions)."""
+    import re
+
+    if stage_num is None or stage_num <= 0:
+        return missions
+    return [
+        m
+        for m in missions
+        if not (
+            st_found := [
+                int(s)
+                for s in re.findall(
+                    r"\bstage\s*(\d+)\b",
+                    f"{m.get('description') or ''} {m.get('name') or ''}",
+                    re.IGNORECASE,
+                )
+            ]
+        )
+        or stage_num in st_found
+    ]

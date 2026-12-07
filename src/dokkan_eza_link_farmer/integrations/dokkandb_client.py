@@ -12,7 +12,16 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import requests
 
-from dokkan_eza_link_farmer.integrations.dokkandb_cache import DokkanDBCache
+from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
+    DokkanDBCache,
+)
+from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
+    filter_missions_by_stage as _filter_missions_by_stage,
+)
+from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
+    is_event_currently_open as _is_event_currently_open,
+)
+from dokkan_eza_link_farmer.integrations.dokkandb_stage_parser import assemble_stage_boss_summary
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,7 +40,6 @@ SUPABASE_CHAR_THUMB_URL_TEMPLATE = (
     "/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
 )
 
-_AOE_TOKENS = ("all enemies", "all targets", "entire party", "aoe")
 _FETCH_ERRORS = (requests.RequestException, json.JSONDecodeError, ValueError, TypeError, OSError)
 
 
@@ -53,51 +61,6 @@ def _unwrap_dict(data: Any, *, unwrap_list: bool = True) -> dict[str, Any] | Non
     return data if isinstance(data, dict) else None
 
 
-def _is_event_currently_open(
-    item: dict[str, Any], now: datetime, *, allow_portal: bool = False, label: str = "event"
-) -> bool:
-    active_status = item.get("active")
-    is_open = active_status == "normal" or (allow_portal and active_status == "portal")
-    st_str, et_str = item.get("start_at"), item.get("end_at")
-    if st_str and et_str and (allow_portal or not is_open):
-        try:
-            st = datetime.fromisoformat(st_str)
-            et = datetime.fromisoformat(et_str)
-            st = st.replace(tzinfo=UTC) if st.tzinfo is None else st
-            et = et.replace(tzinfo=UTC) if et.tzinfo is None else et
-            if st <= now <= et:
-                return True
-            if allow_portal and et < now and active_status not in ("normal", "portal"):
-                return False
-        except (ValueError, TypeError) as e:
-            logger.debug(
-                f"Invalid {label} date window ({st_str!r}, {et_str!r}) for id={item.get('id')}: {e}"
-            )
-    return is_open
-
-
-def _filter_missions_by_stage(
-    missions: list[dict[str, Any]], stage_num: int | None
-) -> list[dict[str, Any]]:
-    if stage_num is None or stage_num <= 0:
-        return missions
-    return [
-        m
-        for m in missions
-        if not (
-            st_found := [
-                int(s)
-                for s in re.findall(
-                    r"\bstage\s*(\d+)\b",
-                    f"{m.get('description') or ''} {m.get('name') or ''}",
-                    re.IGNORECASE,
-                )
-            ]
-        )
-        or stage_num in st_found
-    ]
-
-
 class DokkanDBClient:
     """Client for fetching Dokkan Battle event data and banner assets from dokkandb.com."""
 
@@ -107,10 +70,7 @@ class DokkanDBClient:
     ASSETS_FALLBACK_URL = DOKKANDB_ASSETS_FALLBACK_URL
 
     DEFAULT_HEADERS: ClassVar[dict[str, str]] = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        ),
+        "User-Agent": "Mozilla/5.0",
         "Referer": "https://dokkandb.com/",
         "Origin": "https://dokkandb.com",
         "Accept": "application/json, image/*, */*",
@@ -136,6 +96,18 @@ class DokkanDBClient:
 
     _rate_limit_until: ClassVar[float] = 0.0
     _rate_limit_lock: ClassVar[threading.Lock] = threading.Lock()
+    _last_card_request_at: ClassVar[float] = 0.0
+    _card_request_min_interval: ClassVar[float] = 0.12
+
+    @classmethod
+    def _pace_card_request(cls) -> None:
+        """Applies light cooperative pacing between live card API requests to avoid HTTP 429."""
+        with cls._rate_limit_lock:
+            now = time.monotonic()
+            wait_s = cls._card_request_min_interval - (now - cls._last_card_request_at)
+            if wait_s > 0:
+                time.sleep(wait_s)
+            cls._last_card_request_at = time.monotonic()
 
     @classmethod
     def set_rate_limit_cooldown(cls, seconds: float) -> None:
@@ -153,6 +125,7 @@ class DokkanDBClient:
     def __init__(self, cache_dir: str | None = None, cache_ttl_seconds: int = 43200) -> None:
         self._cache = DokkanDBCache(cache_dir=cache_dir, cache_ttl_seconds=cache_ttl_seconds)
         self.cache_dir = self._cache.cache_dir
+        self.last_http_status: int | None = None
         self.banners_dir = self._cache.banners_dir
         self.cache_ttl_seconds = self._cache.cache_ttl_seconds
 
@@ -328,6 +301,11 @@ class DokkanDBClient:
                     (logger.info if has_cached_fallback else logger.warning)(msg)
                     return None
 
+                if resp.status_code in (403, 404):
+                    logger.debug(
+                        f"DokkanDB returned {resp.status_code} for {url}; skipping retries"
+                    )
+                    break
                 resp.raise_for_status()
                 card_info = _unwrap_dict(resp.json(), unwrap_list=True) or (
                     self._lookup_alternate_card_id(card_id, region=region)
@@ -508,6 +486,25 @@ class DokkanDBClient:
             "dokkandb_enemy_skills", "enemy-skills-by-ids", skill_ids, region, force_refresh
         )
 
+    def get_enemy_ai_conditions(
+        self, ai_types: list[int], region: str = "glb", force_refresh: bool = False
+    ) -> list[dict[str, Any]]:
+        """Batch retrieves enemy AI action conditions (weights, slots, cooldowns, max/turn)."""
+        clean_types = sorted({int(t) for t in ai_types if t and int(t) > 0})
+        if not clean_types:
+            return []
+        types_str = ",".join(str(t) for t in clean_types)
+        data = self._fetch_cached_json(
+            f"dokkandb_enemy_ai_{abs(hash(types_str))}_{region.lower()}.json",
+            f"enemy-ai-conditions-by-ai-types?ai_types={types_str}",
+            region=region,
+            timeout=12,
+            force_refresh=force_refresh,
+            fallback_to_stale=False,
+            transform=_list_or_none,
+        )
+        return data or []
+
     def _parse_stage_battles(
         self, stage_data: dict[str, Any], enemy_info: dict[str, Any]
     ) -> list[dict[str, Any]]:
@@ -552,24 +549,48 @@ class DokkanDBClient:
         ]
 
     def _enrich_boss_cards(
-        self, all_card_ids: set[int], cards_map: dict[Any, dict[str, Any]], region: str
+        self,
+        all_card_ids: set[int],
+        cards_map: dict[Any, dict[str, Any]],
+        region: str,
+        *,
+        force_refresh: bool = False,
     ) -> None:
+        sa_fields = (
+            "special_descriptions",
+            "special_descriptions_eza",
+            "special_names",
+            "special_types",
+            "special_increase_rates",
+            "special_ids",
+            "specials_rows",
+        )
         for cid in all_card_ids:
             card = cards_map.get(cid)
             if not card or (
-                (card.get("category_names") or card.get("categories"))
+                not force_refresh
+                and (card.get("category_names") or card.get("categories"))
                 and card.get("special_descriptions")
+                and card.get("special_increase_rates")
             ):
                 continue
             try:
-                full_card: Any = self.get_card(cid, region=region)
+                full_card: Any = self.get_card(cid, region=region, force_refresh=force_refresh)
+                if (
+                    isinstance(full_card, dict)
+                    and not full_card.get("special_increase_rates")
+                    and not force_refresh
+                ):
+                    refreshed = self.get_card(cid, region=region, force_refresh=True)
+                    if isinstance(refreshed, dict):
+                        full_card = refreshed
                 if not isinstance(full_card, dict):
                     continue
                 if not card.get("category_names") and not card.get("categories"):
                     cats = full_card.get("category_names") or []
                     card["category_names"] = card["categories"] = cats
                     card["category_ids"] = full_card.get("category_ids") or []
-                for field in ("special_descriptions", "special_descriptions_eza"):
+                for field in sa_fields:
                     if not card.get(field):
                         card[field] = full_card.get(field) or []
             except _FETCH_ERRORS as e:
@@ -617,132 +638,48 @@ class DokkanDBClient:
             if sid is not None
         }
 
+        all_ai_types = {ai_t for en in enemies_flat if (ai_t := int(en.get("ai_type") or 0)) > 0}
+
         cards_list: list[Any] = self.get_cards_by_ids(list(all_card_ids), region=region)
         cards_map: dict[Any, dict[str, Any]] = {
             c.get("id"): c for c in cards_list if isinstance(c, dict) and "id" in c
         }
-        self._enrich_boss_cards(all_card_ids, cards_map, region=region)
+        self._enrich_boss_cards(all_card_ids, cards_map, region=region, force_refresh=force_refresh)
 
         skills_list: list[Any] = self.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
         skills_map = {s.get("id"): s for s in skills_list if isinstance(s, dict) and "id" in s}
 
-        summary: dict[str, Any] = {
-            "event_id": event_id,
-            "stage_id": stage_id,
-            "event_name": stage_data.get("name", "Unknown Event"),
-            "stage_name": stage_data.get("quest_name", "Unknown Stage"),
-            "difficulty": stage_data.get("difficulty", 1),
-            "total_battles": len(parsed_battles),
-            "is_multi_battle": len(parsed_battles) > 1,
-            "phases": [],
-        }
+        ai_map: dict[int, list[dict[str, Any]]] = {}
+        pending_ai_types: set[int] = set(all_ai_types)
+        seen_ai_types: set[int] = set()
+        for _ in range(6):
+            to_fetch = sorted(pending_ai_types - seen_ai_types)
+            if not to_fetch:
+                break
+            seen_ai_types.update(to_fetch)
+            next_types: set[int] = set()
+            for row in self.get_enemy_ai_conditions(to_fetch, region=region):
+                if row.get("ai_type") is None:
+                    continue
+                ai_map.setdefault(int(row["ai_type"]), []).append(row)
+                nxt = row.get("next_ai_type")
+                if nxt is not None:
+                    with contextlib.suppress(TypeError, ValueError):
+                        nxt_id = int(nxt)
+                        if nxt_id > 0 and nxt_id not in seen_ai_types:
+                            next_types.add(nxt_id)
+            pending_ai_types = next_types
 
-        stage_diff = int(stage_data.get("difficulty") or 1)
-        total_phase_index = 0
-        for b in parsed_battles:
-            for r in b["rounds"]:
-                total_phase_index += 1
-                phase_hp = phase_atk = phase_def = phase_actions = 0
-                bosses = []
-
-                for en in r["enemies"]:
-                    cid = int(en.get("card_id") or 0)
-                    card = cards_map.get(cid, {})
-                    elem = int(card.get("element") or 0)
-                    e_hp, e_atk = int(en.get("hp") or 0), int(en.get("attack") or 0)
-                    e_def, e_actions = (
-                        int(en.get("defence") or 0),
-                        int(en.get("multi_atk_num") or 0),
-                    )
-                    phase_hp += e_hp
-                    phase_atk = max(phase_atk, e_atk)
-                    phase_def = max(phase_def, e_def)
-                    phase_actions += max(1, e_actions)
-
-                    boss_mechanics = [
-                        {
-                            "id": s.get("id"),
-                            "name": s.get("name"),
-                            "description": s.get("description") or s.get("effect", ""),
-                        }
-                        for sid in en.get("enemy_skill_ids", [])
-                        if (s := skills_map.get(sid, {})).get("name")
-                    ]
-                    if not any(
-                        any(
-                            tok in f"{m.get('name', '')} {m.get('description', '')}".lower()
-                            for tok in _AOE_TOKENS
-                        )
-                        for m in boss_mechanics
-                    ):
-                        for sa_desc in list(card.get("special_descriptions") or []) + list(
-                            card.get("special_descriptions_eza") or []
-                        ):
-                            sa_clean = " ".join(str(sa_desc or "").split())
-                            if any(tok in sa_clean.lower() for tok in _AOE_TOKENS):
-                                boss_mechanics.append(
-                                    {"id": 0, "name": "AoE Super Attack", "description": sa_clean}
-                                )
-                                break
-
-                    bosses.append(
-                        {
-                            "name": card.get("name", "Unknown Boss"),
-                            "subname": card.get("subname", ""),
-                            "card_id": cid,
-                            "element": elem,
-                            "type_name": self.ELEMENT_NAMES.get(elem, f"Type {elem}"),
-                            "hp": e_hp,
-                            "atk": e_atk,
-                            "defence": e_def,
-                            "def_stat": e_def,
-                            "multi_atk_num": e_actions,
-                            "actions_per_turn": max(1, e_actions),
-                            "categories": card.get("category_names")
-                            or card.get("categories")
-                            or [],
-                            "category_ids": card.get("category_ids") or [],
-                            "card_class": "Extreme"
-                            if elem >= 20
-                            else ("Super" if elem >= 10 else ""),
-                            "mechanics": boss_mechanics,
-                        }
-                    )
-
-                if len(bosses) > 1:
-                    is_rbw = {b_item["element"] % 10 for b_item in bosses} >= {0, 1, 2, 3, 4}
-                    phase_elem = (
-                        f"Rainbow ({len(bosses)} Enemies: All 5 Types)"
-                        if is_rbw
-                        else f"Multi-Type ({len(bosses)} Enemies)"
-                    )
-                else:
-                    phase_elem = bosses[0]["type_name"] if bosses else ""
-
-                mult = (
-                    3.5
-                    if (stage_diff >= 5 or phase_atk >= 1_000_000)
-                    else (3.2 if (stage_diff >= 4 or phase_atk >= 600_000) else 2.5)
-                )
-                summary["phases"].append(
-                    {
-                        "phase_index": total_phase_index,
-                        "phase": total_phase_index,
-                        "battle_index": b["battle_no"],
-                        "round_index": r["round_no"],
-                        "is_new_battle": r["round_no"] == 1,
-                        "element": bosses[0]["element"] if bosses else 0,
-                        "element_name": phase_elem,
-                        "hp": phase_hp,
-                        "atk": phase_atk,
-                        "def_stat": phase_def,
-                        "actions_per_turn": phase_actions,
-                        "estimated_sa_damage": int(phase_atk * mult) if phase_atk > 0 else 0,
-                        "bosses": bosses,
-                    }
-                )
-
-        return summary
+        return assemble_stage_boss_summary(
+            event_id=event_id,
+            stage_id=stage_id,
+            stage_data=stage_data,
+            parsed_battles=parsed_battles,
+            cards_map=cards_map,
+            skills_map=skills_map,
+            ai_map=ai_map,
+            element_names=self.ELEMENT_NAMES,
+        )
 
     def get_event_missions(
         self, event_id: int, region: str = "glb", force_refresh: bool = False
@@ -837,6 +774,11 @@ class DokkanDBClient:
             url = f"{base_url}?chunk={chunk}"
             try:
                 resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=25)
+                if resp.status_code in (403, 404):
+                    logger.debug(
+                        f"DokkanDB returned {resp.status_code} for {url}; skipping retries"
+                    )
+                    break
                 resp.raise_for_status()
                 data = resp.json()
                 if isinstance(data, list):
@@ -881,19 +823,22 @@ class DokkanDBClient:
         unwrap_list: bool = False,
         cache_only: bool = False,
     ) -> dict[str, Any] | None:
-        """Fetch card JSON from DokkanDB with disk cache and 429 retry."""
+        """Fetch card JSON from DokkanDB with persistent disk cache, pacing, and 429 retry."""
         cache_file = self._cache.card_path_for(f"{cache_prefix}_{card_id}_{region.lower()}.json")
         if not force_refresh:
-            cached = self._cache.read_json(cache_file, ignore_ttl=cache_only)
+            cached = self._cache.read_json(cache_file, ignore_ttl=True)
             if isinstance(cached, dict):
                 return cached
         if cache_only:
             return None
 
         url = self._get_api_url(endpoint, region=region)
+        self.last_http_status = None
         for attempt in range(4):
+            self._pace_card_request()
             try:
                 resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
+                self.last_http_status = resp.status_code
                 if resp.status_code == 429:
                     retry_after = resp.headers.get("Retry-After")
                     backoff = (
@@ -904,6 +849,11 @@ class DokkanDBClient:
                     if attempt < 3:
                         time.sleep(backoff)
                         continue
+                    break
+                if resp.status_code in (403, 404):
+                    logger.debug(
+                        f"DokkanDB returned {resp.status_code} for {url}; skipping retries"
+                    )
                     break
                 resp.raise_for_status()
                 result = _unwrap_dict(resp.json(), unwrap_list=unwrap_list)
@@ -917,7 +867,18 @@ class DokkanDBClient:
                 return result
 
         stale = self._cache.read_json(cache_file, ignore_ttl=True)
-        return stale if isinstance(stale, dict) else None
+        if isinstance(stale, dict):
+            return stale
+        if cache_prefix == "card" and self.last_http_status in (403, 429):
+            from dokkan_eza_link_farmer.integrations.dokkaninfo_fallback import (
+                fetch_dokkaninfo_card,
+            )
+
+            if (fb := fetch_dokkaninfo_card(card_id, region=region)) is not None:
+                self._cache.write_json(cache_file, fb)
+                self.last_http_status = 200
+                return fb
+        return None
 
     def get_card(
         self,
@@ -997,6 +958,11 @@ class DokkanDBClient:
                 url = f"{self._get_api_url('link-skills-with-efficacies', region=region)}?ids={ids_param}"
                 try:
                     resp = requests.get(url, headers=self.DEFAULT_HEADERS, timeout=10)
+                    if resp.status_code in (403, 404):
+                        logger.debug(
+                            f"DokkanDB returned {resp.status_code} for {url}; skipping retries"
+                        )
+                        break
                     resp.raise_for_status()
                     items = resp.json()
                     if isinstance(items, list):
