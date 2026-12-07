@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.4.0] - 2026-12-07
+
+### Architecture, Module Decomposition & Exception Hygiene
+- **God-Module Decomposition (`ai.team_models`, `ai.endgame.memory`, `ai.passive_parser`, `automation.screen_finders`, `ARCHITECTURE.md`)**: extracted `RotationPair`/`TeamRecommendation` into `ai.team_models`, `EpisodicMemory` into `ai.endgame.memory`, parser helpers into `ai.passive_parser`, and screen UI finders from `automation.vision` into `automation.screen_finders`, bringing `card_models.py`, `telemetry.py`, and `vision.py` below the 1,000-LOC gate.
+- **Layer Isolation, Ruff `BLE001`/`S110` & Dependency Cleanup (`automation.tasks.eza_farm`, `ai/`, `core/`, `pyproject.toml`, `uv.lock`)**: removed direct `cv2` usage from `EZAFarmTask`, enforced Ruff `BLE001`/`S110` with narrowed exception handlers across pure `ai/` and `core/` modules, and dropped the unused `pillow` dependency.
+
+### Performance, Benchmarks & Invariants
+- **Solver Caching & Sequential Benchmark Isolation (`ai.solver`, `tools/run_matrix.py`, `tools/bench_solver.py`, `tools/bench_vision.py`)**: cached leader/base evaluations and hoisted rotation invariants in the solver, increased CI headroom for solver/vision benchmarks, and isolated CPU-sensitive benchmarks sequentially in `run_matrix.py`.
+- **Tightened CI Invariants & Test Alignment (`tests/ci/test_architectural_invariants.py`, `tests/`)**: removed legacy `cv2` and 1,000-LOC exemptions for refactored modules and aligned AI, automation, core, endgame, harness, UI, and matrix unit suites.
+
 ## [v3.3.0] - 2026-12-07
 
 ### Damage Engine, Multi-Form Mechanics & Asymmetric Friend Solver
