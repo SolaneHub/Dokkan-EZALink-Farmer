@@ -353,8 +353,8 @@ class DokkanConstraintSolver:
         include_rotations: bool = True,
     ) -> tuple[float, list[DokkanCard], list[CandidateEvaluation]] | None:
         """Scores a 7-card roster, returning `(score, chosen_subs, roster_evs)`."""
-        bl_l, bf_l, _ = compute_combined_lead_boost(leader, leader, friend)
-        bl_f, bf_f, _ = compute_combined_lead_boost(friend, leader, friend)
+        bl_l, bf_l, _ = compute_combined_lead_boost(leader, leader, friend, eval_cache=eval_cache)
+        bl_f, bf_f, _ = compute_combined_lead_boost(friend, leader, friend, eval_cache=eval_cache)
         if not has_sufficient_combined_lead(bl_l, bf_l) or not has_sufficient_combined_lead(
             bl_f, bf_f
         ):
@@ -364,7 +364,9 @@ class DokkanConstraintSolver:
             o
             for o in sub_pool
             if o.id != leader.id
-            and has_sufficient_combined_lead(*compute_combined_lead_boost(o, leader, friend)[:2])
+            and has_sufficient_combined_lead(
+                *compute_combined_lead_boost(o, leader, friend, eval_cache=eval_cache)[:2]
+            )
         ]
         if len(valid_subs) < 5 or not self._leader_meets_mission_constraints(
             leader, valid_subs, mission_batch
@@ -477,7 +479,7 @@ class DokkanConstraintSolver:
             for o in unique_pool:
                 if o.id == c.id or not o.category_ids or not (set(o.category_ids) & main_cats):
                     continue
-                boost = is_covered_by_leader(o, c)[1]
+                boost = compute_combined_lead_boost(o, c, eval_cache=eval_cache)[0]
                 if boost >= 150.0:
                     eligible_pairs.append((o, boost))
             if len(eligible_pairs) < 5:
@@ -594,8 +596,8 @@ class DokkanConstraintSolver:
                 for f in top_friends:
                     if f.id == c.id:
                         continue
-                    bl_l, bf_l, _ = compute_combined_lead_boost(c, c, f)
-                    bl_f, bf_f, _ = compute_combined_lead_boost(f, c, f)
+                    bl_l, bf_l, _ = compute_combined_lead_boost(c, c, f, eval_cache=eval_cache)
+                    bl_f, bf_f, _ = compute_combined_lead_boost(f, c, f, eval_cache=eval_cache)
                     if not (
                         has_sufficient_combined_lead(bl_l, bf_l)
                         and has_sufficient_combined_lead(bl_f, bf_f)
@@ -895,7 +897,7 @@ class DokkanConstraintSolver:
             c
             for c in eligible_subs
             if has_sufficient_combined_lead(
-                *compute_combined_lead_boost(c, leader, friend_leader)[:2]
+                *compute_combined_lead_boost(c, leader, friend_leader, eval_cache=eval_cache)[:2]
             )
         ]
         if len(covered_cards) < 5:

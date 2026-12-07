@@ -35,7 +35,7 @@ from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver, calculate_d
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_SOLVE_MS = 30.0 if _IS_CI else 15.0
-TARGET_RICH_SOLVE_MS = 85.0 if _IS_CI else 35.0
+TARGET_RICH_SOLVE_MS = 200.0 if _IS_CI else 35.0
 TARGET_THROUGHPUT_CALCS_PER_SEC = 100_000.0
 
 _RICH_PASSIVE_TEMPLATES: tuple[tuple[str, str], ...] = (

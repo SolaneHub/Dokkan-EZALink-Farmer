@@ -650,9 +650,112 @@ def optimize_rotations_for_team(
         for i in range(n)
         for j in range(i + 1, n)
     }
+
+    # Precompute per-card flags & floater/boost scores once before the 105-pairing loop
+    leader_card = cards[0]
+    from dokkan_eza_link_farmer.ai.solver_scoring import compute_combined_lead_boost
+
+    hungry_map = {
+        id(c): bool(
+            getattr(c, "is_orb_hungry", False) or getattr(c, "has_orb_conditional_defense", False)
+        )
+        for c in cards
+    }
+    rb_changer_map = {id(c): bool(getattr(c, "has_rainbow_orb_changing", False)) for c in cards}
+    orb_changer_map = {id(c): bool(getattr(c, "has_orb_changing", False)) for c in cards}
+    is_friend_map = {id(c): bool(getattr(c, "is_friend_leader", False)) for c in cards}
+    rot_unit_bonus = {
+        id(c): (
+            (ev_score_map[id(c)] * 0.25 + (-22.0 if ev_score_map[id(c)] < -15.0 else 0.0))
+            if id(c) in ev_score_map
+            else 0.0
+        )
+        + (
+            0.0
+            if (not locks_slots_any or s1_map[id(c)])
+            else (-6.0 if coercion_safe_map[id(c)] else -26.0)
+        )
+        for c in cards
+    }
+    floater_orb_bonus = {
+        id(c): (8.0 if rb_changer_map[id(c)] else (4.0 if orb_changer_map[id(c)] else 0.0))
+        for c in cards
+    }
+    floater_base_delta: dict[int, float] = {}
+    for fl in cards:
+        fid = id(fl)
+        fl_stacks = getattr(fl, "has_stacking_def", False) or bool(
+            fl.base_form and fl.base_form.sa_tags and fl.base_form.sa_tags.stacks_def
+        )
+        fl_has_slot3 = (
+            getattr(fl, "has_slot_3_buff", False) or getattr(fl, "slot_3_dr_percent", 0) > 0
+        )
+        fl_slot1_or_3 = getattr(fl, "is_slot_1_or_3_only", False)
+        fl_is_fragile = fragile_normal_map[fid] or (
+            fid in ev_score_map and ev_score_map[fid] < 20.0
+        )
+        delta = (
+            -25.0
+            if ((fid in ev_dmg_map and ev_dmg_map[fid] <= 350_000) or (s1_map[fid] and fl_stacks))
+            else 0.0
+        )
+        if fl_has_slot3 or fl_slot1_or_3:
+            delta += 12.0
+        elif getattr(fl, "has_slot_1_only_guard", False) or (
+            getattr(fl, "has_slot_1_only_dr", False) and not fl_has_slot3
+        ):
+            delta -= 35.0
+        elif fl_stacks:
+            if not (fl_is_fragile or (locks_slots_any and not coercion_safe_map[fid])):
+                delta -= 12.0
+        elif (
+            getattr(fl, "has_on_hit_defense", False)
+            and not fl_is_fragile
+            and not getattr(fl, "has_support", False)
+            and not rb_changer_map[fid]
+        ):
+            delta -= 8.0
+        floater_base_delta[fid] = delta
+
+    avg_boost_map: dict[int, float] = {}
+    if leader_card.leader_spec and any(is_friend_map.values()):
+        for u in cards:
+            avg_boost_map[id(u)] = (
+                compute_combined_lead_boost(u, leader_card, eff_friend, eval_cache=eval_cache)[2]
+                if eff_friend.id != leader_card.id
+                else calculate_leader_boost_coverage(u, leader_card)
+            )
+
+    pair_extra_score: dict[tuple[int, int], float] = {}
+    for pk, rot in pair_cache.items():
+        u1, u2 = rot.slot1, rot.slot2
+        u1_id, u2_id = getattr(u1, "id", None), getattr(u2, "id", None)
+        u1_name = (getattr(u1, "name", "") or "").strip().lower()
+        u2_name = (getattr(u2, "name", "") or "").strip().lower()
+        p_tot = rot.synergy_score + s1_anchor_map[id(u1)] + s2_partner_map[id(u2)]
+        if (u1_id is not None and u1_id == u2_id) or (u1_name and u1_name == u2_name):
+            p_tot -= 50.0
+        ki_count = len(rot.shared_ki_links)
+        if ki_count >= 2:
+            p_tot += 8.0
+        elif ki_count == 0:
+            p_tot -= 16.0
+        u1_h, u2_h = hungry_map[id(u1)], hungry_map[id(u2)]
+        if (u1_h and rb_changer_map[id(u2)]) or (u2_h and rb_changer_map[id(u1)]):
+            p_tot += 12.0
+        elif (u1_h and orb_changer_map[id(u2)]) or (u2_h and orb_changer_map[id(u1)]):
+            p_tot += 7.0
+        pair_extra_score[pk] = p_tot + rot_unit_bonus[id(u1)] + rot_unit_bonus[id(u2)]
+
     # Evaluate combinations of 4 card indices to form 2 rotation pairs
-    for idxs in itertools.combinations(range(n), 4):
+    all_idx = tuple(range(n))
+    for idxs in itertools.combinations(all_idx, 4):
         i1, i2, i3, i4 = idxs
+        idx_set = {i1, i2, i3, i4}
+        cand_floaters = [cards[i] for i in all_idx if i not in idx_set]
+        fl_base_sum = sum(floater_base_delta[id(fl)] for fl in cand_floaters)
+        fl_orb_sum = sum(floater_orb_bonus[id(fl)] for fl in cand_floaters)
+        rot_has_hungry = any(hungry_map[id(cards[i])] for i in idxs)
         pairings = (
             ((i1, i2), (i3, i4)),
             ((i1, i3), (i2, i4)),
@@ -669,161 +772,43 @@ def optimize_rotations_for_team(
             ):
                 continue
             total = (
-                (rot1.synergy_score + rot2.synergy_score)
-                + (s1_anchor_map[id(rot1.slot1)] + s1_anchor_map[id(rot2.slot1)])
-                + (s2_partner_map[id(rot1.slot2)] + s2_partner_map[id(rot2.slot2)])
+                pair_extra_score[p1_key]
+                + pair_extra_score[p2_key]
+                + fl_base_sum
+                + (fl_orb_sum if rot_has_hungry else 0.0)
             )
+            if team_s1_count >= 2 and (not s1_map[id(rot1.slot1)] or not s1_map[id(rot2.slot1)]):
+                total -= 100.0
 
-            # Defensive anchor balance: If the team possesses at least 2 Slot 1 viable units,
-            # each rotation MUST have one in Slot 1. Heavy penalty if a rotation lacks a Slot 1 tank.
-            if team_s1_count >= 2:
-                s1_rot1 = s1_map[id(rot1.slot1)]
-                s1_rot2 = s1_map[id(rot2.slot1)]
-                if not s1_rot1 or not s1_rot2:
-                    total -= 100.0
-
-            # Under Slot Lock (Coercion), keep pre-attack-fragile S1=False units out of
-            # fixed 2-turn main rotations whenever safer S1=True or high-DR units exist.
-            rot_units = [rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2]
-            if ev_score_map:
-                for u in rot_units:
-                    if id(u) in ev_score_map:
-                        total += ev_score_map[id(u)] * 0.25
-                        if ev_score_map[id(u)] < -15.0:
-                            total -= 22.0
-            if locks_slots_any:
-                for u in rot_units:
-                    if s1_map[id(u)]:
-                        continue
-                    if coercion_safe_map[id(u)]:
-                        total -= 6.0
-                    else:
-                        total -= 26.0
-
-            # Orb Synergy & Ki-link / same-name consistency per rotation
-            for rot in (rot1, rot2):
-                u1_id = getattr(rot.slot1, "id", None)
-                u2_id = getattr(rot.slot2, "id", None)
-                u1_name = (getattr(rot.slot1, "name", "") or "").strip().lower()
-                u2_name = (getattr(rot.slot2, "name", "") or "").strip().lower()
-                if (u1_id is not None and u1_id == u2_id) or (u1_name and u1_name == u2_name):
-                    total -= 50.0
-
-                ki_count = len(rot.shared_ki_links)
-                if ki_count >= 2:
-                    total += 8.0
-                elif ki_count == 0:
-                    total -= 16.0
-
-                u1, u2 = rot.slot1, rot.slot2
-                u1_hungry = getattr(u1, "is_orb_hungry", False) or getattr(
-                    u1, "has_orb_conditional_defense", False
-                )
-                u2_hungry = getattr(u2, "is_orb_hungry", False) or getattr(
-                    u2, "has_orb_conditional_defense", False
-                )
-                u1_changer = getattr(u1, "has_orb_changing", False)
-                u2_changer = getattr(u2, "has_orb_changing", False)
-                u1_rb_changer = getattr(u1, "has_rainbow_orb_changing", False)
-                u2_rb_changer = getattr(u2, "has_rainbow_orb_changing", False)
-
-                if (u1_hungry and u2_rb_changer) or (u2_hungry and u1_rb_changer):
-                    total += 12.0
-                elif (u1_hungry and u2_changer) or (u2_hungry and u1_changer):
-                    total += 7.0
-
-            # Floater opportunity cost: Stacking, on-hit, and slot-1 restricted units should NOT be floated!
-            cand_floaters = [cards[i] for i in range(n) if i not in idxs]
-            rot_has_hungry = any(
-                getattr(c, "is_orb_hungry", False)
-                or getattr(c, "has_orb_conditional_defense", False)
-                for c in (rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2)
-            )
-            for fl in cand_floaters:
-                if rot_has_hungry:
-                    if getattr(fl, "has_rainbow_orb_changing", False):
-                        total += 8.0
-                    elif getattr(fl, "has_orb_changing", False):
-                        total += 4.0
-            for fl in cand_floaters:
-                fl_stacks = getattr(fl, "has_stacking_def", False) or bool(
-                    fl.base_form and fl.base_form.sa_tags and fl.base_form.sa_tags.stacks_def
-                )
-                fl_on_hit = getattr(fl, "has_on_hit_defense", False)
-                fl_slot1_guard = getattr(fl, "has_slot_1_only_guard", False)
-                fl_slot1_dr = getattr(fl, "has_slot_1_only_dr", False)
-                fl_has_slot3 = (
-                    getattr(fl, "has_slot_3_buff", False) or getattr(fl, "slot_3_dr_percent", 0) > 0
-                )
-                fl_slot1_or_3 = getattr(fl, "is_slot_1_or_3_only", False)
-
-                fl_is_fragile = fragile_normal_map[id(fl)] or (
-                    id(fl) in ev_score_map and ev_score_map[id(fl)] < 20.0
-                )
-                fl_top_tank = (id(fl) in ev_dmg_map and ev_dmg_map[id(fl)] <= 350_000) or (
-                    s1_map[id(fl)] and fl_stacks
-                )
-                if fl_top_tank:
-                    total -= 25.0
-                if fl_has_slot3 or fl_slot1_or_3:
-                    # Slot 3 specialist / floater receives strong floater synergy bonus
-                    total += 12.0
-                elif fl_slot1_guard or (fl_slot1_dr and not fl_has_slot3):
-                    # Floating a unit whose guard/DR only works as 1st attacker disables its defense completely in Slot 3
-                    total -= 35.0
-                elif fl_stacks:
-                    # Floating a stacking unit cuts its SA frequency by ~33-50%,
-                    # except when it is fragile against boss normals/score or brittle under Coercion.
-                    if not (fl_is_fragile or (locks_slots_any and not coercion_safe_map[id(fl)])):
-                        total -= 12.0
-                elif (
-                    fl_on_hit
-                    and not fl_is_fragile
-                    and not getattr(fl, "has_support", False)
-                    and not getattr(fl, "has_rainbow_orb_changing", False)
-                ):
-                    total -= 8.0
-
-            # Rotation consistency: Friend Leader should not displace a core unit if receiving lower boost
-            leader_card = cards[0]
-            friend_in_rot = next(
-                (c for c in rot_units if getattr(c, "is_friend_leader", False)), None
-            )
-            if friend_in_rot is not None and leader_card.leader_spec:
-                from dokkan_eza_link_farmer.ai.solver_scoring import compute_combined_lead_boost
-
-                def _avg_boost(
-                    u: DokkanCard, lc: DokkanCard = leader_card, ef: DokkanCard = eff_friend
-                ) -> float:
-                    return (
-                        compute_combined_lead_boost(u, lc, ef)[2]
-                        if ef.id != lc.id
-                        else calculate_leader_boost_coverage(u, lc)
+            if avg_boost_map:
+                rot_units = (rot1.slot1, rot1.slot2, rot2.slot1, rot2.slot2)
+                friend_in_rot = next((c for c in rot_units if is_friend_map[id(c)]), None)
+                if friend_in_rot is not None:
+                    fid = id(friend_in_rot)
+                    friend_boost = avg_boost_map[fid]
+                    min_rot_boost = min(
+                        (avg_boost_map[id(c)] for c in rot_units if not is_friend_map[id(c)]),
+                        default=200.0,
                     )
-
-                friend_boost = _avg_boost(friend_in_rot)
-                non_friends_in_rot = [
-                    c for c in rot_units if not getattr(c, "is_friend_leader", False)
-                ]
-                min_rot_boost = min((_avg_boost(c) for c in non_friends_in_rot), default=200.0)
-                floaters_max_boost = max((_avg_boost(c) for c in cand_floaters), default=0.0)
-                friend_is_top_tank = (
-                    id(friend_in_rot) in ev_dmg_map and ev_dmg_map[id(friend_in_rot)] <= 350_000
-                ) or s1_map[id(friend_in_rot)]
-                if not friend_is_top_tank and (
-                    friend_boost < min_rot_boost
-                    or friend_boost < floaters_max_boost
-                    or (friend_boost < 200.0 and floaters_max_boost >= 200.0)
-                ):
-                    diff = max(200.0 - friend_boost, floaters_max_boost - friend_boost, 30.0)
-                    total -= diff * 2.0
+                    floaters_max_boost = max(
+                        (avg_boost_map[id(c)] for c in cand_floaters), default=0.0
+                    )
+                    friend_is_top_tank = (
+                        fid in ev_dmg_map and ev_dmg_map[fid] <= 350_000
+                    ) or s1_map[fid]
+                    if not friend_is_top_tank and (
+                        friend_boost < min_rot_boost
+                        or friend_boost < floaters_max_boost
+                        or (friend_boost < 200.0 and floaters_max_boost >= 200.0)
+                    ):
+                        diff = max(200.0 - friend_boost, floaters_max_boost - friend_boost, 30.0)
+                        total -= diff * 2.0
 
             if total > best_score:
                 best_score = total
                 best_rot_a = rot1
                 best_rot_b = rot2
-                used_indices = {i1, i2, i3, i4}
-                best_floaters = [cards[i] for i in range(n) if i not in used_indices]
+                best_floaters = cand_floaters
 
     if best_rot_a is None or best_rot_b is None:
         p_a = evaluate_rotation_pair(cards[0], cards[1], boss_stage=boss_stage)

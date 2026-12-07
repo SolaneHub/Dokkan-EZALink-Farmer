@@ -86,9 +86,45 @@ def compute_combined_lead_boost(
     card: DokkanCard,
     leader: DokkanCard,
     friend_leader: DokkanCard | None = None,
+    *,
+    eval_cache: SolveEvalCache | None = None,
 ) -> tuple[float, float, float]:
     """Return (boost_L, boost_F, avg_lead_pct) for a card under (leader, friend_leader)."""
     eff_friend = friend_leader if friend_leader is not None else leader
+    if eval_cache is not None:
+        l_key = (id(card), id(leader))
+        boost_l_cached = eval_cache.lead_boost_by_pair.get(l_key)
+        if boost_l_cached is None:
+            c_cats = set(card.category_ids or [])
+            l_main = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+            if c_cats & l_main:
+                cov_l, pct_l, _ = is_covered_by_leader(card, leader)
+                boost_l_cached = float(pct_l) if cov_l else 0.0
+            else:
+                boost_l_cached = 0.0
+            eval_cache.lead_boost_by_pair[l_key] = boost_l_cached
+        boost_l = boost_l_cached
+        if eff_friend is leader:
+            boost_f = boost_l
+        else:
+            f_key = (id(card), id(eff_friend))
+            boost_f_cached = eval_cache.lead_boost_by_pair.get(f_key)
+            if boost_f_cached is None:
+                c_cats = set(card.category_ids or [])
+                f_main = (
+                    set(eff_friend.leader_spec.main_category_ids)
+                    if eff_friend.leader_spec
+                    else set()
+                )
+                if c_cats & f_main:
+                    cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
+                    boost_f_cached = float(pct_f) if cov_f else 0.0
+                else:
+                    boost_f_cached = 0.0
+                eval_cache.lead_boost_by_pair[f_key] = boost_f_cached
+            boost_f = boost_f_cached
+        return boost_l, boost_f, (boost_l + boost_f) / 2.0
+
     c_cats = set(card.category_ids or [])
     l_main = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
     cov_l, pct_l, _ = is_covered_by_leader(card, leader)
@@ -228,6 +264,50 @@ def _clone_evaluation(ev: CandidateEvaluation) -> CandidateEvaluation:
     )
 
 
+def _apply_leader_deltas(
+    ev: CandidateEvaluation,
+    card: DokkanCard,
+    leader: DokkanCard,
+    boost_l: float,
+    boost_f: float,
+    eval_cache: SolveEvalCache | None,
+) -> CandidateEvaluation:
+    """Applies leader-specific class synergy and shared-link deltas onto a base evaluation."""
+    delta = 0.0
+    if leader.base_form and leader.base_form.passive_tags:
+        for lb in leader.base_form.passive_tags.team_conditional_buffs:
+            if not lb.req_class:
+                continue
+            if lb.req_class == "Extreme" and card.is_extreme:
+                delta += 15.0
+                ev.counter_points.append(
+                    f"Leader Synergy: Extreme Class ally activates {leader.name}'s defensive kit (+15.0)"
+                )
+                break
+            if lb.req_class == "Super" and card.is_super:
+                delta += 15.0
+                ev.counter_points.append(
+                    f"Leader Synergy: Super Class ally activates {leader.name}'s defensive kit (+15.0)"
+                )
+                break
+
+    cand_base = eval_cache.base_name(card) if eval_cache else get_base_form_name(card)
+    lead_base = eval_cache.base_name(leader) if eval_cache else get_base_form_name(leader)
+    if card.id != leader.id and cand_base != lead_base:
+        c_links = eval_cache.links_set(card) if eval_cache else set(card.links)
+        l_links = eval_cache.links_set(leader) if eval_cache else set(leader.links)
+        shared_links = sorted(c_links & l_links)
+        delta += float(len(shared_links))
+    else:
+        shared_links = []
+
+    ev.shared_links_with_core = shared_links
+    ev.lead_boost_l = boost_l
+    ev.lead_boost_f = boost_f
+    ev.score = round(ev.score + delta, 2)
+    return ev
+
+
 def evaluate_card(
     card: DokkanCard,
     leader: DokkanCard,
@@ -243,10 +323,13 @@ def evaluate_card(
     prof = get_defense_profile(card)
     ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
 
+    boost_l, boost_f, lead_pct = compute_combined_lead_boost(
+        card, leader, eff_friend, eval_cache=eval_cache
+    )
     if eval_cache is not None and not (
         selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
     ):
-        pair_key = (id(card), id(leader), id(eff_friend))
+        pair_key = (id(card), id(leader), lead_pct)
         cached_base: CandidateEvaluation | None = eval_cache.base_eval_by_pair.get(pair_key)
         if cached_base is None and selected_team:
             cached_base = evaluate_card(
@@ -260,6 +343,8 @@ def evaluate_card(
             )
         if cached_base is not None:
             cloned = _clone_evaluation(cached_base)
+            cloned.lead_boost_l = boost_l
+            cloned.lead_boost_f = boost_f
             if selected_team and has_sufficient_combined_lead(
                 cloned.lead_boost_l or cloned.lead_boost_pct,
                 cloned.lead_boost_f or cloned.lead_boost_pct,
@@ -294,7 +379,6 @@ def evaluate_card(
             penalty_points=["Insufficient Leader Coverage (< 170% or un-enriched leader/card)"],
         )
 
-    boost_l, boost_f, lead_pct = compute_combined_lead_boost(card, leader, eff_friend)
     if not has_sufficient_combined_lead(boost_l, boost_f):
         s1_fail = (
             eval_cache.base_slot1(card, boss_stage)
@@ -315,6 +399,19 @@ def evaluate_card(
             lead_boost_l=boost_l,
             lead_boost_f=boost_f,
         )
+
+    lead_cls = "Super" if leader.is_super else ("Extreme" if leader.is_extreme else "")
+    core_key = (id(card), lead_pct, lead_cls)
+    if eval_cache is not None and not selected_team:
+        cached_core: CandidateEvaluation | None = eval_cache.base_eval_by_lead.get(core_key)
+        if cached_core is not None:
+            result = _apply_leader_deltas(
+                _clone_evaluation(cached_core), card, leader, boost_l, boost_f, eval_cache
+            )
+            eval_cache.base_eval_by_pair[(id(card), id(leader), lead_pct)] = _clone_evaluation(
+                result
+            )
+            return result
 
     score = 0.0
     counter_points: list[str] = []
@@ -416,23 +513,6 @@ def evaluate_card(
         )
         score += 3.0
 
-    if leader.base_form and leader.base_form.passive_tags:
-        for lb in leader.base_form.passive_tags.team_conditional_buffs:
-            if not lb.req_class:
-                continue
-            if lb.req_class == "Extreme" and card.is_extreme:
-                score += 15.0
-                counter_points.append(
-                    f"Leader Synergy: Extreme Class ally activates {leader.name}'s defensive kit (+15.0)"
-                )
-                break
-            if lb.req_class == "Super" and card.is_super:
-                score += 15.0
-                counter_points.append(
-                    f"Leader Synergy: Super Class ally activates {leader.name}'s defensive kit (+15.0)"
-                )
-                break
-
     kit_power = (
         eval_cache.kit_power(card) if eval_cache is not None else evaluate_kit_power(card, True)[0]
     )
@@ -505,15 +585,6 @@ def evaluate_card(
                     )
                     break
 
-    lead_base = eval_cache.base_name(leader) if eval_cache else get_base_form_name(leader)
-    if card.id != leader.id and cand_base != lead_base:
-        c_links = eval_cache.links_set(card) if eval_cache else set(card.links)
-        l_links = eval_cache.links_set(leader) if eval_cache else set(leader.links)
-        shared_links = sorted(c_links & l_links)
-        score += float(len(shared_links))
-    else:
-        shared_links = []
-
     struct_prof = _try_structured_profile(card, lead_pct)
     card_mech = _try_card_mechanics(card)
     form_profiles = _try_multi_form_profiles(card, lead_pct, card_mech)
@@ -522,7 +593,6 @@ def evaluate_card(
         has_act = bool((card.active_skill_name or card.active_skill_effect or "").strip())
         has_stb = bool((card.standby_skill_name or card.standby_skill_effect or "").strip())
         has_dom = bool(prof.has_domain or has_act)
-        lead_cls = "Super" if leader.is_super else ("Extreme" if leader.is_extreme else "")
         has_dom_conflict = bool(
             has_dom
             and card_mech.domain is not None
@@ -582,13 +652,7 @@ def evaluate_card(
     )
     cached_sim = (
         eval_cache.phase_sim_by_key.get(sim_cache_key)  # type: ignore[arg-type]
-        if (
-            eval_cache is not None
-            and team_dr == 0
-            and not team_guard
-            and team_dodge == 0
-            and not exchange_unlocked_t1
-        )
+        if (eval_cache is not None and not exchange_unlocked_t1)
         else None
     )
     if cached_sim is None:
@@ -605,13 +669,7 @@ def evaluate_card(
             team_def=team_def,
             selected_team=selected_team,
         )
-        if (
-            eval_cache is not None
-            and team_dr == 0
-            and not team_guard
-            and team_dodge == 0
-            and not exchange_unlocked_t1
-        ):
+        if eval_cache is not None and not exchange_unlocked_t1:
             eval_cache.phase_sim_by_key[sim_cache_key] = cached_sim  # type: ignore[index]
     (
         sim_sa_dmg,
@@ -730,8 +788,8 @@ def evaluate_card(
         )
 
     if (
-        boss_stage is not None
-        and any(getattr(p, "cancels_dodge", False) for p in boss_stage.phases)
+        ctx is not None
+        and ctx.cancels_dodge_any
         and (prof.dodge_chance_percent > 0 or prof.enemy_conditional_dodge > 0)
         and est_sot_def < 160_000
         and pre_hit_dr == 0
@@ -763,14 +821,14 @@ def evaluate_card(
         dodge_pct=dodge_pct,
     )
 
-    result = CandidateEvaluation(
+    core_result = CandidateEvaluation(
         card=card,
-        score=round(score, 2),
+        score=score,
         lead_boost_pct=lead_pct,
         base_slot1_viable=base_s1,
         counter_points=counter_points,
         penalty_points=penalty_points,
-        shared_links_with_core=shared_links,
+        shared_links_with_core=[],
         estimated_damage_taken=sim_sa_dmg,
         guard_type=guard_type,
         defensive_tier=def_tier,
@@ -783,9 +841,10 @@ def evaluate_card(
         lead_boost_f=boost_f,
     )
     if eval_cache is not None and not selected_team:
-        eval_cache.base_eval_by_pair[(id(card), id(leader), id(eff_friend))] = _clone_evaluation(
-            result
-        )
+        eval_cache.base_eval_by_lead[core_key] = _clone_evaluation(core_result)
+    result = _apply_leader_deltas(core_result, card, leader, boost_l, boost_f, eval_cache)
+    if eval_cache is not None and not selected_team:
+        eval_cache.base_eval_by_pair[(id(card), id(leader), lead_pct)] = _clone_evaluation(result)
     return result
 
 
