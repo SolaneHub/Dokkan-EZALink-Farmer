@@ -9,7 +9,8 @@ Provides:
 
 from __future__ import annotations
 
-from dokkan_eza_link_farmer.ai.endgame import runner, telemetry
+from dokkan_eza_link_farmer.ai.endgame import memory, runner, telemetry
+from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
 from dokkan_eza_link_farmer.ai.endgame.runner import (
     BattleSimulatorFn,
     EndgameResult,
@@ -23,7 +24,6 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatRingBuffer,
     CombatTelemetryTracker,
     CulpritAttribution,
-    EpisodicMemory,
     FailureReport,
     PostDefeatDecision,
     TurnSnapshot,
@@ -51,6 +51,7 @@ __all__ = [
     "attribute_culprit",
     "create_failure_report",
     "is_debug_telemetry_enabled",
+    "memory",
     "runner",
     "set_debug_telemetry",
     "telemetry",

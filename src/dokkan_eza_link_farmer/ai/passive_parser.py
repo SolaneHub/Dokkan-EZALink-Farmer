@@ -11,9 +11,6 @@ from dokkan_eza_link_farmer.ai.card_models import (
     SATags,
     TeamConditionalBuff,
     build_defense_profile,
-    leader_spec_from_parsed,
-    passive_tags_from_snapshot,
-    sa_tags_from_parsed,
     team_buffs_from_parsed,
 )
 from dokkan_eza_link_farmer.ai.passive_text_rules import (
@@ -27,11 +24,101 @@ from dokkan_eza_link_farmer.ai.passive_text_rules import (
     parse_dodge_percentage_from_text,
 )
 from dokkan_eza_link_farmer.ai.skill_parser import (
+    ParsedLeaderSpec,
+    ParsedPassiveSnapshot,
+    ParsedSATags,
     parse_leader_spec_data,
     parse_passive_snapshot,
     parse_sa_tags_data,
     parse_team_conditional_buff_data,
 )
+
+
+def passive_tags_from_snapshot(snap: ParsedPassiveSnapshot) -> PassiveTags:
+    """Converts a ParsedPassiveSnapshot into a PassiveTags model."""
+    return PassiveTags(
+        slot1_viable=snap.slot1_viable,
+        dr_base_percent=snap.dr_base_for_tags,
+        permanent_dr_percent=snap.pre_hit_dr,
+        dr_turns_limit=snap.dr_turns_limit,
+        is_dr_permanent=snap.is_dr_permanent,
+        dodge_chance_percent=snap.base_dodge,
+        dodge_turns_limit=snap.dodge_turns_limit,
+        is_dodge_permanent=snap.is_dodge_permanent,
+        has_guard=snap.has_tag_guard,
+        is_guard_permanent=snap.is_guard_permanent,
+        is_guard_unconditional=snap.is_guard_unconditional,
+        guard_turns_limit=snap.guard_turns_limit,
+        has_revive=snap.has_revive,
+        has_taunt=snap.has_taunt,
+        has_support=snap.has_support,
+        has_standby=snap.has_standby,
+        has_domain=snap.has_domain,
+        has_orb_changing=snap.has_orb_changing,
+        has_rainbow_orb_changing=snap.has_rainbow_orb_changing,
+        has_orb_conditional_dr=snap.has_orb_conditional_dr,
+        has_orb_conditional_dodge=snap.has_orb_conditional_dodge,
+        has_orb_conditional_guard=snap.has_orb_conditional_guard,
+        is_orb_hungry=snap.is_orb_hungry,
+        has_on_hit_defense=snap.has_on_hit_defense,
+        has_on_hit_guard=snap.has_on_hit_guard,
+        has_on_hit_dr=snap.has_on_hit_dr,
+        has_on_hit_def=snap.has_on_hit_def,
+        is_once_only_dr=snap.is_once_only_dr,
+        has_pre_attack_only_dr=snap.has_pre_attack_only_dr,
+        pre_attack_dr_percent=snap.pre_attack_dr,
+        pre_attack_dr_ki_req=snap.pre_attack_ki_req,
+        has_pre_attack_only_guard=snap.has_pre_attack_only_guard,
+        pre_hit_guard=snap.pre_hit_guard,
+        pre_hit_dr_percent=snap.pre_hit_dr,
+        has_slot_2_3_buff=snap.has_slot_2_3_buff,
+        has_slot_2_3_guard=snap.has_slot_2_3_guard,
+        has_slot_1_only_guard=snap.has_slot_1_only_guard,
+        has_slot_1_only_dr=snap.has_slot_1_only_dr,
+        has_slot_1_buff=snap.has_slot_1_buff,
+        has_slot_2_buff=snap.has_slot_2_buff,
+        has_slot_3_buff=snap.has_slot_3_buff,
+        is_slot_1_or_3_only=snap.is_slot_1_or_3_only,
+        slot_1_dr_percent=snap.slot_1_dr,
+        slot_1_dodge_percent=snap.slot_1_dodge,
+        slot_3_dr_percent=snap.slot_3_dr,
+        slot_3_dodge_percent=snap.slot_3_dodge,
+        has_enemy_conditional_defense=snap.has_enemy_conditional_defense,
+        enemy_conditional_categories=list(snap.enemy_conditional_categories),
+        enemy_conditional_classes=list(snap.enemy_conditional_classes),
+        enemy_conditional_dr=snap.enemy_conditional_dr,
+        enemy_conditional_guard=snap.enemy_conditional_guard,
+        enemy_conditional_dodge=snap.enemy_conditional_dodge,
+        team_conditional_buffs=team_buffs_from_parsed(snap.team_conditional_buffs),
+    )
+
+
+def sa_tags_from_parsed(sa: ParsedSATags) -> SATags:
+    """Converts ParsedSATags into an SATags model."""
+    return SATags(
+        stacks_def=sa.stacks_def,
+        stacks_atk=sa.stacks_atk,
+        raise_def_turns=sa.raise_def_turns,
+        raise_atk_turns=sa.raise_atk_turns,
+        is_aoe=sa.is_aoe,
+    )
+
+
+def leader_spec_from_parsed(parsed: ParsedLeaderSpec) -> LeaderSkillSpec:
+    """Converts a ParsedLeaderSpec into a LeaderSkillSpec model."""
+    return LeaderSkillSpec(
+        main_category_ids=list(parsed.main_category_ids),
+        extra_category_ids=list(parsed.extra_category_ids),
+        sub_elements_classes=list(parsed.sub_elements_classes),
+        base_boost_pct=parsed.base_boost_pct,
+        extra_boost_pct=parsed.extra_boost_pct,
+        sub_boost_pct=parsed.sub_boost_pct,
+        hp_stat_pct=parsed.hp_stat_pct,
+        atk_stat_pct=parsed.atk_stat_pct,
+        def_stat_pct=parsed.def_stat_pct,
+        category_base_boosts=dict(parsed.category_base_boosts),
+        extra_eligible_main_category_ids=list(parsed.extra_eligible_main_category_ids),
+    )
 
 
 def parse_team_conditional_buffs(raw_text: str) -> list[TeamConditionalBuff]:
@@ -265,10 +352,13 @@ __all__ = [
     "get_defense_profile",
     "has_orb_conditional_defense_clause",
     "is_ally_targeted_defense_line",
+    "leader_spec_from_parsed",
     "parse_defense_mechanics",
     "parse_dodge_percentage_from_text",
     "parse_leader_spec",
     "parse_passive_tags",
     "parse_sa_tags",
     "parse_team_conditional_buffs",
+    "passive_tags_from_snapshot",
+    "sa_tags_from_parsed",
 ]

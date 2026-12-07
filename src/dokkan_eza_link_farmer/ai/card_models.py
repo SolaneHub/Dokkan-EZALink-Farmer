@@ -1,4 +1,4 @@
-"""Dokkan Battle card domain definitions, tactical tags, DefenseProfile, and team models."""
+"""Dokkan Battle card domain definitions, tactical tags, and DefenseProfile."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from dokkan_eza_link_farmer.ai.art_variants import (
 )
 from dokkan_eza_link_farmer.ai.boss_models import (
     TYPE_NAMES,
-    BossStage,
     infer_boss_categories_from_name,
 )
 from dokkan_eza_link_farmer.ai.defense_profile import (
@@ -33,9 +32,7 @@ from dokkan_eza_link_farmer.ai.defense_profile import (
     team_buffs_from_parsed,
 )
 from dokkan_eza_link_farmer.ai.skill_parser import (
-    ParsedLeaderSpec,
     ParsedPassiveSnapshot,
-    ParsedSATags,
     parse_dodge_percentage_from_text,
     parse_passive_snapshot,
 )
@@ -118,61 +115,11 @@ class PassiveTags:
     team_conditional_buffs: list[TeamConditionalBuff] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "slot1_viable": self.slot1_viable,
-            "dr_base_percent": self.dr_base_percent,
-            "permanent_dr_percent": self.permanent_dr_percent,
-            "dr_turns_limit": self.dr_turns_limit,
-            "is_dr_permanent": self.is_dr_permanent,
-            "dodge_chance_percent": self.dodge_chance_percent,
-            "dodge_turns_limit": self.dodge_turns_limit,
-            "is_dodge_permanent": self.is_dodge_permanent,
-            "has_guard": self.has_guard,
-            "is_guard_permanent": self.is_guard_permanent,
-            "is_guard_unconditional": self.is_guard_unconditional,
-            "guard_turns_limit": self.guard_turns_limit,
-            "has_revive": self.has_revive,
-            "has_taunt": self.has_taunt,
-            "has_support": self.has_support,
-            "has_standby": self.has_standby,
-            "has_domain": self.has_domain,
-            "has_orb_changing": self.has_orb_changing,
-            "has_rainbow_orb_changing": self.has_rainbow_orb_changing,
-            "has_orb_conditional_dr": self.has_orb_conditional_dr,
-            "has_orb_conditional_dodge": self.has_orb_conditional_dodge,
-            "has_orb_conditional_guard": self.has_orb_conditional_guard,
-            "is_orb_hungry": self.is_orb_hungry,
-            "has_on_hit_defense": self.has_on_hit_defense,
-            "has_on_hit_guard": self.has_on_hit_guard,
-            "has_on_hit_dr": self.has_on_hit_dr,
-            "has_on_hit_def": self.has_on_hit_def,
-            "is_once_only_dr": self.is_once_only_dr,
-            "has_pre_attack_only_dr": self.has_pre_attack_only_dr,
-            "pre_attack_dr_percent": self.pre_attack_dr_percent,
-            "pre_attack_dr_ki_req": self.pre_attack_dr_ki_req,
-            "has_pre_attack_only_guard": self.has_pre_attack_only_guard,
-            "pre_hit_guard": self.pre_hit_guard,
-            "pre_hit_dr_percent": self.pre_hit_dr_percent,
-            "has_slot_2_3_buff": self.has_slot_2_3_buff,
-            "has_slot_2_3_guard": self.has_slot_2_3_guard,
-            "has_slot_1_only_guard": self.has_slot_1_only_guard,
-            "has_slot_1_only_dr": self.has_slot_1_only_dr,
-            "has_slot_1_buff": self.has_slot_1_buff,
-            "has_slot_2_buff": self.has_slot_2_buff,
-            "has_slot_3_buff": self.has_slot_3_buff,
-            "is_slot_1_or_3_only": self.is_slot_1_or_3_only,
-            "slot_1_dr_percent": self.slot_1_dr_percent,
-            "slot_1_dodge_percent": self.slot_1_dodge_percent,
-            "slot_3_dr_percent": self.slot_3_dr_percent,
-            "slot_3_dodge_percent": self.slot_3_dodge_percent,
-            "has_enemy_conditional_defense": self.has_enemy_conditional_defense,
-            "enemy_conditional_categories": list(self.enemy_conditional_categories),
-            "enemy_conditional_classes": list(self.enemy_conditional_classes),
-            "enemy_conditional_dr": self.enemy_conditional_dr,
-            "enemy_conditional_guard": self.enemy_conditional_guard,
-            "enemy_conditional_dodge": self.enemy_conditional_dodge,
-            "team_conditional_buffs": [b.to_dict() for b in self.team_conditional_buffs],
-        }
+        payload: dict[str, Any] = {name: getattr(self, name) for name in self.__slots__}
+        payload["enemy_conditional_categories"] = list(self.enemy_conditional_categories)
+        payload["enemy_conditional_classes"] = list(self.enemy_conditional_classes)
+        payload["team_conditional_buffs"] = [b.to_dict() for b in self.team_conditional_buffs]
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | Any) -> PassiveTags:
@@ -180,130 +127,49 @@ class PassiveTags:
             return data
         if not data or not isinstance(data, dict):
             return cls()
-        raw_dr_limit = data.get("dr_turns_limit")
-        raw_dodge_limit = data.get("dodge_turns_limit")
-        raw_guard_limit = data.get("guard_turns_limit")
+        kwargs: dict[str, Any] = {}
+        for name, fld in cls.__dataclass_fields__.items():
+            if name in ("enemy_conditional_categories", "enemy_conditional_classes"):
+                kwargs[name] = list(data.get(name) or [])
+            elif name == "team_conditional_buffs":
+                kwargs[name] = [
+                    TeamConditionalBuff.from_dict(b)
+                    for b in (data.get("team_conditional_buffs") or [])
+                ]
+            elif isinstance(fld.default, bool):
+                kwargs[name] = _safe_bool(data.get(name), fld.default)
+            elif isinstance(fld.default, int):
+                kwargs[name] = _safe_int(data.get(name), fld.default)
+            else:
+                raw_val = data.get(name)
+                kwargs[name] = _safe_int(raw_val) if raw_val is not None else None
+        return cls(**kwargs)
+
+    @classmethod
+    def from_snapshot(cls, snap: ParsedPassiveSnapshot) -> PassiveTags:
+        """Builds PassiveTags from a ParsedPassiveSnapshot."""
+        overrides: dict[str, Any] = {
+            "dr_base_percent": snap.dr_base_for_tags,
+            "permanent_dr_percent": snap.pre_hit_dr,
+            "dodge_chance_percent": snap.base_dodge,
+            "has_guard": snap.has_tag_guard,
+            "pre_attack_dr_percent": snap.pre_attack_dr,
+            "pre_attack_dr_ki_req": snap.pre_attack_ki_req,
+            "pre_hit_dr_percent": snap.pre_hit_dr,
+            "slot_1_dr_percent": snap.slot_1_dr,
+            "slot_1_dodge_percent": snap.slot_1_dodge,
+            "slot_3_dr_percent": snap.slot_3_dr,
+            "slot_3_dodge_percent": snap.slot_3_dodge,
+            "enemy_conditional_categories": list(snap.enemy_conditional_categories),
+            "enemy_conditional_classes": list(snap.enemy_conditional_classes),
+            "team_conditional_buffs": team_buffs_from_parsed(snap.team_conditional_buffs),
+        }
         return cls(
-            slot1_viable=_safe_bool(data.get("slot1_viable"), False),
-            dr_base_percent=_safe_int(data.get("dr_base_percent"), 0),
-            permanent_dr_percent=_safe_int(data.get("permanent_dr_percent"), 0),
-            dr_turns_limit=_safe_int(raw_dr_limit) if raw_dr_limit is not None else None,
-            is_dr_permanent=_safe_bool(data.get("is_dr_permanent"), False),
-            dodge_chance_percent=_safe_int(data.get("dodge_chance_percent"), 0),
-            dodge_turns_limit=_safe_int(raw_dodge_limit) if raw_dodge_limit is not None else None,
-            is_dodge_permanent=_safe_bool(data.get("is_dodge_permanent"), True),
-            has_guard=_safe_bool(data.get("has_guard"), False),
-            is_guard_permanent=_safe_bool(data.get("is_guard_permanent"), False),
-            is_guard_unconditional=_safe_bool(data.get("is_guard_unconditional"), False),
-            guard_turns_limit=_safe_int(raw_guard_limit) if raw_guard_limit is not None else None,
-            has_revive=_safe_bool(data.get("has_revive"), False),
-            has_taunt=_safe_bool(data.get("has_taunt"), False),
-            has_support=_safe_bool(data.get("has_support"), False),
-            has_standby=_safe_bool(data.get("has_standby"), False),
-            has_domain=_safe_bool(data.get("has_domain"), False),
-            has_orb_changing=_safe_bool(data.get("has_orb_changing"), False),
-            has_rainbow_orb_changing=_safe_bool(data.get("has_rainbow_orb_changing"), False),
-            has_orb_conditional_dr=_safe_bool(data.get("has_orb_conditional_dr"), False),
-            has_orb_conditional_dodge=_safe_bool(data.get("has_orb_conditional_dodge"), False),
-            has_orb_conditional_guard=_safe_bool(data.get("has_orb_conditional_guard"), False),
-            is_orb_hungry=_safe_bool(data.get("is_orb_hungry"), False),
-            has_on_hit_defense=_safe_bool(data.get("has_on_hit_defense"), False),
-            has_on_hit_guard=_safe_bool(data.get("has_on_hit_guard"), False),
-            has_on_hit_dr=_safe_bool(data.get("has_on_hit_dr"), False),
-            has_on_hit_def=_safe_bool(data.get("has_on_hit_def"), False),
-            is_once_only_dr=_safe_bool(data.get("is_once_only_dr"), False),
-            has_pre_attack_only_dr=_safe_bool(data.get("has_pre_attack_only_dr"), False),
-            pre_attack_dr_percent=_safe_int(data.get("pre_attack_dr_percent"), 0),
-            pre_attack_dr_ki_req=(
-                _safe_int(data.get("pre_attack_dr_ki_req"))
-                if data.get("pre_attack_dr_ki_req") is not None
-                else None
-            ),
-            has_pre_attack_only_guard=_safe_bool(data.get("has_pre_attack_only_guard"), False),
-            pre_hit_guard=_safe_bool(data.get("pre_hit_guard"), False),
-            pre_hit_dr_percent=_safe_int(data.get("pre_hit_dr_percent"), 0),
-            has_slot_2_3_buff=_safe_bool(data.get("has_slot_2_3_buff"), False),
-            has_slot_2_3_guard=_safe_bool(data.get("has_slot_2_3_guard"), False),
-            has_slot_1_only_guard=_safe_bool(data.get("has_slot_1_only_guard"), False),
-            has_slot_1_only_dr=_safe_bool(data.get("has_slot_1_only_dr"), False),
-            has_slot_1_buff=_safe_bool(data.get("has_slot_1_buff"), False),
-            has_slot_2_buff=_safe_bool(data.get("has_slot_2_buff"), False),
-            has_slot_3_buff=_safe_bool(data.get("has_slot_3_buff"), False),
-            is_slot_1_or_3_only=_safe_bool(data.get("is_slot_1_or_3_only"), False),
-            slot_1_dr_percent=_safe_int(data.get("slot_1_dr_percent"), 0),
-            slot_1_dodge_percent=_safe_int(data.get("slot_1_dodge_percent"), 0),
-            slot_3_dr_percent=_safe_int(data.get("slot_3_dr_percent"), 0),
-            slot_3_dodge_percent=_safe_int(data.get("slot_3_dodge_percent"), 0),
-            has_enemy_conditional_defense=_safe_bool(
-                data.get("has_enemy_conditional_defense"), False
-            ),
-            enemy_conditional_categories=list(data.get("enemy_conditional_categories") or []),
-            enemy_conditional_classes=list(data.get("enemy_conditional_classes") or []),
-            enemy_conditional_dr=_safe_int(data.get("enemy_conditional_dr"), 0),
-            enemy_conditional_guard=_safe_bool(data.get("enemy_conditional_guard"), False),
-            enemy_conditional_dodge=_safe_int(data.get("enemy_conditional_dodge"), 0),
-            team_conditional_buffs=[
-                TeamConditionalBuff.from_dict(b) for b in (data.get("team_conditional_buffs") or [])
-            ],
+            **{
+                name: overrides[name] if name in overrides else getattr(snap, name)
+                for name in cls.__slots__
+            }
         )
-
-
-def passive_tags_from_snapshot(snap: ParsedPassiveSnapshot) -> PassiveTags:
-    return PassiveTags(
-        slot1_viable=snap.slot1_viable,
-        dr_base_percent=snap.dr_base_for_tags,
-        permanent_dr_percent=snap.pre_hit_dr,
-        dr_turns_limit=snap.dr_turns_limit,
-        is_dr_permanent=snap.is_dr_permanent,
-        dodge_chance_percent=snap.base_dodge,
-        dodge_turns_limit=snap.dodge_turns_limit,
-        is_dodge_permanent=snap.is_dodge_permanent,
-        has_guard=snap.has_tag_guard,
-        is_guard_permanent=snap.is_guard_permanent,
-        is_guard_unconditional=snap.is_guard_unconditional,
-        guard_turns_limit=snap.guard_turns_limit,
-        has_revive=snap.has_revive,
-        has_taunt=snap.has_taunt,
-        has_support=snap.has_support,
-        has_standby=snap.has_standby,
-        has_domain=snap.has_domain,
-        has_orb_changing=snap.has_orb_changing,
-        has_rainbow_orb_changing=snap.has_rainbow_orb_changing,
-        has_orb_conditional_dr=snap.has_orb_conditional_dr,
-        has_orb_conditional_dodge=snap.has_orb_conditional_dodge,
-        has_orb_conditional_guard=snap.has_orb_conditional_guard,
-        is_orb_hungry=snap.is_orb_hungry,
-        has_on_hit_defense=snap.has_on_hit_defense,
-        has_on_hit_guard=snap.has_on_hit_guard,
-        has_on_hit_dr=snap.has_on_hit_dr,
-        has_on_hit_def=snap.has_on_hit_def,
-        is_once_only_dr=snap.is_once_only_dr,
-        has_pre_attack_only_dr=snap.has_pre_attack_only_dr,
-        pre_attack_dr_percent=snap.pre_attack_dr,
-        pre_attack_dr_ki_req=snap.pre_attack_ki_req,
-        has_pre_attack_only_guard=snap.has_pre_attack_only_guard,
-        pre_hit_guard=snap.pre_hit_guard,
-        pre_hit_dr_percent=snap.pre_hit_dr,
-        has_slot_2_3_buff=snap.has_slot_2_3_buff,
-        has_slot_2_3_guard=snap.has_slot_2_3_guard,
-        has_slot_1_only_guard=snap.has_slot_1_only_guard,
-        has_slot_1_only_dr=snap.has_slot_1_only_dr,
-        has_slot_1_buff=snap.has_slot_1_buff,
-        has_slot_2_buff=snap.has_slot_2_buff,
-        has_slot_3_buff=snap.has_slot_3_buff,
-        is_slot_1_or_3_only=snap.is_slot_1_or_3_only,
-        slot_1_dr_percent=snap.slot_1_dr,
-        slot_1_dodge_percent=snap.slot_1_dodge,
-        slot_3_dr_percent=snap.slot_3_dr,
-        slot_3_dodge_percent=snap.slot_3_dodge,
-        has_enemy_conditional_defense=snap.has_enemy_conditional_defense,
-        enemy_conditional_categories=list(snap.enemy_conditional_categories),
-        enemy_conditional_classes=list(snap.enemy_conditional_classes),
-        enemy_conditional_dr=snap.enemy_conditional_dr,
-        enemy_conditional_guard=snap.enemy_conditional_guard,
-        enemy_conditional_dodge=snap.enemy_conditional_dodge,
-        team_conditional_buffs=team_buffs_from_parsed(snap.team_conditional_buffs),
-    )
 
 
 @dataclass(slots=True)
@@ -338,16 +204,6 @@ class SATags:
             raise_atk_turns=_safe_int(data.get("raise_atk_turns"), 0),
             is_aoe=_safe_bool(data.get("is_aoe"), False),
         )
-
-
-def sa_tags_from_parsed(sa: ParsedSATags) -> SATags:
-    return SATags(
-        stacks_def=sa.stacks_def,
-        stacks_atk=sa.stacks_atk,
-        raise_def_turns=sa.raise_def_turns,
-        raise_atk_turns=sa.raise_atk_turns,
-        is_aoe=sa.is_aoe,
-    )
 
 
 @dataclass(slots=True)
@@ -419,22 +275,6 @@ class LeaderSkillSpec:
             category_base_boosts=cat_boosts,
             extra_eligible_main_category_ids=extra_main,
         )
-
-
-def leader_spec_from_parsed(parsed: ParsedLeaderSpec) -> LeaderSkillSpec:
-    return LeaderSkillSpec(
-        main_category_ids=list(parsed.main_category_ids),
-        extra_category_ids=list(parsed.extra_category_ids),
-        sub_elements_classes=list(parsed.sub_elements_classes),
-        base_boost_pct=parsed.base_boost_pct,
-        extra_boost_pct=parsed.extra_boost_pct,
-        sub_boost_pct=parsed.sub_boost_pct,
-        hp_stat_pct=parsed.hp_stat_pct,
-        atk_stat_pct=parsed.atk_stat_pct,
-        def_stat_pct=parsed.def_stat_pct,
-        category_base_boosts=dict(parsed.category_base_boosts),
-        extra_eligible_main_category_ids=list(parsed.extra_eligible_main_category_ids),
-    )
 
 
 @dataclass(slots=True)
@@ -608,7 +448,7 @@ class DokkanCard:
                     link_ids=list(self.link_ids),
                     passive_skill_text=self.passive_skill,
                     super_attack_text=self.super_attack,
-                    passive_tags=passive_tags_from_snapshot(snap),
+                    passive_tags=PassiveTags.from_snapshot(snap),
                     sa_tags=SATags(
                         stacks_def=snap.stacks_def,
                         stacks_atk=snap.stacks_atk,
@@ -1102,115 +942,6 @@ class DokkanCard:
         )
 
 
-@dataclass(slots=True)
-class RotationPair:
-    """A pair of cards locked together in main rotation."""
-
-    slot1: DokkanCard
-    slot2: DokkanCard
-    shared_links: list[str]
-    shared_ki_links: list[str]
-    synergy_score: float
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serializes RotationPair into a dictionary for JSON persistence."""
-        return {
-            "slot1": self.slot1.to_dict(),
-            "slot2": self.slot2.to_dict(),
-            "shared_links": list(self.shared_links),
-            "shared_ki_links": list(self.shared_ki_links),
-            "synergy_score": self.synergy_score,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any] | Any) -> RotationPair:
-        if isinstance(data, RotationPair):
-            return data
-        if not isinstance(data, dict):
-            raise TypeError(f"Expected dict for RotationPair.from_dict, got {type(data)}")
-
-        slot1_raw = data["slot1"]
-        slot2_raw = data["slot2"]
-        slot1 = slot1_raw if isinstance(slot1_raw, DokkanCard) else DokkanCard.from_dict(slot1_raw)
-        slot2 = slot2_raw if isinstance(slot2_raw, DokkanCard) else DokkanCard.from_dict(slot2_raw)
-
-        shared_links = list(data.get("shared_links") or [])
-        shared_ki_links = list(data.get("shared_ki_links") or [])
-        score = _safe_float(data.get("synergy_score"), 0.0)
-
-        return cls(
-            slot1=slot1,
-            slot2=slot2,
-            shared_links=shared_links,
-            shared_ki_links=shared_ki_links,
-            synergy_score=score,
-        )
-
-
-@dataclass(slots=True)
-class TeamRecommendation:
-    """Complete team build suggestion with tactical instructions."""
-
-    leader: DokkanCard
-    friend_leader: DokkanCard
-    rotation_a: RotationPair
-    rotation_b: RotationPair
-    floaters: list[DokkanCard]
-    all_cards: list[DokkanCard]
-    tactical_analysis: str
-    recommended_items: list[str] = field(default_factory=list)
-    turn_plan: list[str] = field(default_factory=list)
-    ai_reasoning: str | None = None
-    target_missions: list[Any] = field(default_factory=list)
-    mission_summary: str | None = None
-    boss_stage: Any = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "leader": self.leader.to_dict(),
-            "friend_leader": self.friend_leader.to_dict(),
-            "rotation_a": self.rotation_a.to_dict(),
-            "rotation_b": self.rotation_b.to_dict(),
-            "floaters": [c.to_dict() for c in self.floaters],
-            "all_cards": [c.to_dict() for c in self.all_cards],
-            "tactical_analysis": self.tactical_analysis,
-            "recommended_items": list(self.recommended_items),
-            "turn_plan": list(self.turn_plan),
-            "ai_reasoning": self.ai_reasoning,
-            "target_missions": self.target_missions,
-            "mission_summary": self.mission_summary,
-            "boss_stage": (
-                self.boss_stage.to_dict()
-                if hasattr(self.boss_stage, "to_dict")
-                else self.boss_stage
-            ),
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any] | Any) -> TeamRecommendation:
-        if isinstance(data, cls):
-            return data
-        if not isinstance(data, dict):
-            raise TypeError(f"Expected dict for TeamRecommendation.from_dict, got {type(data)}")
-        boss_data = data.get("boss_stage")
-        boss_stage = BossStage.from_dict(boss_data) if boss_data else None
-        return cls(
-            leader=DokkanCard.from_dict(data["leader"]),
-            friend_leader=DokkanCard.from_dict(data["friend_leader"]),
-            rotation_a=RotationPair.from_dict(data["rotation_a"]),
-            rotation_b=RotationPair.from_dict(data["rotation_b"]),
-            floaters=[DokkanCard.from_dict(c) for c in (data.get("floaters") or [])],
-            all_cards=[DokkanCard.from_dict(c) for c in (data.get("all_cards") or [])],
-            tactical_analysis=_safe_str(data.get("tactical_analysis"), ""),
-            recommended_items=list(data.get("recommended_items") or []),
-            turn_plan=list(data.get("turn_plan") or []),
-            ai_reasoning=data.get("ai_reasoning"),
-            target_missions=list(data.get("target_missions") or []),
-            mission_summary=data.get("mission_summary"),
-            boss_stage=boss_stage,
-        )
-
-
 __all__ = [
     "CANONICAL_POTENTIAL_PERCENTAGES",
     "TYPE_NAMES",
@@ -1219,15 +950,10 @@ __all__ = [
     "DokkanCard",
     "LeaderSkillSpec",
     "PassiveTags",
-    "RotationPair",
     "SATags",
     "TeamConditionalBuff",
-    "TeamRecommendation",
     "build_defense_profile",
-    "leader_spec_from_parsed",
     "parse_dodge_percentage_from_text",
-    "passive_tags_from_snapshot",
-    "sa_tags_from_parsed",
     "snap_potential_percentage",
     "team_buffs_from_parsed",
 ]

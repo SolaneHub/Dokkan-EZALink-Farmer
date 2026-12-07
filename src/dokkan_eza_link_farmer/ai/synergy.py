@@ -19,7 +19,6 @@ from dokkan_eza_link_farmer.ai.card_heuristics import (
     is_slot1_viable,
     resolve_phase_timed_defenses,
 )
-from dokkan_eza_link_farmer.ai.card_models import RotationPair
 from dokkan_eza_link_farmer.ai.damage_engine import (
     calculate_damage_taken,
 )
@@ -28,6 +27,7 @@ from dokkan_eza_link_farmer.ai.damage_engine import (
 )
 from dokkan_eza_link_farmer.ai.passive_parser import get_defense_profile
 from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
+from dokkan_eza_link_farmer.ai.team_models import RotationPair
 
 KI_LINKS = {
     "Prepared for Battle",
@@ -102,8 +102,10 @@ def calculate_link_synergy(
                 link_map, shared_ids
             )
             score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
-        except Exception:
-            pass
+        except (OSError, ImportError, AttributeError, TypeError, ValueError) as exc:
+            import logging
+
+            logging.getLogger(__name__).debug("Link skill Lv.10 synergy lookup failed: %s", exc)
 
     return score, shared, shared_ki
 

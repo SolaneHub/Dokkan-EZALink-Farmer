@@ -21,10 +21,12 @@ from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     SATags,
     build_defense_profile,
+    snap_potential_percentage,
+)
+from dokkan_eza_link_farmer.ai.passive_parser import (
     leader_spec_from_parsed,
     passive_tags_from_snapshot,
     sa_tags_from_parsed,
-    snap_potential_percentage,
 )
 from dokkan_eza_link_farmer.ai.skill_parser import (
     parse_leader_spec_data,
@@ -484,7 +486,7 @@ def parse_category_leader(item: dict[str, Any], category_id: int) -> dict[str, A
                 parsed = json.loads(eff_vals_raw)
                 if isinstance(parsed, str):
                     parsed = json.loads(parsed)
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 parsed = []
         elif isinstance(eff_vals_raw, list):
             parsed = eff_vals_raw

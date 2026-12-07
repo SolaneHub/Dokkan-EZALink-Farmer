@@ -6,11 +6,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_models import (
-    DokkanCard,
-    RotationPair,
-    TeamRecommendation,
-)
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.formatters import (
     format_stage_tactical_briefing,
     format_team_summary_table,
@@ -27,6 +23,7 @@ from dokkan_eza_link_farmer.ai.synergy import (
     select_best_friend_leader,
 )
 from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
+from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
@@ -384,7 +381,7 @@ class TeamBuilder:
                 dokkandb.get_card_calculator_passive(cid, region=region)
                 merged = {**stub, **full} if isinstance(full, dict) else stub
                 return DokkanCard.from_dokkandb(merged)
-            except Exception as e:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                 logger.debug(f"Failed hydrating cached card {cid}: {e}")
                 return None
 
@@ -424,7 +421,7 @@ class TeamBuilder:
                     cards.append(DokkanCard.from_dokkandb(stub))
                 if idx + 1 < len(uncached_stubs) and status is not None:
                     time.sleep(0.05)
-            except Exception as e:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                 logger.debug(f"Failed hydrating catalog card {cid}: {e}")
 
         if blocked_status in (403, 429) and hydrated_count < 6:
@@ -445,7 +442,7 @@ class TeamBuilder:
         if all_link_ids:
             try:
                 dokkandb.get_link_skills_lv10(all_link_ids, region=region)
-            except Exception as e:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                 logger.debug(f"Prefetching link skills failed: {e}")
 
         return cards
@@ -487,10 +484,10 @@ class TeamBuilder:
                 continue
             try:
                 cards.append(DokkanCard.from_dict(c))
-            except Exception:
+            except (ValueError, TypeError, KeyError, AttributeError):
                 try:
                     cards.append(syncer.build_dokkan_card(c))
-                except Exception as inner_e:
+                except (ValueError, TypeError, KeyError, AttributeError) as inner_e:
                     logger.debug(f"Failed parsing card {c.get('id')}: {inner_e}")
 
         if not cards:

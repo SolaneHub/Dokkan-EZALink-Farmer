@@ -28,12 +28,12 @@ from typing import TYPE_CHECKING, Any
 from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, TeamRecommendation
+from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatFrame,
     CombatRingBuffer,
     CombatTelemetryTracker,
-    EpisodicMemory,
     FailureReport,
     PostDefeatDecision,
     TurnSnapshot,
@@ -47,6 +47,7 @@ from dokkan_eza_link_farmer.ai.mission_solver import (
 )
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
@@ -780,8 +781,6 @@ class EndgameRunner:
             c.id for c in self.last_recommendation.all_cards
         ] == [c.id for c in self.current_team]:
             return self.last_recommendation
-
-        from dokkan_eza_link_farmer.ai.synergy import RotationPair
 
         rot_a = (
             RotationPair(

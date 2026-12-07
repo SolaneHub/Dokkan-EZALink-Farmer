@@ -24,7 +24,6 @@ from dokkan_eza_link_farmer.ai.card_models import (
     LeaderSkillSpec,
     PassiveTags,
     SATags,
-    TeamRecommendation,
     parse_dodge_percentage_from_text,
 )
 from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
@@ -46,8 +45,8 @@ from dokkan_eza_link_farmer.ai.syncer import (
     parse_passive_tags,
     parse_sa_tags,
 )
-from dokkan_eza_link_farmer.ai.synergy import RotationPair
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 
 __all__ = [
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",
