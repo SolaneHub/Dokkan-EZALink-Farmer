@@ -178,8 +178,84 @@ def enrich_leader_specs(
     return category_leaders_by_cat
 
 
+def compute_rotation_synergy_bonus(
+    leader: DokkanCard,
+    friend: DokkanCard,
+    chosen_subs: list[DokkanCard],
+    roster_7: list[DokkanCard],
+    roster_evs: list[Any],
+    boss_stage: Any,
+    ctx: Any,
+    eval_cache: Any,
+) -> float:
+    """Computes rotation link/Ki synergy bonus for a 7-card roster using precomputed evaluations."""
+    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+
+    pre_evs = {id(c): ev for c, ev in zip(roster_7, roster_evs, strict=True)}
+    rots = optimize_rotations_for_team(
+        [leader, *chosen_subs],
+        boss_stage=boss_stage,
+        friend_leader=friend,
+        stage_ctx=ctx,
+        eval_cache=eval_cache,
+        precomputed_evs=pre_evs,
+    )
+    bonus = 0.0
+    for rp in rots[:2]:
+        n_links = len(rp.shared_links)
+        ki_links = getattr(rp, "ki_from_links", 0)
+        if n_links <= 1:
+            bonus -= 35.0
+        if ki_links == 0:
+            bonus -= 20.0
+        if n_links > 1 and ki_links > 0:
+            bonus += n_links * 4.0 + ki_links * 1.5
+    return bonus
+
+
+def compute_leader_type_bonus(card: DokkanCard, ctx: Any) -> float:
+    """Computes phase-weighted type advantage/disadvantage bonus for a candidate leader."""
+    from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
+
+    if ctx is None or not ctx.phases:
+        return 0.0
+    weighted_sum = total_weight = 0.0
+    for ps in ctx.phases:
+        if ps.is_rainbow:
+            continue
+        weight = 2.0 if (ps.is_final and ctx.num_phases > 1) else 1.0
+        if ps.is_multi_enemy:
+            p_matchups = [check_type_matchup(card.element, b_el) for _, b_el, _ in ps.enemies]
+            p_matchup = sum(p_matchups) / len(p_matchups) if p_matchups else 0.0
+        else:
+            p_matchup = float(check_type_matchup(card.element, ps.element))
+        weighted_sum += p_matchup * weight
+        total_weight += weight
+
+    type_bonus = (
+        max(-10.0, min(10.0, (weighted_sum / total_weight) * 10.0)) if total_weight > 0 else 0.0
+    )
+    final_ps = ctx.phases[-1]
+    if not final_ps.is_rainbow and final_ps.sa_atk >= 3_000_000:
+        if final_ps.is_multi_enemy:
+            fm = [check_type_matchup(card.element, b_el) for _, b_el, _ in final_ps.enemies]
+            final_m = sum(fm) / len(fm) if fm else 0.0
+        else:
+            final_m = float(check_type_matchup(card.element, final_ps.element))
+        if final_m < 0:
+            has_mitigation = (
+                card.is_guard_permanent and card.is_guard_unconditional
+            ) or card.permanent_damage_reduction_percent >= 60
+            type_bonus += -12.0 if has_mitigation else -25.0
+        elif final_m > 0:
+            type_bonus += 10.0
+    return type_bonus
+
+
 __all__ = [
     "apply_mission_pre_filters",
+    "compute_leader_type_bonus",
+    "compute_rotation_synergy_bonus",
     "deduplicate_pool",
     "enrich_leader_specs",
 ]

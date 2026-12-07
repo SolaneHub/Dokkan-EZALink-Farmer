@@ -575,15 +575,16 @@ def optimize_rotations_for_team(
     cards: list[DokkanCard],
     boss_stage: Any = None,
     *,
+    friend_leader: DokkanCard | None = None,
     stage_ctx: Any = None,
     eval_cache: Any = None,
+    precomputed_evs: dict[int, Any] | None = None,
 ) -> tuple[RotationPair, RotationPair, list[DokkanCard]]:
-    """Given 6 or 7 cards, finds the 2 optimal rotation pairs (Rotation A & Rotation B)
-
-    that maximize overall team synergy, leaving the rest as Floaters (Slot 3).
-    """
+    """Given 6 or 7 cards, finds the 2 optimal rotation pairs (Rotation A & B) and Floaters."""
     if len(cards) < 6:
         raise ValueError(f"Need at least 6 cards to optimize rotations, got {len(cards)}")
+    if len(cards) == 6 and friend_leader is not None:
+        cards = [*cards, friend_leader]
 
     best_score = -float("inf")
     best_rot_a: RotationPair | None = None
@@ -606,26 +607,37 @@ def optimize_rotations_for_team(
         {id(c): _is_coercion_safe(c, boss_stage) for c in cards} if locks_slots_any else {}
     )
     ev_score_map: dict[int, float] = {}
+    ev_dmg_map: dict[int, int] = {}
+    eff_friend = (
+        friend_leader if friend_leader is not None else (cards[6] if len(cards) >= 7 else cards[0])
+    )
     if boss_stage is not None:
         leader_card = cards[0]
+        ls = getattr(leader_card, "leader_spec", None)
         has_valid_lead = bool(
-            getattr(leader_card, "leader_spec", None)
-            and getattr(leader_card.leader_spec, "main_category_ids", None)
-            and getattr(leader_card.leader_spec, "base_boost_pct", 0) >= 150.0
+            precomputed_evs is None and ls and ls.main_category_ids and ls.base_boost_pct >= 150.0
         )
         for c in cards:
+            ev = precomputed_evs.get(id(c)) if precomputed_evs is not None else None
             if (
-                has_valid_lead
-                and getattr(c, "category_ids", None)
+                ev is None
+                and has_valid_lead
+                and c.category_ids
                 and is_covered_by_leader(c, leader_card)[1] >= 150.0
             ):
-                ev_score_map[id(c)] = evaluate_card(
+                ev = evaluate_card(
                     c,
                     leader_card,
                     boss_stage,
+                    selected_team=cards,
+                    friend_leader=eff_friend,
                     stage_ctx=stage_ctx,
                     eval_cache=eval_cache,
-                ).score
+                )
+            if ev is not None:
+                ev_score_map[id(c)] = ev.score
+                if ev.estimated_damage_taken is not None:
+                    ev_dmg_map[id(c)] = ev.estimated_damage_taken
     team_s1_count = sum(1 for c in cards if s1_map[id(c)])
     s1_anchor_map = {id(c): calculate_slot1_anchor_weight(c, boss_stage=boss_stage) for c in cards}
     s2_partner_map = {
@@ -677,6 +689,8 @@ def optimize_rotations_for_team(
                 for u in rot_units:
                     if id(u) in ev_score_map:
                         total += ev_score_map[id(u)] * 0.25
+                        if ev_score_map[id(u)] < -15.0:
+                            total -= 22.0
             if locks_slots_any:
                 for u in rot_units:
                     if s1_map[id(u)]:
@@ -746,6 +760,11 @@ def optimize_rotations_for_team(
                 fl_is_fragile = fragile_normal_map[id(fl)] or (
                     id(fl) in ev_score_map and ev_score_map[id(fl)] < 20.0
                 )
+                fl_top_tank = (id(fl) in ev_dmg_map and ev_dmg_map[id(fl)] <= 350_000) or (
+                    s1_map[id(fl)] and fl_stacks
+                )
+                if fl_top_tank:
+                    total -= 25.0
                 if fl_has_slot3 or fl_slot1_or_3:
                     # Slot 3 specialist / floater receives strong floater synergy bonus
                     total += 12.0
@@ -771,24 +790,27 @@ def optimize_rotations_for_team(
                 (c for c in rot_units if getattr(c, "is_friend_leader", False)), None
             )
             if friend_in_rot is not None and leader_card.leader_spec:
-                friend_boost = calculate_leader_boost_coverage(friend_in_rot, leader_card)
+                from dokkan_eza_link_farmer.ai.solver_scoring import compute_combined_lead_boost
+
+                def _avg_boost(
+                    u: DokkanCard, lc: DokkanCard = leader_card, ef: DokkanCard = eff_friend
+                ) -> float:
+                    return (
+                        compute_combined_lead_boost(u, lc, ef)[2]
+                        if ef.id != lc.id
+                        else calculate_leader_boost_coverage(u, lc)
+                    )
+
+                friend_boost = _avg_boost(friend_in_rot)
                 non_friends_in_rot = [
                     c for c in rot_units if not getattr(c, "is_friend_leader", False)
                 ]
-                min_rot_boost = min(
-                    (calculate_leader_boost_coverage(c, leader_card) for c in non_friends_in_rot),
-                    default=200.0,
-                )
-                # Candidate floaters in this formation
-                cand_floaters = [cards[i] for i in range(n) if i not in idxs]
-                floaters_max_boost = max(
-                    (calculate_leader_boost_coverage(c, leader_card) for c in cand_floaters),
-                    default=0.0,
-                )
-
-                # If friend receives strictly lower boost than titular rotation units or titular floaters,
-                # or lacks 200/220% boost while displaced titolari have >= 200%, penalize heavily so friend floats
-                if (
+                min_rot_boost = min((_avg_boost(c) for c in non_friends_in_rot), default=200.0)
+                floaters_max_boost = max((_avg_boost(c) for c in cand_floaters), default=0.0)
+                friend_is_top_tank = (
+                    id(friend_in_rot) in ev_dmg_map and ev_dmg_map[id(friend_in_rot)] <= 350_000
+                ) or s1_map[id(friend_in_rot)]
+                if not friend_is_top_tank and (
                     friend_boost < min_rot_boost
                     or friend_boost < floaters_max_boost
                     or (friend_boost < 200.0 and floaters_max_boost >= 200.0)
@@ -928,47 +950,35 @@ def find_best_partners_for_card(
 
 
 def rate_leader_for_batch(card: DokkanCard, batch: Any) -> float:
-    """Rates how effective a card is as a leader for the required batch missions.
-
-    Scores high if it leads the required categories with high percentages (+170%, +200%).
-    """
+    """Rates how effective a card is as a leader for the required batch missions."""
     leader_text = card.leader_skill.lower()
     if not leader_text:
         return 0.0
-
-    score = 0.0
-    if "200%" in leader_text:
-        score += 12.0
-    elif "170%" in leader_text:
-        score += 9.0
-    elif "150%" in leader_text:
-        score += 6.0
-    elif "130%" in leader_text:
-        score += 4.0
-    elif "120%" in leader_text:
-        score += 3.0
-
+    score = next(
+        (
+            pts
+            for tok, pts in (
+                ("200%", 12.0),
+                ("170%", 9.0),
+                ("150%", 6.0),
+                ("130%", 4.0),
+                ("120%", 3.0),
+            )
+            if tok in leader_text
+        ),
+        0.0,
+    )
     req_cats = getattr(batch, "required_categories", [])
     if req_cats:
-        matched_cats = 0
-        for _, cat_name in req_cats:
-            if cat_name.lower() in leader_text:
-                matched_cats += 1
-        if matched_cats > 0:
-            score += matched_cats * 8.0
-        else:
-            score *= 0.1
-
+        matched_cats = sum(1 for _, cat_name in req_cats if cat_name.lower() in leader_text)
+        score = score + matched_cats * 8.0 if matched_cats > 0 else score * 0.1
     if getattr(batch, "requires_rainbow", False) and any(
         k in leader_text
         for k in ("all types", "super type", "extreme type", "super class", "extreme class")
     ):
         score += 6.0
-
     kit_power, _ = evaluate_kit_power(card)
-    score += kit_power * 0.1
-
-    return score
+    return score + kit_power * 0.1
 
 
 def rate_sub_unit(card: DokkanCard, leader: DokkanCard) -> float:
@@ -976,34 +986,24 @@ def rate_sub_unit(card: DokkanCard, leader: DokkanCard) -> float:
     is_covered, lead_pct, _ = is_covered_by_leader(card, leader)
     if not is_covered:
         return -100.0
-
-    if lead_pct >= 200.0:
-        lead_score = 30.0
-    elif lead_pct >= 170.0:
-        lead_score = 22.0
-    elif lead_pct >= 150.0:
-        lead_score = 15.0
-    elif lead_pct >= 130.0:
-        lead_score = 10.0
-    else:
-        lead_score = 5.0
-
+    lead_score = next(
+        (
+            pts
+            for thr, pts in ((200.0, 30.0), (170.0, 22.0), (150.0, 15.0), (130.0, 10.0))
+            if lead_pct >= thr
+        ),
+        5.0,
+    )
     kit_score, _ = evaluate_kit_power(card)
-
     name_card = (getattr(card, "name", "") or "").strip().lower()
     name_lead = (getattr(leader, "name", "") or "").strip().lower()
     if name_card and name_card == name_lead:
         link_score = 0.0
     else:
-        links_card = set(card.links or [])
-        links_lead = set(leader.links or [])
-        shared_cnt = len(links_card.intersection(links_lead))
-        shared_ki_cnt = len([lnk for lnk in links_card if lnk in links_lead and lnk in KI_LINKS])
-        top_stat_cnt = len(
-            [lnk for lnk in links_card if lnk in links_lead and lnk in TOP_TIER_STAT_LINKS]
-        )
-        link_score = (shared_cnt * 1.5) + (shared_ki_cnt * 2.0) + (top_stat_cnt * 1.5)
-
+        shared = set(card.links or []) & set(leader.links or [])
+        shared_ki = sum(1 for lnk in shared if lnk in KI_LINKS)
+        top_stat = sum(1 for lnk in shared if lnk in TOP_TIER_STAT_LINKS)
+        link_score = (len(shared) * 1.5) + (shared_ki * 2.0) + (top_stat * 1.5)
     return lead_score + kit_score + link_score
 
 

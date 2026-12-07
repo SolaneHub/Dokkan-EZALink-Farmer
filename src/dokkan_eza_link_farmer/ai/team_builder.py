@@ -229,8 +229,10 @@ class TeamBuilder:
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         excluded_ids: set[int] | None = None,
+        friend_pool: list[DokkanCard] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
         _ = failure_report
+        eff_friend_pool = friend_pool if friend_pool is not None else list(candidate_pool)
         if excluded_ids:
             candidate_pool = [c for c in candidate_pool if c.card_id not in excluded_ids]
         if len(candidate_pool) < 6:
@@ -241,6 +243,7 @@ class TeamBuilder:
             boss_stage=boss_stage,
             forced_leader=forced_leader,
             mission_batch=mission_batch,
+            friend_pool=eff_friend_pool,
         )
         team_cards: list[DokkanCard] = list(solver_res.team_cards)
         shortlist: list[CandidateEvaluation] = list(solver_res.shortlist)
@@ -252,7 +255,8 @@ class TeamBuilder:
             team_cards,
             boss_target=boss_target_str,
             language=language,
-            candidate_pool=candidate_pool,
+            friend_leader=solver_res.effective_friend_leader,
+            candidate_pool=eff_friend_pool,
             boss_stage=boss_stage,
         )
         if mission_batch is not None:
@@ -274,6 +278,7 @@ class TeamBuilder:
         language: str = "it",
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
+        friend_pool: list[DokkanCard] | None = None,
     ) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:
         """Synthesizes the optimal team for a challenge stage (contract method)."""
         return self.select_best_team_for_boss(
@@ -283,6 +288,7 @@ class TeamBuilder:
             language=language,
             failure_report=failure_report,
             mission_batch=mission_batch,
+            friend_pool=friend_pool,
         )
 
     # =========================================================================
@@ -297,6 +303,8 @@ class TeamBuilder:
         excluded_ids: set[int] | None = None,
         max_unfiltered_candidates: int = 180,
         region: str = "glb",
+        *,
+        strict_category_filter: bool = True,
     ) -> list[DokkanCard]:
         """Pre-filters playable catalog stubs and selectively hydrates them with local cache."""
         from concurrent.futures import ThreadPoolExecutor
@@ -326,7 +334,7 @@ class TeamBuilder:
             return cats
 
         non_excluded = [s for s in all_stubs if (cid := _stub_id(s)) > 0 and cid not in excluded]
-        if target_cats:
+        if target_cats and strict_category_filter:
             selected_stubs = [s for s in non_excluded if _stub_cats(s) & target_cats]
         else:
             sorted_stubs = sorted(
@@ -336,20 +344,39 @@ class TeamBuilder:
             )
             cards_dir = os.path.join(dokkandb.cache_dir, "cards")
             reg_lower = region.lower()
-            top_stubs = sorted_stubs[:max_unfiltered_candidates]
-            top_ids = {_stub_id(s) for s in top_stubs}
+            cat_stubs = (
+                [s for s in non_excluded if _stub_cats(s) & target_cats] if target_cats else []
+            )
+            seen_ids = {_stub_id(s) for s in cat_stubs}
+            top_stubs = [
+                s for s in sorted_stubs[:max_unfiltered_candidates] if _stub_id(s) not in seen_ids
+            ]
+            seen_ids.update(_stub_id(s) for s in top_stubs)
             cached_extras = [
                 s
                 for s in sorted_stubs[max_unfiltered_candidates:]
                 if os.path.exists(os.path.join(cards_dir, f"card_{_stub_id(s)}_{reg_lower}.json"))
-                and _stub_id(s) not in top_ids
+                and _stub_id(s) not in seen_ids
             ]
-            selected_stubs = top_stubs + cached_extras
+            selected_stubs = cat_stubs + top_stubs + cached_extras
 
         if not selected_stubs:
             return []
 
-        def _hydrate_one(stub: dict[str, Any]) -> DokkanCard | None:
+        import time
+
+        cards_dir = os.path.join(dokkandb.cache_dir, "cards")
+        reg_lower = region.lower()
+        cached_stubs: list[dict[str, Any]] = []
+        uncached_stubs: list[dict[str, Any]] = []
+        for stub in selected_stubs:
+            cid = _stub_id(stub)
+            if os.path.exists(os.path.join(cards_dir, f"card_{cid}_{reg_lower}.json")):
+                cached_stubs.append(stub)
+            else:
+                uncached_stubs.append(stub)
+
+        def _hydrate_cached(stub: dict[str, Any]) -> DokkanCard | None:
             cid = _stub_id(stub)
             try:
                 full = dokkandb.get_card(cid, region=region)
@@ -358,11 +385,54 @@ class TeamBuilder:
                 merged = {**stub, **full} if isinstance(full, dict) else stub
                 return DokkanCard.from_dokkandb(merged)
             except Exception as e:
-                logger.debug(f"Failed hydrating catalog card {cid}: {e}")
+                logger.debug(f"Failed hydrating cached card {cid}: {e}")
                 return None
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            cards = [c for c in pool.map(_hydrate_one, selected_stubs) if c is not None]
+        cards: list[DokkanCard] = []
+        hydrated_count = 0
+        if cached_stubs:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for card_obj in pool.map(_hydrate_cached, cached_stubs):
+                    if card_obj is not None:
+                        cards.append(card_obj)
+                        hydrated_count += 1
+
+        consecutive_blocked = 0
+        blocked_status: int | None = None
+        for idx, stub in enumerate(uncached_stubs):
+            cid = _stub_id(stub)
+            try:
+                full = dokkandb.get_card(cid, region=region)
+                status = getattr(dokkandb, "last_http_status", None)
+                if full is None and status in (403, 429):
+                    consecutive_blocked += 1
+                    blocked_status = int(status)
+                    if consecutive_blocked >= 5:
+                        logger.warning(
+                            f"Aborting card hydration after {consecutive_blocked} consecutive "
+                            f"HTTP {blocked_status} responses from DokkanDB."
+                        )
+                        break
+                    continue
+                consecutive_blocked = 0
+                if isinstance(full, dict):
+                    dokkandb.get_card_stats_with_hp(cid, region=region)
+                    dokkandb.get_card_calculator_passive(cid, region=region)
+                    cards.append(DokkanCard.from_dokkandb({**stub, **full}))
+                    hydrated_count += 1
+                else:
+                    cards.append(DokkanCard.from_dokkandb(stub))
+                if idx + 1 < len(uncached_stubs) and status is not None:
+                    time.sleep(0.05)
+            except Exception as e:
+                logger.debug(f"Failed hydrating catalog card {cid}: {e}")
+
+        if blocked_status in (403, 429) and hydrated_count < 6:
+            raise RuntimeError(
+                f"DokkanDB API blocked card detail requests (HTTP {blocked_status}) and only "
+                f"{hydrated_count} hydrated cards are available in local cache ({cards_dir}). "
+                f"Wait for rate-limit/WAF cooldown or restore your local card cache."
+            )
 
         all_link_ids = sorted(
             {

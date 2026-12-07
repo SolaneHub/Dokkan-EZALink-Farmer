@@ -32,8 +32,16 @@ from dokkan_eza_link_farmer.ai.damage_engine import (
     check_type_matchup,
 )
 from dokkan_eza_link_farmer.ai.passive_parser import parse_leader_spec
+from dokkan_eza_link_farmer.ai.solver_gimmicks import (
+    _compress_unit_surplus,
+    compute_domain_clash_penalty,
+    compute_weakest_link_penalty,
+    select_mission_and_flex_subs,
+)
 from dokkan_eza_link_farmer.ai.solver_pool import (
     apply_mission_pre_filters,
+    compute_leader_type_bonus,
+    compute_rotation_synergy_bonus,
     deduplicate_pool,
     enrich_leader_specs,
 )
@@ -45,23 +53,26 @@ from dokkan_eza_link_farmer.ai.solver_scoring import (
     SolveEvalCache,
     StageContext,
     build_stage_context,
+    compute_combined_lead_boost,
     estimate_sot_defense,
     evaluate_boss_gimmicks,
     evaluate_card,
     get_base_form_name,
     get_phase_matchup_and_class,
+    has_sufficient_combined_lead,
 )
-from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from dokkan_eza_link_farmer.ai.boss_models import BossStage
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 
 @dataclass(slots=True)
 class ConstraintSolverResult:
-    """Outcome of algorithmic constraint solving: optimal 6-card team and runner-up shortlist."""
+    """Outcome of algorithmic constraint solving: optimal 6-card team + Friend and shortlist."""
 
     leader: DokkanCard
     team_cards: list[DokkanCard]
@@ -69,6 +80,14 @@ class ConstraintSolverResult:
     base_slot1_count: int
     solver_logs: list[str] = field(default_factory=list)
     mission_batch: Any | None = None
+    friend_leader: DokkanCard | None = None
+    friend_evaluation: CandidateEvaluation | None = None
+    sub_evaluations: dict[int, CandidateEvaluation] = field(default_factory=dict)
+
+    @property
+    def effective_friend_leader(self) -> DokkanCard:
+        """Returns the chosen Friend Leader, falling back to a mirror of the own Leader."""
+        return self.friend_leader if self.friend_leader is not None else self.leader
 
 
 class DokkanConstraintSolver:
@@ -291,51 +310,158 @@ class DokkanConstraintSolver:
                         extra_match = True
         return main_match, extra_match, personal_match
 
-    def _leader_type_bonus(self, card: DokkanCard, ctx: StageContext | None) -> float:
-        if ctx is None or not ctx.phases:
-            return 0.0
-        weighted_sum = total_weight = 0.0
-        for idx, ps in enumerate(ctx.phases):
-            if ps.is_rainbow:
+    def _rank_friend_candidates(
+        self,
+        friend_pool: list[DokkanCard],
+        boss_stage: BossStage | None,
+        ctx: StageContext | None,
+        eval_cache: SolveEvalCache,
+    ) -> list[DokkanCard]:
+        """Builds a bounded shortlist (top 18) of strong Friend Leaders (max boost >= 170%)."""
+        ranked: list[tuple[DokkanCard, float]] = []
+        for f in friend_pool:
+            if (
+                not f.leader_spec
+                or not f.leader_spec.main_category_ids
+                or not f.category_ids
+                or not bool(set(f.category_ids) & set(f.leader_spec.main_category_ids))
+            ):
                 continue
-            weight = 2.0 if (ps.is_final and ctx.num_phases > 1) else 1.0
-            if ps.is_multi_enemy:
-                p_matchups = [check_type_matchup(card.element, b_el) for _, b_el, _ in ps.enemies]
-                p_matchup = sum(p_matchups) / len(p_matchups) if p_matchups else 0.0
-            else:
-                p_matchup = float(check_type_matchup(card.element, ps.element))
-            weighted_sum += p_matchup * weight
-            total_weight += weight
-            _ = idx
+            max_b = float(f.leader_spec.base_boost_pct + f.leader_spec.extra_boost_pct)
+            if max_b < MIN_LEADER_BOOST_PCT:
+                continue
+            s1_b = 22.0 if eval_cache.base_slot1(f, boss_stage) else -10.0
+            ev_s = (
+                evaluate_card(f, f, boss_stage, stage_ctx=ctx, eval_cache=eval_cache).score
+                if boss_stage is not None
+                else eval_cache.kit_power(f) * 0.2
+            )
+            ranked.append((f, ev_s + s1_b + max_b * 0.15))
+        ranked.sort(key=lambda it: it[1], reverse=True)
+        return [f for f, _ in ranked[:18]]
 
-        type_bonus = (
-            max(-10.0, min(10.0, (weighted_sum / total_weight) * 10.0)) if total_weight > 0 else 0.0
+    def _score_leader_friend_pair(
+        self,
+        leader: DokkanCard,
+        friend: DokkanCard,
+        sub_pool: list[DokkanCard],
+        boss_stage: BossStage | None,
+        mission_batch: Any | None,
+        ctx: StageContext | None,
+        eval_cache: SolveEvalCache,
+        *,
+        include_rotations: bool = True,
+    ) -> tuple[float, list[DokkanCard], list[CandidateEvaluation]] | None:
+        """Scores a 7-card roster, returning `(score, chosen_subs, roster_evs)`."""
+        bl_l, bf_l, _ = compute_combined_lead_boost(leader, leader, friend)
+        bl_f, bf_f, _ = compute_combined_lead_boost(friend, leader, friend)
+        if not has_sufficient_combined_lead(bl_l, bf_l) or not has_sufficient_combined_lead(
+            bl_f, bf_f
+        ):
+            return None
+
+        valid_subs = [
+            o
+            for o in sub_pool
+            if o.id != leader.id
+            and has_sufficient_combined_lead(*compute_combined_lead_boost(o, leader, friend)[:2])
+        ]
+        if len(valid_subs) < 5 or not self._leader_meets_mission_constraints(
+            leader, valid_subs, mission_batch
+        ):
+            return None
+
+        req_cats = (
+            getattr(mission_batch, "required_categories", None) or []
+            if mission_batch is not None
+            else []
         )
-        final_ps = ctx.phases[-1]
-        if not final_ps.is_rainbow and final_ps.sa_atk >= 3_000_000:
-            if final_ps.is_multi_enemy:
-                fm = [check_type_matchup(card.element, b_el) for _, b_el, _ in final_ps.enemies]
-                final_m = sum(fm) / len(fm) if fm else 0.0
-            else:
-                final_m = float(check_type_matchup(card.element, final_ps.element))
-            if final_m < 0:
-                has_mitigation = (
-                    card.is_guard_permanent and card.is_guard_unconditional
-                ) or card.permanent_damage_reduction_percent >= 60
-                type_bonus += -12.0 if has_mitigation else -25.0
-            elif final_m > 0:
-                type_bonus += 10.0
-        return type_bonus
+        all_strict_cats = bool(req_cats) and all(cnt >= 6 for cnt, _ in req_cats)
+        eval_pool = valid_subs
+        if all_strict_cats:
+            req_cat_names = {cat.strip().lower() for _, cat in req_cats}
+            m_subs = [
+                o
+                for o in valid_subs
+                if any(c_cat.strip().lower() in req_cat_names for c_cat in (o.categories or []))
+            ]
+            if len(m_subs) >= 5:
+                eval_pool = m_subs
 
-    def _select_best_leader(
+        all_sub_evs = sorted(
+            (
+                (
+                    o,
+                    evaluate_card(
+                        o,
+                        leader,
+                        boss_stage,
+                        selected_team=None,
+                        friend_leader=friend,
+                        stage_ctx=ctx,
+                        eval_cache=eval_cache,
+                    ),
+                )
+                for o in eval_pool
+            ),
+            key=lambda pair: pair[1].score,
+            reverse=True,
+        )
+        sub_evs = (
+            select_mission_and_flex_subs(leader, all_sub_evs, req_cats)
+            if req_cats and not all_strict_cats
+            else all_sub_evs[:5]
+        )
+        chosen_subs = [o for o, _ in sub_evs]
+        roster_7 = [leader, friend, *chosen_subs]
+        roster_evs = [
+            evaluate_card(
+                c,
+                leader,
+                boss_stage,
+                selected_team=roster_7,
+                friend_leader=friend,
+                stage_ctx=ctx,
+                eval_cache=eval_cache,
+            )
+            for c in roster_7
+        ]
+        neg_penalty = sum(25.0 for ev in roster_evs[2:] if ev.score < 0)
+        synergy_bonus = (
+            compute_rotation_synergy_bonus(
+                leader, friend, chosen_subs, roster_7, roster_evs, boss_stage, ctx, eval_cache
+            )
+            if include_rotations and len(chosen_subs) == 5
+            else 0.0
+        )
+        s1_penalty = 60.0 * max(
+            0, MIN_SLOT1_REQUIRED - sum(1 for ev in roster_evs if ev.base_slot1_viable)
+        )
+        domain_penalty = compute_domain_clash_penalty(roster_7, leader, friend)
+        locks_slots = bool(ctx is not None and any(ps.phase.locks_slots for ps in ctx.phases))
+        weakest_link_penalty = compute_weakest_link_penalty(roster_evs, locks_slots=locks_slots)
+        compressed_sum = sum(_compress_unit_surplus(ev.score) for ev in roster_evs)
+        total = (
+            compressed_sum
+            - neg_penalty
+            - s1_penalty
+            + synergy_bonus
+            - domain_penalty
+            - weakest_link_penalty
+        )
+        return total, chosen_subs, roster_evs
+
+    def _select_best_leader_and_friend(
         self,
         unique_pool: list[DokkanCard],
+        friend_pool: list[DokkanCard],
         boss_stage: BossStage | None,
         mission_batch: Any | None,
         category_leaders_by_cat: dict[int, dict[int, dict[str, Any]]],
         ctx: StageContext | None,
         eval_cache: SolveEvalCache,
-    ) -> tuple[DokkanCard, float]:
+    ) -> tuple[DokkanCard, DokkanCard, float]:
+        top_friends = self._rank_friend_candidates(friend_pool, boss_stage, ctx, eval_cache)
         leader_candidates: list[tuple[DokkanCard, float, list[tuple[DokkanCard, float]]]] = []
         for c in unique_pool:
             if (
@@ -352,7 +478,7 @@ class DokkanConstraintSolver:
                 if o.id == c.id or not o.category_ids or not (set(o.category_ids) & main_cats):
                     continue
                 boost = is_covered_by_leader(o, c)[1]
-                if boost >= MIN_LEADER_BOOST_PCT:
+                if boost >= 150.0:
                     eligible_pairs.append((o, boost))
             if len(eligible_pairs) < 5:
                 continue
@@ -367,20 +493,14 @@ class DokkanConstraintSolver:
             mission_batch is not None and getattr(mission_batch, "required_categories", None)
         )
         all_cov_analysis: dict[int, tuple[bool, bool, bool]] = {}
-        max_cov_prio = 0
         if has_mission_reqs:
             for c, _, _ in leader_candidates:
-                analysis = self._analyze_leader_mission_coverage(
+                all_cov_analysis[c.id] = self._analyze_leader_mission_coverage(
                     c, mission_batch, category_leaders_by_cat
-                )
-                all_cov_analysis[c.id] = analysis
-                max_cov_prio = max(
-                    max_cov_prio, 2 if analysis[0] else (1 if (analysis[1] or analysis[2]) else 0)
                 )
 
         tier_ranges: tuple[tuple[float, float], ...] = (
-            (220.0, float("inf")),
-            (200.0, 220.0),
+            (200.0, float("inf")),
             (170.0, 200.0),
             (150.0, 170.0),
         )
@@ -388,23 +508,6 @@ class DokkanConstraintSolver:
             tier_cands = [item for item in leader_candidates if tier_min <= item[1] < tier_max]
             if not tier_cands:
                 continue
-
-            if has_mission_reqs and max_cov_prio >= 2:
-                matched = [it for it in tier_cands if all_cov_analysis[it[0].id][0]]
-                if matched:
-                    tier_cands = matched
-                elif tier_min > 170.0:
-                    continue
-            elif has_mission_reqs and max_cov_prio == 1:
-                matched = [
-                    it
-                    for it in tier_cands
-                    if all_cov_analysis[it[0].id][1] or all_cov_analysis[it[0].id][2]
-                ]
-                if matched:
-                    tier_cands = matched
-                elif tier_min > 170.0:
-                    continue
 
             tier_has_spec = has_mission_reqs and any(
                 all_cov_analysis[c.id][0] or all_cov_analysis[c.id][1] for c, _, _ in tier_cands
@@ -414,7 +517,7 @@ class DokkanConstraintSolver:
                 count_200 = sum(1 for _, boost in eligible_pairs if boost >= 200.0)
                 kit_power = eval_cache.kit_power(c)
                 s1_bonus = 15.0 if eval_cache.base_slot1(c, boss_stage) else -15.0
-                type_bonus = self._leader_type_bonus(c, ctx)
+                type_bonus = compute_leader_type_bonus(c, ctx)
                 boost_200_bonus = (30.0 if count_200 >= 5 else 0.0) + min(count_200, 300) * 0.1
 
                 mission_bonus = 0.0
@@ -423,14 +526,14 @@ class DokkanConstraintSolver:
                     main_m, extra_m, personal_m = all_cov_analysis[c.id]
                     if tier_has_spec:
                         if main_m:
-                            cov_prio, mission_bonus = 2, 60.0
+                            cov_prio, mission_bonus = 2, 25.0
                         elif extra_m:
-                            cov_prio, mission_bonus = 1, 30.0
+                            cov_prio, mission_bonus = 1, 15.0
                     elif personal_m:
-                        cov_prio, mission_bonus = 1, 30.0
+                        cov_prio, mission_bonus = 1, 15.0
 
                 leader_eval_adj = 0.0
-                if boss_stage is not None:
+                if boss_stage is not None and max_boost >= MIN_LEADER_BOOST_PCT:
                     leader_ev = evaluate_card(
                         c, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache
                     )
@@ -452,74 +555,113 @@ class DokkanConstraintSolver:
                 )
                 scored.append((c, l_score, cov_prio))
 
-            if has_mission_reqs:
-                scored.sort(key=lambda item: (item[2], item[1]), reverse=True)
-            else:
-                scored.sort(key=lambda item: item[1], reverse=True)
+            scored.sort(key=lambda item: item[1], reverse=True)
+            cand_map = {c.id: [o for o, _ in eligible_pairs] for c, _, eligible_pairs in tier_cands}
+            top_k = scored[:4]
+            prelim: list[
+                tuple[
+                    DokkanCard,
+                    DokkanCard,
+                    float,
+                    float,
+                    list[DokkanCard],
+                    list[CandidateEvaluation],
+                ]
+            ] = []
 
-            if boss_stage is not None and len(scored) > 1:
-                cand_map = {c.id: eligible_pairs for c, _, eligible_pairs in tier_cands}
-                top_k = scored[:2]
-                reranked: list[tuple[DokkanCard, float, int]] = []
-                for c, base_l_score, cov_prio in top_k:
-                    l_ev = evaluate_card(c, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache)
-                    pairs = cand_map.get(c.id, [])
-                    sub_pool = [o for o, _ in pairs]
-                    if has_mission_reqs and mission_batch is not None:
-                        req_cats = set(getattr(mission_batch, "required_categories", []) or [])
-                        if req_cats:
-                            mission_subs = [
-                                o for o in sub_pool if set(o.categories or []) & req_cats
-                            ]
-                            if len(mission_subs) >= 5:
-                                sub_pool = mission_subs
-                    sub_scored = sorted(
-                        (
-                            (
-                                o,
-                                evaluate_card(
-                                    o, c, boss_stage, stage_ctx=ctx, eval_cache=eval_cache
-                                ).score,
-                            )
-                            for o in sub_pool
-                        ),
-                        key=lambda pair: pair[1],
-                        reverse=True,
-                    )[:5]
-                    sub_scores = [s for _, s in sub_scored]
-                    neg_penalty = sum(25.0 for s in sub_scores if s < 0)
-                    synergy_bonus = 0.0
-                    if len(sub_scored) == 5:
-                        cand_team = [c, *(o for o, _ in sub_scored)]
-                        rots = optimize_rotations_for_team(
-                            cand_team,
-                            boss_stage=boss_stage,
-                            stage_ctx=ctx,
-                            eval_cache=eval_cache,
-                        )
-                        for rp in rots[:2]:
-                            n_links = len(rp.shared_links)
-                            ki_links = getattr(rp, "ki_from_links", 0)
-                            if n_links <= 1:
-                                synergy_bonus -= 35.0
-                            if ki_links == 0:
-                                synergy_bonus -= 20.0
-                            if n_links > 1 and ki_links > 0:
-                                synergy_bonus += n_links * 4.0 + ki_links * 1.5
-                    team_total = 2.0 * l_ev.score + sum(sub_scores) - neg_penalty + synergy_bonus
-                    combined = base_l_score * 0.25 + team_total * 0.15
-                    reranked.append((c, combined, cov_prio))
-                if has_mission_reqs:
-                    reranked.sort(key=lambda item: (item[2], item[1]), reverse=True)
-                else:
-                    reranked.sort(key=lambda item: item[1], reverse=True)
-                return reranked[0][0], reranked[0][1]
+            for c, base_l_score, _cov_prio in top_k:
+                sub_pool = cand_map.get(c.id, [])
+                c_max = (
+                    float(c.leader_spec.base_boost_pct + c.leader_spec.extra_boost_pct)
+                    if c.leader_spec
+                    else 0.0
+                )
+                if c_max >= MIN_LEADER_BOOST_PCT and (
+                    m_res := self._score_leader_friend_pair(
+                        c,
+                        c,
+                        sub_pool,
+                        boss_stage,
+                        mission_batch,
+                        ctx,
+                        eval_cache,
+                        include_rotations=False,
+                    )
+                ):
+                    prelim.append((c, c, base_l_score, m_res[0], m_res[1], m_res[2]))
 
-            return scored[0][0], scored[0][1]
+                tested_non_mirror = 0
+                for f in top_friends:
+                    if f.id == c.id:
+                        continue
+                    bl_l, bf_l, _ = compute_combined_lead_boost(c, c, f)
+                    bl_f, bf_f, _ = compute_combined_lead_boost(f, c, f)
+                    if not (
+                        has_sufficient_combined_lead(bl_l, bf_l)
+                        and has_sufficient_combined_lead(bl_f, bf_f)
+                    ):
+                        continue
+                    if p_res := self._score_leader_friend_pair(
+                        c,
+                        f,
+                        sub_pool,
+                        boss_stage,
+                        mission_batch,
+                        ctx,
+                        eval_cache,
+                        include_rotations=False,
+                    ):
+                        prelim.append((c, f, base_l_score, p_res[0], p_res[1], p_res[2]))
+                        tested_non_mirror += 1
+                        if tested_non_mirror >= 2:
+                            break
+
+            prelim.sort(key=lambda it: it[2] * 0.25 + it[3] * 0.15, reverse=True)
+            best_pairs: list[tuple[DokkanCard, DokkanCard, float]] = []
+            for c, f, base_l_score, base_tot, chosen_subs, roster_evs in prelim[:3]:
+                syn = (
+                    compute_rotation_synergy_bonus(
+                        c,
+                        f,
+                        chosen_subs,
+                        [c, f, *chosen_subs],
+                        roster_evs,
+                        boss_stage,
+                        ctx,
+                        eval_cache,
+                    )
+                    if len(chosen_subs) == 5
+                    else 0.0
+                )
+                best_pairs.append((c, f, base_l_score * 0.25 + (base_tot + syn) * 0.15))
+
+            if best_pairs:
+                best_pairs.sort(key=lambda item: item[2], reverse=True)
+                return best_pairs[0]
 
         raise ValueError(
-            f"No valid leader found meeting >= {MIN_LEADER_BOOST_PCT}% coverage requirement with >= 5 eligible sub-units."
+            "No valid (leader, friend) pair found meeting >= 340% combined coverage (min >= 150%) with >= 5 eligible sub-units."
         )
+
+    def _select_best_leader(
+        self,
+        unique_pool: list[DokkanCard],
+        boss_stage: BossStage | None,
+        mission_batch: Any | None,
+        category_leaders_by_cat: dict[int, dict[int, dict[str, Any]]],
+        ctx: StageContext | None,
+        eval_cache: SolveEvalCache,
+    ) -> tuple[DokkanCard, float]:
+        leader, _friend, score = self._select_best_leader_and_friend(
+            unique_pool,
+            unique_pool,
+            boss_stage,
+            mission_batch,
+            category_leaders_by_cat,
+            ctx,
+            eval_cache,
+        )
+        return leader, score
 
     def _select_team_cards(
         self,
@@ -530,13 +672,17 @@ class DokkanConstraintSolver:
         ctx: StageContext | None,
         eval_cache: SolveEvalCache,
         logs: list[str],
+        friend_leader: DokkanCard | None = None,
     ) -> list[DokkanCard]:
+        eff_friend = friend_leader if friend_leader is not None else leader
         team_cards: list[DokkanCard] = [leader]
         remaining = list(covered_cards)
 
         while len(team_cards) < 6 and remaining:
             slots_left = 6 - len(team_cards)
-            current_s1 = sum(1 for c in team_cards if eval_cache.base_slot1(c, boss_stage))
+            current_s1 = sum(
+                1 for c in [*team_cards, eff_friend] if eval_cache.base_slot1(c, boss_stage)
+            )
             s1_deficit = max(0, MIN_SLOT1_REQUIRED - current_s1)
             candidate_subset = remaining
 
@@ -606,12 +752,26 @@ class DokkanConstraintSolver:
                     cand,
                     leader,
                     boss_stage,
-                    selected_team=team_cards,
+                    selected_team=[*team_cards, eff_friend],
+                    friend_leader=eff_friend,
                     stage_ctx=ctx,
                     eval_cache=eval_cache,
                 )
                 if s1_deficit > 0 and eval_cache.base_slot1(cand, boss_stage):
                     ev.score += 35.0
+                max_shared = max(
+                    (
+                        len(eval_cache.links_set(cand) & eval_cache.links_set(m))
+                        for m in team_cards
+                        if eval_cache.base_name(m) != eval_cache.base_name(cand)
+                    ),
+                    default=0,
+                )
+                is_fragile_sub = ev.score <= -20.0 or (ev.estimated_damage_taken or 0) >= 1_500_000
+                if max_shared >= 3 and not is_fragile_sub:
+                    ev.score += min(8.0, max_shared * 2.0)
+                elif max_shared <= 1:
+                    ev.score -= 6.0
                 if mission_batch is not None:
                     if curr_types and (cand.element % 10) not in curr_types:
                         ev.score += 15.0
@@ -684,27 +844,35 @@ class DokkanConstraintSolver:
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
         mission_batch: Any | None = None,
+        friend_pool: Sequence[DokkanCard] | None = None,
     ) -> ConstraintSolverResult:
-        """Synthesizes the optimal 6-card team for `boss_stage` and mission constraints."""
+        """Synthesizes the optimal 6-card owned team + Friend Leader for `boss_stage`."""
         logs: list[str] = []
-        unique_pool = apply_mission_pre_filters(
-            deduplicate_pool(candidate_pool), mission_batch, logs
+        raw_deduped = deduplicate_pool(candidate_pool)
+        unique_pool = apply_mission_pre_filters(raw_deduped, mission_batch, logs)
+        eff_friend_pool = (
+            deduplicate_pool(list(friend_pool)) if friend_pool is not None else raw_deduped
         )
         category_leaders_by_cat = enrich_leader_specs(unique_pool, mission_batch, self.dokkandb)
+        if friend_pool is not None:
+            enrich_leader_specs(eff_friend_pool, None, self.dokkandb)
 
         ctx = build_stage_context(boss_stage)
         eval_cache = SolveEvalCache()
 
         if forced_leader is None:
-            leader, chosen_score = self._select_best_leader(
+            leader, friend_leader, chosen_score = self._select_best_leader_and_friend(
                 unique_pool,
+                eff_friend_pool,
                 boss_stage,
                 mission_batch,
                 category_leaders_by_cat,
                 ctx,
                 eval_cache,
             )
-            logs.append(f"Selected Leader: {leader.full_name} (Score: {chosen_score:.1f})")
+            logs.append(
+                f"Selected Leader: {leader.full_name} + Friend: {friend_leader.full_name} (Score: {chosen_score:.1f})"
+            )
         else:
             leader = forced_leader
             if leader.leader_spec is None and leader.leader_skill:
@@ -712,26 +880,38 @@ class DokkanConstraintSolver:
             if (
                 not leader.leader_spec
                 or not leader.leader_spec.main_category_ids
-                or leader.leader_spec.base_boost_pct < MIN_LEADER_BOOST_PCT
+                or leader.leader_spec.base_boost_pct < 150.0
                 or not leader.category_ids
                 or not bool(set(leader.category_ids) & set(leader.leader_spec.main_category_ids))
             ):
                 raise ValueError(
-                    f"Forced leader {leader.full_name} has no valid category leader skill meeting >= {MIN_LEADER_BOOST_PCT}% coverage."
+                    f"Forced leader {leader.full_name} has no valid category leader skill meeting >= 150% coverage."
                 )
+            friend_leader = leader
             logs.append(f"Using Forced Leader: {leader.full_name}")
 
         eligible_subs = [c for c in unique_pool if c.id != leader.id and c.category_ids]
         covered_cards = [
-            c for c, _ in self.filter_by_leader_skill(eligible_subs, leader, MIN_LEADER_BOOST_PCT)
+            c
+            for c in eligible_subs
+            if has_sufficient_combined_lead(
+                *compute_combined_lead_boost(c, leader, friend_leader)[:2]
+            )
         ]
         if len(covered_cards) < 5:
             raise ValueError(
-                f"Leader {leader.full_name} cannot form a valid team: only {len(covered_cards)} units meet strict >= {MIN_LEADER_BOOST_PCT}% leader coverage and shared category requirement."
+                f"Leader {leader.full_name} + Friend {friend_leader.full_name} cannot form a valid team: only {len(covered_cards)} units meet >= 340% combined coverage (min >= 150%)."
             )
 
         team_cards = self._select_team_cards(
-            leader, covered_cards, boss_stage, mission_batch, ctx, eval_cache, logs
+            leader,
+            covered_cards,
+            boss_stage,
+            mission_batch,
+            ctx,
+            eval_cache,
+            logs,
+            friend_leader=friend_leader,
         )
         base_slot1_count = sum(1 for c in team_cards if eval_cache.base_slot1(c, boss_stage))
         if base_slot1_count < MIN_SLOT1_REQUIRED:
@@ -750,6 +930,28 @@ class DokkanConstraintSolver:
         shortlist = self._build_shortlist(
             leader, team_cards, covered_cards, boss_stage, ctx, eval_cache
         )
+        roster_7 = [*team_cards, friend_leader]
+        friend_eval = evaluate_card(
+            friend_leader,
+            leader,
+            boss_stage,
+            selected_team=roster_7,
+            friend_leader=friend_leader,
+            stage_ctx=ctx,
+            eval_cache=eval_cache,
+        )
+        sub_evals = {
+            c.id: evaluate_card(
+                c,
+                leader,
+                boss_stage,
+                selected_team=roster_7,
+                friend_leader=friend_leader,
+                stage_ctx=ctx,
+                eval_cache=eval_cache,
+            )
+            for c in team_cards[1:]
+        }
         return ConstraintSolverResult(
             leader=leader,
             team_cards=team_cards,
@@ -757,6 +959,9 @@ class DokkanConstraintSolver:
             base_slot1_count=base_slot1_count,
             solver_logs=logs,
             mission_batch=mission_batch,
+            friend_leader=friend_leader,
+            friend_evaluation=friend_eval,
+            sub_evaluations=sub_evals,
         )
 
 
@@ -769,7 +974,10 @@ __all__ = [
     "CandidateEvaluation",
     "ConstraintSolverResult",
     "DokkanConstraintSolver",
+    "_compress_unit_surplus",
     "calculate_damage_taken",
     "check_type_matchup",
+    "compute_domain_clash_penalty",
+    "compute_weakest_link_penalty",
     "get_base_form_name",
 ]

@@ -41,6 +41,13 @@ class PhaseSnapshot:
     normal_atk: int
     dr_threshold: int
     enemies: tuple[tuple[str, int, str], ...]
+    base_sa_atk: int = 0
+    base_normal_atk: int = 0
+    sa_lowers_def_pct: int = 0
+    sa_guaranteed_slot0: bool = False
+    sa_seals: bool = False
+    fixed_turn_damage: int = 0
+    damage_negation_threshold: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +83,7 @@ class SolveEvalCache:
     enemy_cond_by_id: dict[int, tuple[bool, list[int]]] = field(default_factory=dict)
     sot_def_by_key: dict[tuple[int, float], int] = field(default_factory=dict)
     phase_sim_by_key: dict[tuple[int, float], tuple[Any, ...]] = field(default_factory=dict)
-    base_eval_by_pair: dict[tuple[int, int], Any] = field(default_factory=dict)
+    base_eval_by_pair: dict[tuple[int, ...], Any] = field(default_factory=dict)
 
     def base_name(self, card: DokkanCard) -> str:
         cid = id(card)
@@ -126,7 +133,14 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
     )
 
     max_boss_sa = max(
-        ((getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)) for p in raw_phases),
+        (
+            (
+                getattr(p, "peak_sa_damage", 0)
+                or getattr(p, "estimated_sa_damage", 0)
+                or (getattr(p, "atk", 0) * 3)
+            )
+            for p in raw_phases
+        ),
         default=0,
     )
     max_stage_sa = 2_500_000 if (max_boss_sa == 0 and is_high_diff) else max_boss_sa
@@ -134,10 +148,15 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
     snaps: list[PhaseSnapshot] = []
     for p_idx, p in enumerate(raw_phases):
         is_final = p_idx == num_phases - 1
-        p_sa = getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)
+        p_base_sa = getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)
+        p_sa = getattr(p, "peak_sa_damage", 0) or p_base_sa
         if p_sa <= 0 and is_final and is_high_diff:
             p_sa = 2_500_000
-        p_norm = getattr(p, "atk", 0) or (int(p_sa / 3) if max_stage_sa >= 1_800_000 else 0)
+            p_base_sa = 2_500_000
+        p_base_norm = getattr(p, "atk", 0) or (
+            int(p_base_sa / 3) if max_stage_sa >= 1_800_000 else 0
+        )
+        p_norm = getattr(p, "peak_atk", 0) or p_base_norm
         bosses = getattr(p, "bosses", None) or []
         is_multi_enemy = bool(getattr(p, "is_multi_enemy", False) and bosses)
         enemies: list[tuple[str, int, str]] = []
@@ -165,6 +184,13 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
                 normal_atk=int(p_norm),
                 dr_threshold=50 if is_multi_enemy else 60,
                 enemies=tuple(enemies),
+                base_sa_atk=int(p_base_sa),
+                base_normal_atk=int(p_base_norm),
+                sa_lowers_def_pct=int(getattr(p, "sa_lowers_def_pct", 0) or 0),
+                sa_guaranteed_slot0=bool(getattr(p, "sa_guaranteed_slot0", False)),
+                sa_seals=bool(getattr(p, "sa_seals", False)),
+                fixed_turn_damage=int(getattr(p, "fixed_turn_damage", 0) or 0),
+                damage_negation_threshold=int(getattr(p, "damage_negation_threshold", 0) or 0),
             )
         )
 
@@ -543,13 +569,137 @@ def evaluate_boss_gimmicks(
     return delta, counters, penalties
 
 
+def _compress_unit_surplus(score: float) -> float:
+    """Compresses positive surplus above +40 so overkill tanks cannot mask lethal floaters."""
+    return score if score <= 40.0 else 40.0 + (score - 40.0) * 0.35
+
+
+def compute_weakest_link_penalty(roster_evs: Any, *, locks_slots: bool = False) -> float:
+    """Penalizes lethal wipe liabilities and weakest-link floor across a 7-card roster."""
+    if not roster_evs:
+        return 0.0
+    lock_add = 10.0 if locks_slots else 0.0
+    penalty = 0.0
+    for ev in roster_evs:
+        dmg = ev.estimated_damage_taken or 0
+        if ev.score < -45.0 or dmg >= 2_500_000:
+            penalty += 45.0 + lock_add
+        elif ev.score < -20.0 or dmg >= 2_000_000:
+            penalty += 25.0 + lock_add
+    min_score = min(ev.score for ev in roster_evs)
+    if min_score < -25.0:
+        penalty += abs(min_score + 25.0) * 0.75
+    return penalty
+
+
+def compute_domain_clash_penalty(
+    roster: Any,
+    leader: DokkanCard,
+    friend: DokkanCard,
+) -> float:
+    """Computes team-level penalty for 2+ Domain units (3-turn Domain Lock conflict)."""
+    domain_count = sum(1 for c in roster if get_defense_profile(c).has_domain)
+    if domain_count < 2:
+        return 0.0
+    if leader.id == friend.id and get_defense_profile(leader).has_domain:
+        has_domain_trans = bool(
+            getattr(leader, "transformations", None)
+            or "domain" in (getattr(leader, "active_skill_effect", "") or "").lower()
+        )
+        base_mirror = 55.0 if has_domain_trans else 40.0
+        return base_mirror + 25.0 * max(0, domain_count - 2)
+    return 25.0 * (domain_count - 1)
+
+
+def apply_self_orb_changer_credit(
+    card: Any,
+    prof: Any,
+    base_pre_hit_dr: int,
+    base_pass_guard: bool,
+    est_sot_def: int,
+) -> tuple[int, bool, int]:
+    """Credits orb-conditional DR/Guard/DEF for units that generate their own Ki Spheres."""
+    if not (
+        prof.has_orb_conditional_defense
+        and (prof.has_orb_changing or prof.has_rainbow_orb_changing)
+    ):
+        return base_pre_hit_dr, base_pass_guard, est_sot_def
+    ps_low = (getattr(card, "passive_skill", "") or "").lower()
+    is_full_board = "changes ki spheres: all to" in ps_low or "changes all ki spheres" in ps_low
+    if prof.max_dr > base_pre_hit_dr:
+        orb_dr = (
+            prof.max_dr
+            if is_full_board
+            else min(prof.max_dr, max(base_pre_hit_dr + 25, round(prof.max_dr * 0.75)))
+        )
+        base_pre_hit_dr = max(base_pre_hit_dr, orb_dr)
+    if prof.has_guard and not prof.has_domain_only_guard and not prof.has_on_hit_guard:
+        base_pass_guard = True
+    return base_pre_hit_dr, base_pass_guard, int(est_sot_def * (1.5 if is_full_board else 1.25))
+
+
+def classify_defensive_tier(
+    *, has_pass_guard: bool, pre_hit_dr: int, post_attack_dr: int, dodge_pct: int
+) -> str:
+    """Returns a human-readable defensive tier label for a candidate card."""
+    if has_pass_guard and pre_hit_dr >= 30:
+        return f"God Tank (Passive Guard + {pre_hit_dr}% DR)"
+    if pre_hit_dr >= 50:
+        return f"Heavy DR Tank ({pre_hit_dr}% DR)"
+    if has_pass_guard:
+        return "Naked Guard Tank (Guard without DR)"
+    if post_attack_dr >= 50:
+        return f"Post-SA DR Tank ({post_attack_dr}% post-SA DR)"
+    if dodge_pct >= 70:
+        return f"High Dodge Specialist ({dodge_pct}%)"
+    return "Standard / Offensive Unit"
+
+
+def select_mission_and_flex_subs(
+    leader: Any,
+    all_sub_evs: list[tuple[Any, Any]],
+    req_cats: list[tuple[int, str]],
+) -> list[tuple[Any, Any]]:
+    """Selects required partial-count mission subs first, then fills remaining slots with best flex subs."""
+    picked: list[tuple[Any, Any]] = []
+    picked_ids: set[int] = set()
+    for req_cnt, cat_name in req_cats:
+        cl = cat_name.strip().lower()
+        have = int(any(c.strip().lower() == cl for c in (leader.categories or [])))
+        have += sum(
+            1 for o, _ in picked if any(c.strip().lower() == cl for c in (o.categories or []))
+        )
+        for pair in all_sub_evs:
+            if have >= req_cnt or len(picked) >= 5:
+                break
+            if pair[0].id not in picked_ids and any(
+                c.strip().lower() == cl for c in (pair[0].categories or [])
+            ):
+                picked.append(pair)
+                picked_ids.add(pair[0].id)
+                have += 1
+    for pair in all_sub_evs:
+        if len(picked) >= 5:
+            break
+        if pair[0].id not in picked_ids:
+            picked.append(pair)
+            picked_ids.add(pair[0].id)
+    return picked[:5]
+
+
 __all__ = [
     "PhaseSnapshot",
     "SolveEvalCache",
     "StageContext",
+    "_compress_unit_surplus",
+    "apply_self_orb_changer_credit",
     "build_stage_context",
+    "classify_defensive_tier",
+    "compute_domain_clash_penalty",
+    "compute_weakest_link_penalty",
     "evaluate_boss_gimmicks",
     "get_base_form_name",
     "get_phase_matchup_and_class",
     "resolve_enemy_cond",
+    "select_mission_and_flex_subs",
 ]
