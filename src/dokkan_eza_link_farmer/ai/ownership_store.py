@@ -47,7 +47,7 @@ class OwnershipStore:
                     self._missing = {int(x) for x in missing_raw if str(x).isdigit()}
                 # Enforce mutual exclusion on load
                 self._missing -= self._owned
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.warning(f"Failed loading ownership store {self.path}: {e}")
         return self
 

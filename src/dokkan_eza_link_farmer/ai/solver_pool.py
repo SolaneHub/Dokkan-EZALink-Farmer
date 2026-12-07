@@ -104,7 +104,7 @@ def enrich_leader_specs(
 
                 raw_leaders = dokkandb.get_category_leaders(cat_id)
                 category_leaders_by_cat[cat_id] = build_category_leaders_map(raw_leaders, cat_id)
-            except Exception as e:
+            except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.debug(
                     "Could not load category leaders for category %s (%s): %s", cat_id, req_cat, e
                 )

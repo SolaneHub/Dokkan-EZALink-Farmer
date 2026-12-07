@@ -105,7 +105,7 @@ class DokkanSyncer:
                 with open(self.categories_cache_file, encoding="utf-8") as f:
                     self._categories_catalog = json.load(f)
                     return self._categories_catalog
-            except Exception as e:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.warning(f"Error reading categories cache: {e}")
 
         data = self.client.get_categories(force_refresh=force)
@@ -150,7 +150,7 @@ class DokkanSyncer:
                                 f"Loaded {len(filtered)} cards from catalog cache (rarities: {allowed_rarities})."
                             )
                             return filtered
-            except Exception as e:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.warning(f"Error loading catalog cache: {e}")
 
         logger.info("Downloading catalog chunks from DokkanDB until exhausted...")
@@ -240,7 +240,7 @@ class DokkanSyncer:
             try:
                 with open(path, encoding="utf-8") as f:
                     return json.load(f)
-            except Exception as e:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.warning(f"Error reading card cache {path}: {e}")
         return None
 
@@ -667,7 +667,7 @@ def enrich_card_data(
             for idx, tid in enumerate(tids):
                 try:
                     side_b_raw = client.get_card(tid) if client else None
-                except Exception:
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
                     side_b_raw = None
                 if not isinstance(side_b_raw, dict):
                     continue
@@ -705,7 +705,7 @@ def parse_transformation_ids(raw_tids: Any) -> list[int]:
         try:
             parsed = json.loads(raw_tids)
             raw_tids = parsed if isinstance(parsed, list) else []
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return []
     if not isinstance(raw_tids, list):
         return []

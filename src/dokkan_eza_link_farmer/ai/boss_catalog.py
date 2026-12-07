@@ -75,7 +75,7 @@ def load_cached_stage(
         return None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.debug("Failed reading stage cache %s: %s", path, exc)
         return None
 
@@ -116,7 +116,7 @@ def save_cached_stage(
             merged = sorted({*existing_aliases, *(a.strip().lower() for a in aliases if a)})
             payload["aliases"] = merged
         atomic_write_json(path, payload)
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         logger.debug("Failed persisting stage %s to cache: %s", stage.stage_id, exc)
         return None
     else:
@@ -168,7 +168,7 @@ def load_boss_catalog(
     for fp in sorted(sdir.glob("stage_*.json")):
         try:
             raw = json.loads(fp.read_text(encoding="utf-8"))
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
             logger.debug("Skipping unreadable stage cache %s: %s", fp, exc)
             continue
         if not isinstance(raw, dict):
@@ -211,7 +211,7 @@ def _get_dokkandb_client(dokkandb: Any) -> Any:
         from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
         return DokkanDBClient()
-    except Exception:
+    except (ImportError, OSError, ValueError, TypeError):
         return None
 
 
@@ -366,7 +366,7 @@ def _resolve_event_stage_pair(
                     if sel and sel.get("stage_id"):
                         target_stage_id = int(sel["stage_id"])
                         fallback_difficulty = int(sel.get("difficulty") or fallback_difficulty)
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.debug("Event details lookup failed for %s/%s: %s", event_id, stage_or_num, exc)
 
     if target_stage_id is not None and use_cache and not force_refresh:
@@ -388,7 +388,7 @@ def _resolve_event_stage_pair(
             )
             if fetched is not None:
                 return fetched
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.warning("DokkanDB fetch failed for %s/%s: %s", event_id, target_stage_id, exc)
             if use_cache:
                 stale = load_cached_stage(target_stage_id, cache_dir=cache_dir)
@@ -504,7 +504,7 @@ def get_boss_stage(
                 )
                 if stage is not None and stage.phases:
                     return stage
-            except Exception as exc:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
                 logger.debug(
                     "Error fetching legacy alias '%s' (%s/%s): %s",
                     key,
@@ -565,7 +565,7 @@ def get_boss_stage(
                     )
                     if stage is not None:
                         return stage
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.debug("Error checking DokkanDB event/stage %s: %s", st_num, exc)
 
     # 5. Live Challenge events & quests search by slug/name
@@ -611,7 +611,7 @@ def get_boss_stage(
                     )
                     if stage is not None:
                         return stage
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.debug("Error searching DokkanDB events for '%s': %s", key, exc)
 
     raise KeyError(

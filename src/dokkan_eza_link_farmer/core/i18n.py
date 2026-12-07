@@ -32,8 +32,10 @@ def _load_all_locales() -> None:
                     with open(filepath, encoding="utf-8") as f:
                         data = yaml.safe_load(f) or {}
                         _catalogs[lang_code] = data
-                except Exception:
-                    pass
+                except (OSError, yaml.YAMLError) as exc:
+                    import logging
+
+                    logging.getLogger(__name__).debug("Failed loading locale %s: %s", filepath, exc)
 
     _I18N_STATE["loaded"] = True
 
@@ -116,6 +118,6 @@ def t(key: str, **kwargs: Any) -> str:
     if kwargs:
         try:
             return val.format(**kwargs)
-        except Exception:
+        except (KeyError, IndexError, ValueError, TypeError):
             return val
     return val

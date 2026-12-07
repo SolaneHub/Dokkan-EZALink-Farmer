@@ -177,7 +177,7 @@ class SingleInstanceMutex:
                     self.is_locked = False
                     return False
                 self.is_locked = True
-            except Exception as e:
+            except (OSError, AttributeError, ValueError, TypeError) as e:
                 logger.debug(
                     f"Win32 mutex acquisition failed for {self.app_id}; falling back to file lock: {e}"
                 )
@@ -196,7 +196,7 @@ class SingleInstanceMutex:
 
                 fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.is_locked = True
-        except Exception:
+        except OSError:
             self.is_locked = False
             return False
         else:
@@ -497,14 +497,14 @@ class ToolLocator:
                 [tool_path, "--version"], capture_output=True, text=True, timeout=4, check=False
             )
             out = res.stdout.strip() or res.stderr.strip()
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             try:
                 res = subprocess.run(
                     [tool_path, "version"], capture_output=True, text=True, timeout=4, check=False
                 )
                 out = res.stdout.strip()
                 return out.splitlines()[0] if out else "Available"
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 return "Available"
         else:
             return out.splitlines()[0] if out else "Unknown"

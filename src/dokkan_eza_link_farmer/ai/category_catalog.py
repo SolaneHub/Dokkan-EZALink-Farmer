@@ -41,7 +41,7 @@ def get_global_category_map() -> dict[int, str]:
                                 cat_map[int(item["id"])] = str(item["name"])
                 if cat_map:
                     break
-            except Exception as e:
+            except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.debug("Could not load global categories cache from %s: %s", cache_file, e)
 
     _GLOBAL_CATEGORIES_CACHE["map"] = cat_map
@@ -90,7 +90,7 @@ def get_category_id_by_name(cat_name: str, dokkandb: DokkanDBClient | None = Non
                         cid = int(item["id"])
                         global_map[cid] = str(item["name"])
                         return cid
-        except Exception as e:
+        except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.debug("Failed resolving category id via dokkandb.get_categories: %s", e)
 
     return None

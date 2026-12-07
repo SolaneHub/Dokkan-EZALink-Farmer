@@ -85,8 +85,10 @@ def _build_rotation_role_map(
                 role_map[fl.id] = "Floater Specialist (Slot 3)"
             else:
                 role_map[fl.id] = "Floater (Slot 3)"
-    except Exception:
-        pass
+    except (AttributeError, TypeError, ValueError) as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("Role map computation failed: %s", exc)
     return role_map
 
 

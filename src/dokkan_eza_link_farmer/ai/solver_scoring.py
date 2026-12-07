@@ -150,7 +150,7 @@ def _try_structured_profile(card: DokkanCard, lead_pct: float) -> StructuredDefe
         return None
     try:
         prof = compute_defense_profile(cid, lead_pct=lead_pct, cache_only=True)
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
     return prof if prof.base_def_55 > 0 else None
 
@@ -162,7 +162,7 @@ def _try_card_mechanics(card: DokkanCard) -> StructuredCardMechanics | None:
         return None
     try:
         return compute_card_mechanics(cid, cache_only=True)
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
 
@@ -184,7 +184,7 @@ def _try_multi_form_profiles(
         return compute_multi_form_profiles(
             cid, lead_pct=lead_pct, transformation_ids=tids, cache_only=True
         )
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}
 
 

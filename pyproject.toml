@@ -28,7 +28,6 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=2.0.0",
-    "pillow>=10.0.0",
     "pyyaml>=6.0",
     "rich>=13.0.0",
     "opencv-python-headless>=4.8.0",
@@ -112,8 +111,6 @@ ignore = [
     "C901",    # McCabe complexity limits
     "PLR09",   # Too many branches/statements/arguments/returns
     "PLC0415", # Lazy imports inside functions (CLI startup speed & circular guards)
-    "BLE001",  # Catching broad Exception (resilient ADB/OCR/automation loops)
-    "S110",    # try-except-pass
     "TRY003",  # Descriptive error messages inside raise
     "EM",      # Exception string literals (EM101/EM102)
     "PTH",     # os.path vs pathlib (preserves existing paths & test mocks)
@@ -127,10 +124,17 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001"]
-"tools/**" = ["S101", "INP001", "S103", "S311", "S605"]
-".github/scripts/**" = ["S101", "INP001", "S310", "PERF203"]
-"build_exe.py" = ["INP001", "S103"]
+"src/dokkan_eza_link_farmer/automation/**" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/integrations/**" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/ui/**" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/ai/endgame/**" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/core/bot_engine.py" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/core/updater.py" = ["BLE001", "S110"]
+"src/dokkan_eza_link_farmer/__main__.py" = ["BLE001", "S110"]
+"tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001", "BLE001", "S110"]
+"tools/**" = ["S101", "INP001", "S103", "S311", "S605", "BLE001", "S110"]
+".github/scripts/**" = ["S101", "INP001", "S310", "PERF203", "BLE001", "S110"]
+"build_exe.py" = ["INP001", "S103", "BLE001", "S110"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["dokkan_eza_link_farmer"]
