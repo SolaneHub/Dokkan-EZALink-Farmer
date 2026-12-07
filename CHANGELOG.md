@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.3.0] - 2026-12-07
+
+### Damage Engine, Multi-Form Mechanics & Asymmetric Friend Solver
+- **Exact Incoming Damage & Multi-Form 55% Evaluation (`ai.damage_engine`, `ai.stats_engine`, `ai.card_mechanics_parser`, `ai.boss_models`, `ai.defense_profile`, `ai.skill_parser`, `ai.dokkandb_parser`, `ai.card_heuristics`, `ai.passive_text_rules`, `ai.support_catalog`)**: added exact damage range and max tankable ATK math (`calculate_damage_range`, `calculate_max_tankable_atk`), structured Active Skill/Domain/Standby/Exchange mechanics parsing, multi-form 55% defense profile evaluation, and detailed boss action/super-attack telemetry models.
+- **Phase-by-Phase Simulation & Asymmetric Friend Leader (`ai.solver_damage_sim`, `ai.solver`, `ai.solver_gimmicks`, `ai.solver_pool`, `ai.solver_scoring`, `ai.synergy`, `ai.team_builder`, `ui.briefing`, `ui.wizards_challenge`)**: introduced phase-by-phase defensive damage simulation, asymmetric friend leader ranking/selection, domain clash and weakest-link penalties, and updated briefing/challenge wizard displays.
+
+### DokkanDB Telemetry, Fallback & Offline Audit
+- **Stage Parser, Cache Helpers & Dokkan Info Fallback (`integrations.dokkandb_stage_parser`, `integrations.dokkaninfo_fallback`, `integrations.dokkandb_cache`, `integrations.dokkandb_client`)**: extracted pure stage-boss payload assembly, added enemy AI condition fetching and active-event/mission filtering, and added automatic Dokkan Info `:datajson` fallback hydration when the DokkanDB card endpoint is unavailable.
+- **Offline Mechanics Audit & Golden Corpus (`tools/audit_dokkandb_mechanics.py`, `tests/fixtures/mechanics_golden_corpus.json`, `tests/`)**: added offline DokkanDB mechanics audit CLI and expanded regression coverage for exact damage math, stage telemetry, multi-form mechanics, asymmetric friend leaders, UI briefings, and golden-corpus invariants.
+
 ## [v3.2.0] - 2026-12-06
 
 ### Architecture, Module Decomposition & Unified Schema v3
