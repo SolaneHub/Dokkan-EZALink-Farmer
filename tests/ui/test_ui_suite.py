@@ -1549,3 +1549,62 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
         "Tournament Participants"
     ]
     assert len(rendered) == 1
+
+
+def test_briefing_mirrored_domain_leader_always_warns_even_when_friend_is_none() -> None:
+    """Mirrored Domain leaders (friend_leader=None or same ID) always print the Domain warning."""
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard, RotationPair, TeamRecommendation
+    from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+
+    domain_lead = DokkanCard(
+        id=99051,
+        name="Goku (Ultra Instinct -Sign-)",
+        element=11,
+        element_name="Super TEQ",
+        card_class="Super",
+        rarity=5,
+        passive_skill="ATK & DEF +200%; Damage reduction rate 15%",
+        active_skill_effect='Awakens; creates the Domain "Illuminated World of Void" for 3 turns',
+    )
+    subs = [
+        DokkanCard(id=99100 + i, name=f"Sub {i}", element=13, element_name="Super STR")
+        for i in range(5)
+    ]
+    stage = BossStage(
+        stage_id=17380143,
+        event_id=1738,
+        event_name="Supreme Magnificent Battle",
+        stage_name="Stage 14",
+        phases=[BossPhase(phase_index=1, element=24, element_name="Extreme PHY", atk=800_000)],
+    )
+    for friend_arg in (None, domain_lead):
+        rec: Any = TeamRecommendation(
+            leader=domain_lead,
+            friend_leader=friend_arg if friend_arg is not None else domain_lead,
+            rotation_a=RotationPair(
+                slot1=domain_lead,
+                slot2=subs[0],
+                shared_links=[],
+                shared_ki_links=[],
+                synergy_score=5.0,
+            ),
+            rotation_b=RotationPair(
+                slot1=subs[1],
+                slot2=subs[2],
+                shared_links=[],
+                shared_ki_links=[],
+                synergy_score=5.0,
+            ),
+            floaters=subs[3:5],
+            all_cards=[domain_lead, *subs],
+            tactical_analysis="OK",
+            boss_stage=stage,
+        )
+        if friend_arg is None:
+            rec.friend_leader = None
+        console, buf = _create_test_console()
+        render_team_presentation(rec, console=console)
+        out = buf.getvalue()
+        assert "Domain" in out
+        assert "blocks the second unit's Domain" in out

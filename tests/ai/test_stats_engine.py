@@ -220,14 +220,17 @@ def test_phase_separation_1030571_and_1032921() -> None:
     )
 
     p_veg = compute_defense_profile(1030571, lead_pct=220.0, client=client)
-    assert p_veg.pre_hit_dr == 30.0  # 100 - 70
+    assert p_veg.pre_hit_dr == 0.0
+    assert p_veg.temp_pre_hit_dr == 30.0  # 100 - 70
+    assert p_veg.temp_dr_turns == 6
     assert p_veg.temp_dr_turns == 6
     assert p_veg.int_free_dodge == 0.0  # element=13 is Super STR, not INT
 
     p_ui = compute_defense_profile(1032921, lead_pct=220.0, client=client)
     assert p_ui.pre_hit_dr == 60.0  # 100 - 40
     assert p_ui.dodge_chance == 80.0
-    assert p_ui.pre_attack_def == p_ui.post_attack_def  # conditional HP row excluded
+    assert p_ui.pre_attack_def == 260949.6
+    assert p_ui.post_attack_def == 722830.4  # includes +177% Phase 2 Ki-threshold row
 
 
 def test_int_free_dodge_and_within_turn_dr() -> None:
@@ -480,3 +483,51 @@ def test_probabilistic_dr_under_100_is_excluded_from_guaranteed_dr() -> None:
     )
     prof = compute_defense_profile(999731, lead_pct=200.0, client=client)
     assert prof.pre_hit_dr == 90.0
+
+
+def test_phase2_ki_threshold_inclusion_and_high_ki_exclusion() -> None:
+    """Verify <=18 Ki (cau_val1<=600) Phase 2 attack rows boost post_attack_def, while >18 Ki is excluded."""
+    client = _FakeStatsClient(
+        cards={999732: {"id": 999732, "rarity": 5, "element": 14}},
+        stats={999732: {"card_id": 999732, "def_max": 10000}},
+        passives={
+            999732: {
+                "variants": [
+                    {
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "calc_option": 2,
+                                "efficacy_type": 3,
+                                "eff_value2": 200,
+                                "probability": 100,
+                                "causality_rows": [],
+                            },
+                            {
+                                "exec_timing_type": 4,
+                                "calc_option": 2,
+                                "efficacy_type": 3,
+                                "eff_value2": 100,
+                                "probability": 100,
+                                "causality_rows": [{"causality_type": 3, "cau_val1": 600}],
+                            },
+                            {
+                                "exec_timing_type": 4,
+                                "calc_option": 2,
+                                "efficacy_type": 3,
+                                "eff_value2": 500,
+                                "probability": 100,
+                                "causality_rows": [{"causality_type": 3, "cau_val1": 800}],
+                            },
+                        ]
+                    }
+                ]
+            }
+        },
+        links={},
+    )
+    prof = compute_defense_profile(999732, lead_pct=200.0, client=client)
+    # Base DEF (10000 + 2000 55% HiPo) * 5.0 (200% lead) * 3.0 (200% Phase 1) = 180000
+    assert prof.pre_attack_def == 180000.0
+    # Post-attack includes +100% (18 Ki, cau_val1=600) -> 360000, excludes +500% (24 Ki, cau_val1=800)
+    assert prof.post_attack_def == 360000.0

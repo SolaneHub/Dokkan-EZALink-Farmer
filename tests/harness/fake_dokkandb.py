@@ -318,6 +318,13 @@ class FakeDokkanDBClient(DokkanDBClient):
         self.calls_log.append("get_enemy_skills_by_ids")
         return [{"id": sid, "name": f"Skill {sid}", "description": ""} for sid in skill_ids]
 
+    def get_enemy_ai_conditions(
+        self, ai_types: list[int], region: str = "glb", force_refresh: bool = False
+    ) -> list[dict[str, Any]]:
+        _ = (ai_types, region, force_refresh)
+        self.calls_log.append("get_enemy_ai_conditions")
+        return []
+
     def get_stage_boss_info(
         self, event_id: int, stage_id: int, region: str = "glb", force_refresh: bool = False
     ) -> dict[str, Any] | None:

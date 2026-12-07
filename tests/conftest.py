@@ -94,6 +94,12 @@ def fake_dokkandb(session_fake_dokkandb: FakeDokkanDBClient) -> FakeDokkanDBClie
 
 
 @pytest.fixture(autouse=True)
+def isolate_dokkan_farmer_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Isolates all pytest runs from the user's real ~/.dokkan-farmer directory."""
+    monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path / "dokkan_farmer_home"))
+
+
+@pytest.fixture(autouse=True)
 def auto_virtual_clock_suite(
     request: pytest.FixtureRequest,
 ) -> Generator[VirtualClock | None, None, None]:

@@ -2366,3 +2366,347 @@ def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> 
     assert "Natural Guard Tank" not in ev_cell.defensive_tier
     assert ev_caulifla.score > ev_mui.score
     assert ev_caulifla.score > ev_cell.score
+
+
+def test_revive_only_unit_without_dr_not_slot1_viable_against_lethal_sa() -> None:
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
+    from dokkan_eza_link_farmer.ai.card_models import CardForm, DokkanCard, PassiveTags
+
+    revive_card = DokkanCard(
+        id=999101,
+        name="Revive Only Unit",
+        element=10,
+        card_class="Super",
+        passive_skill="",
+        base_form=CardForm(
+            form_id=999101,
+            form_index=0,
+            form_name="Revive Only Unit",
+            element=10,
+            passive_tags=PassiveTags(
+                has_guard=True,
+                is_guard_unconditional=False,
+                guard_turns_limit=5,
+                has_revive=True,
+            ),
+        ),
+    )
+    lethal_boss = BossStage(
+        stage_id=1,
+        event_id=1,
+        stage_name="Lethal",
+        event_name="Red Zone",
+        phases=[BossPhase(phase_index=1, element=4, estimated_sa_damage=2_500_000)],
+    )
+    assert is_slot1_viable(revive_card, lethal_boss) is False
+
+
+def test_temp_entrance_dr_guard_does_not_leak_and_caches_non_empty() -> None:
+    from typing import Any
+
+    from dokkan_eza_link_farmer.ai import stats_engine
+
+    stats_engine._PROFILE_MEM_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
+    fake_rows = [
+        {
+            "exec_timing_type": 1,
+            "calc_option": 2,
+            "efficacy_type": 13,
+            "eff_value1": 50,
+            "turn": 5,
+            "is_once": 1,
+            "causality_rows": [{"causality_type": 34}],
+        },
+        {
+            "exec_timing_type": 1,
+            "calc_option": 0,
+            "efficacy_type": 78,
+            "eff_value1": 1,
+            "turn": 5,
+            "is_once": 1,
+            "causality_rows": [{"causality_type": 34}],
+        },
+    ]
+
+    class _FakeClient:
+        def get_card(self, card_id: int, **_kwargs: Any) -> dict[str, Any]:
+            return {"id": card_id, "rarity": 5, "element": 13}
+
+        def get_card_stats_with_hp(self, card_id: int, **_kwargs: Any) -> dict[str, Any]:
+            return {"card_id": card_id, "def_max": 10000}
+
+        def get_card_calculator_passive(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            return {"variants": [{"rows": fake_rows}]}
+
+        def get_link_skills_lv10(self, *_args: Any, **_kwargs: Any) -> dict[int, Any]:
+            return {}
+
+    prof = stats_engine.compute_defense_profile(999102, lead_pct=200.0, client=_FakeClient())  # type: ignore[arg-type]
+    assert prof.pre_hit_dr == 0.0
+    assert prof.pre_hit_guard is False
+    assert prof.temp_pre_hit_dr == 50.0
+    assert prof.temp_pre_hit_guard is True
+    assert prof.temp_dr_turns == 5
+    assert prof.temp_guard_turns == 5
+
+
+def test_boss_stage_from_dokkandb_item_slots_and_support_catalog() -> None:
+    from dokkan_eza_link_farmer.ai.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.support_catalog import get_recommended_support_items
+
+    explicit = BossStage.from_dokkandb(
+        {"stage_id": 1, "event_id": 1, "event_name": "Red Zone", "max_item_slots": 2}
+    )
+    assert explicit.max_item_slots == 2
+
+    smb = BossStage.from_dokkandb(
+        {"stage_id": 17380143, "event_id": 1738, "event_name": "Supreme Magnificent Battle"}
+    )
+    assert smb.max_item_slots == 1
+    smb_items = get_recommended_support_items(boss_stage=smb)
+    assert len(smb_items) == 1
+    assert smb_items[0]["name"] == "Whis"
+
+    sbr = BossStage.from_dokkandb({"stage_id": 2, "event_id": 2, "event_name": "Super Battle Road"})
+    assert sbr.max_item_slots == 4
+    assert len(get_recommended_support_items(boss_stage=sbr)) == 4
+    assert get_recommended_support_items(boss_stage=smb, no_items=True) == []
+    assert get_recommended_support_items(max_items=0) == []
+
+
+def test_team_def_reduces_damage_in_evaluate_card(monkeypatch: object) -> None:
+    from typing import Any
+
+    from dokkan_eza_link_farmer.ai import solver_scoring
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_models import (
+        CardForm,
+        DokkanCard,
+        LeaderSkillSpec,
+        PassiveTags,
+        TeamConditionalBuff,
+    )
+    from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
+
+    lead = DokkanCard(
+        id=999201,
+        name="U7 Lead",
+        element=11,
+        card_class="Super",
+        categories=["Representatives of Universe 7"],
+        category_ids=[22],
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[22],
+            base_boost_pct=200,
+            hp_stat_pct=200.0,
+            atk_stat_pct=200.0,
+            def_stat_pct=200.0,
+        ),
+    )
+    u7_ally = DokkanCard(
+        id=999202,
+        name="U7 Ally",
+        element=10,
+        card_class="Super",
+        categories=["Representatives of Universe 7"],
+        category_ids=[22],
+    )
+    cond_unit = DokkanCard(
+        id=999203,
+        name="Team U7 Unit",
+        element=12,
+        card_class="Super",
+        categories=["Representatives of Universe 7"],
+        category_ids=[22],
+        passive_skill=(
+            '*When there are 2 or more "Representatives of Universe 7" Category allies on the team*\n'
+            "- Damage reduction rate 50%\n"
+            "- Guards all attacks"
+        ),
+        base_form=CardForm(
+            form_id=999203,
+            form_index=0,
+            form_name="Team U7 Unit",
+            element=12,
+            passive_tags=PassiveTags(
+                team_conditional_buffs=[
+                    TeamConditionalBuff(
+                        req_categories=["Representatives of Universe 7"],
+                        min_allies=2,
+                        dr_percent=50,
+                        has_guard=True,
+                    )
+                ]
+            ),
+        ),
+    )
+    boss = BossStage(
+        stage_id=1,
+        event_id=1,
+        stage_name="Test",
+        event_name="Red Zone",
+        phases=[BossPhase(phase_index=1, element=4, estimated_sa_damage=2_000_000)],
+    )
+    ev_no_team = evaluate_card(cond_unit, lead, boss, selected_team=[])
+
+    def _fake_team_def(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {
+            "dr": 50,
+            "guard": True,
+            "dodge": 0,
+            "is_slot1_safe": True,
+            "bypasses_orb_requirement": False,
+        }
+
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        solver_scoring,
+        "calculate_team_conditional_defense",
+        _fake_team_def,
+    )
+    ev_with_team = evaluate_card(cond_unit, lead, boss, selected_team=[lead, u7_ally])
+    assert ev_with_team.estimated_damage_taken is not None
+    assert ev_no_team.estimated_damage_taken is not None
+    assert ev_with_team.estimated_damage_taken < ev_no_team.estimated_damage_taken
+
+
+def test_reversible_exchange_uses_switch_form_on_late_phases() -> None:
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_models import (
+        CardForm,
+        DokkanCard,
+        LeaderSkillSpec,
+        PassiveTags,
+    )
+    from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
+
+    lead = DokkanCard(
+        id=999301,
+        name="Lead",
+        element=11,
+        card_class="Super",
+        category_ids=[1],
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[1],
+            base_boost_pct=200,
+            hp_stat_pct=200.0,
+            atk_stat_pct=200.0,
+            def_stat_pct=200.0,
+        ),
+    )
+    rev_card = DokkanCard(
+        id=999302,
+        name="Rev Base + Switch",
+        element=12,
+        card_class="Super",
+        category_ids=[1],
+        passive_skill="Reversible Exchange",
+        base_form=CardForm(
+            form_id=999302,
+            form_index=0,
+            form_name="Rev Base",
+            element=12,
+            passive_tags=PassiveTags(permanent_dr_percent=0, has_guard=False),
+        ),
+        transformations=[
+            CardForm(
+                form_id=999303,
+                form_index=1,
+                form_name="Rev Switch",
+                element=12,
+                min_turn=6,
+                passive_tags=PassiveTags(permanent_dr_percent=70, has_guard=True),
+            )
+        ],
+    )
+    boss = BossStage(
+        stage_id=1,
+        event_id=1,
+        stage_name="4-Phase",
+        event_name="Red Zone",
+        phases=[
+            BossPhase(phase_index=1, element=4, estimated_sa_damage=1_000_000),
+            BossPhase(phase_index=2, element=4, estimated_sa_damage=1_000_000),
+            BossPhase(phase_index=3, element=4, estimated_sa_damage=3_000_000),
+            BossPhase(phase_index=4, element=4, estimated_sa_damage=3_000_000),
+        ],
+    )
+    ev = evaluate_card(rev_card, lead, boss)
+    assert ev.estimated_damage_taken is not None
+    assert ev.estimated_damage_taken < 1_500_000
+
+
+def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> None:
+    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.card_models import (
+        CardForm,
+        DokkanCard,
+        LeaderSkillSpec,
+        PassiveTags,
+    )
+    from dokkan_eza_link_farmer.ai.defense_profile import resolve_exchange_unlock_turn
+    from dokkan_eza_link_farmer.ai.passive_parser import get_defense_profile
+    from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+    from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
+
+    passive_txt = (
+        '*When there is another "Realm of Gods" or "Power Beyond Super Saiyan" '
+        "Category ally on the team, or starting from the 3rd turn from the character's entry turn*\n"
+        "- Meets up with Super Saiyan God SS Evolved Vegeta and can perform Reversible Exchange"
+    )
+    snap = parse_passive_snapshot(passive_txt)
+    assert snap.has_reversible_exchange is True
+    assert snap.exchange_unlock_categories == ("Realm of Gods", "Power Beyond Super Saiyan")
+    assert snap.exchange_unlock_turn == 3
+    assert snap.exchange_from_entry_turn is True
+
+    lead = DokkanCard(
+        id=999301,
+        name="RoG Lead",
+        element=11,
+        card_class="Super",
+        categories=["Realm of Gods"],
+        category_ids=[8],
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[8],
+            base_boost_pct=200,
+            hp_stat_pct=200.0,
+            atk_stat_pct=200.0,
+            def_stat_pct=200.0,
+        ),
+    )
+    rev_card = DokkanCard(
+        id=999302,
+        name="UI + SSBE",
+        element=12,
+        card_class="Super",
+        categories=["Realm of Gods"],
+        category_ids=[8],
+        passive_skill=passive_txt,
+        transformations=[
+            CardForm(
+                form_id=9993021,
+                form_index=1,
+                form_name="SSBE + UI",
+                element=14,
+                min_turn=3,
+                passive_tags=PassiveTags(has_guard=True, permanent_dr_percent=60),
+            )
+        ],
+    )
+    prof = get_defense_profile(rev_card)
+    assert resolve_exchange_unlock_turn(rev_card, prof, [lead, rev_card]) == 1
+    assert resolve_exchange_unlock_turn(rev_card, prof, [rev_card]) == 3
+
+    boss = BossStage(
+        stage_id=1,
+        event_id=1,
+        stage_name="1-Phase",
+        event_name="Red Zone",
+        phases=[BossPhase(phase_index=1, element=4, estimated_sa_damage=2_500_000)],
+    )
+    ev_no_ally = evaluate_card(rev_card, lead, boss, selected_team=[])
+    ev_with_ally = evaluate_card(rev_card, lead, boss, selected_team=[lead, rev_card])
+    assert ev_with_ally.estimated_damage_taken is not None
+    assert ev_no_ally.estimated_damage_taken is not None
+    assert ev_with_ally.estimated_damage_taken < ev_no_ally.estimated_damage_taken
