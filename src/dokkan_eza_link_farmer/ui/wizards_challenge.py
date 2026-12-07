@@ -493,6 +493,13 @@ def ai_build_team_for_stage(
                 console.print(f"[bold red]❌ {exc}[/bold red]")
                 return
             shortlist = None
+            scanned_friend_pool = candidate_pool
+            with contextlib.suppress(Exception):
+                catalog_friends = engine.team_builder.load_catalog_pool(
+                    engine.dokkandb, category_ids=None
+                )
+                if catalog_friends:
+                    scanned_friend_pool = catalog_friends
             try:
                 with console.status(
                     f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
@@ -502,6 +509,7 @@ def ai_build_team_for_stage(
                         boss_stage=stage,
                         language=get_language(),
                         mission_batch=mission_batch,
+                        friend_pool=scanned_friend_pool,
                     )
             except Exception as e:
                 console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
@@ -519,6 +527,8 @@ def ai_build_team_for_stage(
 
         cat_ids = wizards.extract_mission_category_ids(mission_batch)
         cat_names = wizards.extract_mission_category_names(mission_batch)
+        req_cats = getattr(mission_batch, "required_categories", None) or []
+        has_partial_cat = any(cnt < 6 for cnt, _ in req_cats)
         store = OwnershipStore()
         max_iterations = 1 if selected_mode == "bis" else 10
         rec = None
@@ -533,6 +543,7 @@ def ai_build_team_for_stage(
                     engine.dokkandb,
                     category_ids=cat_ids,
                     required_category_names=cat_names,
+                    strict_category_filter=not has_partial_cat,
                 )
                 if len(full_pool) < 6 and (cat_ids or cat_names):
                     full_pool = engine.team_builder.load_catalog_pool(
@@ -578,6 +589,7 @@ def ai_build_team_for_stage(
                         language=get_language(),
                         mission_batch=mission_batch,
                         excluded_ids=excluded,
+                        friend_pool=full_pool,
                     )
             except Exception as e:
                 console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
