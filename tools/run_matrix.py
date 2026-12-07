@@ -253,8 +253,11 @@ def _run_step(step: MatrixStep) -> tuple[StepResult, str, str]:
     return result, proc.stdout or "", proc.stderr or ""
 
 
+BENCHMARK_STEP_NAMES: frozenset[str] = frozenset({"Solver Benchmark", "Vision Benchmark"})
+
+
 def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
-    """Execute all steps for the given tier in parallel with deterministic output."""
+    """Execute tier steps: non-benchmarks in parallel, CPU-sensitive benchmarks sequentially."""
     steps = get_steps_for_tier(tier)
     sla_s = TIER_SLAS[tier]
     results: list[StepResult] = []
@@ -264,12 +267,20 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     print(f"  DOKKAN-EZALINK-FARMER — MATRIX RUNNER (TIER: {tier.upper()})")
     print("=" * 72)
 
-    max_workers = min(len(steps), os.cpu_count() or 4)
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(_run_step, step) for step in steps]
-        executed = [future.result() for future in futures]
+    parallel_steps = [step for step in steps if step.name not in BENCHMARK_STEP_NAMES]
+    benchmark_steps = [step for step in steps if step.name in BENCHMARK_STEP_NAMES]
 
-    for step, (result, stdout, stderr) in zip(steps, executed, strict=True):
+    executed_pairs: list[tuple[MatrixStep, tuple[StepResult, str, str]]] = []
+    if parallel_steps:
+        max_workers = min(len(parallel_steps), os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_run_step, step) for step in parallel_steps]
+            parallel_executed = [future.result() for future in futures]
+        executed_pairs.extend(zip(parallel_steps, parallel_executed, strict=True))
+
+    executed_pairs.extend((step, _run_step(step)) for step in benchmark_steps)
+
+    for step, (result, stdout, stderr) in executed_pairs:
         cmd_str = " ".join(step.command)
         tag = "PASS" if result.passed else f"FAIL({result.returncode})"
         print(f"\n[{tag}] {step.name} ({cmd_str}) [{result.duration_s:.2f}s]")

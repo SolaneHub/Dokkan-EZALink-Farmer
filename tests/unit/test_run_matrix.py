@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -177,3 +177,47 @@ def test_run_tier_parallel_preserves_order_and_propagates_first_failure(
     pos_c = captured.out.index("Step C")
     assert pos_a < pos_b < pos_c
     assert "err-b" in captured.err
+
+
+@pytest.mark.fast
+def test_run_tier_isolates_benchmarks_sequentially() -> None:
+    steps = [
+        MatrixStep("Step A", ["python", "-c", "a"]),
+        MatrixStep("Solver Benchmark", ["python", "-c", "solver"]),
+        MatrixStep("Step B", ["python", "-c", "b"]),
+        MatrixStep("Vision Benchmark", ["python", "-c", "vision"]),
+    ]
+    submitted_to_pool: list[str] = []
+    execution_order: list[str] = []
+
+    class FakeExecutor:
+        def __init__(self, max_workers: int) -> None:
+            self.max_workers = max_workers
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def submit(self, fn: object, step: MatrixStep) -> MagicMock:
+            submitted_to_pool.append(step.name)
+            fut = MagicMock()
+            assert callable(fn)
+            fut.result.return_value = fn(step)
+            return fut
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> MagicMock:
+        execution_order.append(cmd[-1])
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    with (
+        patch("tools.run_matrix.get_steps_for_tier", return_value=steps),
+        patch("tools.run_matrix.ThreadPoolExecutor", FakeExecutor),
+        patch("tools.run_matrix.subprocess.run", side_effect=fake_run),
+    ):
+        rc = run_tier("pr", strict_sla=False)
+
+    assert rc == 0
+    assert submitted_to_pool == ["Step A", "Step B"]
+    assert execution_order == ["a", "b", "solver", "vision"]
