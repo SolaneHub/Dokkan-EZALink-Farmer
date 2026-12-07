@@ -34,6 +34,10 @@ class VisionProtocol(Protocol):
 
     def frame_context(self, screen: np.ndarray) -> Any: ...
 
+    def load_image(self, path: str) -> np.ndarray | None: ...
+
+    def load_template(self, template_name: str) -> np.ndarray | None: ...
+
     def find_template(
         self,
         screen: np.ndarray,
@@ -41,29 +45,6 @@ class VisionProtocol(Protocol):
         threshold: float | None = None,
         scales: list[float] | None = None,
     ) -> tuple[int, int, float] | None: ...
-
-    def find_ok_button(
-        self, screen: np.ndarray, threshold: float = 0.80
-    ) -> tuple[int, int, float] | None: ...
-
-    def find_attempt_again_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_any_template(
-        self,
-        screen: np.ndarray,
-        template_names: list[str],
-        threshold: float | None = None,
-    ) -> tuple[str, int, int, float] | None: ...
-
-    def has_auto_controls(self, screen: np.ndarray) -> bool: ...
-
-    def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def load_template(self, template_name: str) -> np.ndarray | None: ...
-
-    def load_image(self, path: str) -> np.ndarray | None: ...
 
     def find_all_templates(
         self,
@@ -73,6 +54,13 @@ class VisionProtocol(Protocol):
         min_distance: int = 80,
     ) -> list[tuple[int, int, float]]: ...
 
+    def find_any_template(
+        self,
+        screen: np.ndarray,
+        template_names: list[str],
+        threshold: float | None = None,
+    ) -> tuple[str, int, int, float] | None: ...
+
     def find_banner_on_screen(
         self,
         screen: np.ndarray | None,
@@ -80,46 +68,6 @@ class VisionProtocol(Protocol):
         threshold: float = 0.72,
         scales: list[float] | None = None,
     ) -> tuple[int, int, float] | None: ...
-
-    def is_filter_dialog_open(self, screen: np.ndarray) -> bool: ...
-
-    def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]: ...
-
-    def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]: ...
-
-    def find_stage_saiyan_training(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_deck_remove_all(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_yellow_sort_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def is_filter_released_selected(self, screen: np.ndarray) -> bool: ...
-
-    def is_filter_ur_selected(self, screen: np.ndarray) -> bool: ...
-
-    def is_filter_lr_selected(self, screen: np.ndarray) -> bool: ...
-
-    def get_filter_ur_coords(self, screen: np.ndarray) -> tuple[int, int]: ...
-
-    def get_filter_lr_coords(self, screen: np.ndarray) -> tuple[int, int]: ...
-
-    def find_quest_button(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_badge_area_39(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_badge_area_35(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_stage_area39_3(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_stage_area35_1(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def find_chapter_6(self, screen: np.ndarray) -> tuple[int, int] | None: ...
-
-    def get_top_box_card_coords(
-        self, screen: np.ndarray, count: int = 6
-    ) -> list[tuple[int, int]]: ...
-
-    def find_first_unselected_card(self, screen: np.ndarray) -> tuple[int, int]: ...
 
 
 class Vision:
@@ -236,6 +184,18 @@ class Vision:
     def load_image(self, path: str) -> np.ndarray | None:
         """Loads an image from disk with unchanged channels, returning None if unreadable."""
         return cv2.imread(path, cv2.IMREAD_UNCHANGED)
+
+    def match_template_score(
+        self,
+        image: np.ndarray,
+        template: np.ndarray,
+    ) -> float:
+        """Returns the maximum normalized cross-correlation score for template in image."""
+        if image.shape[0] < template.shape[0] or image.shape[1] < template.shape[1]:
+            return 0.0
+        res = cv2.matchTemplate(image, template, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, _ = cv2.minMaxLoc(res)
+        return float(max_val)
 
     def load_template(self, template_name: str) -> np.ndarray | None:
         """Loads and caches a template image from disk, supporting nested category subfolders."""
@@ -586,130 +546,6 @@ class Vision:
 
         return filtered
 
-    def find_ok_button(
-        self, screen: np.ndarray, threshold: float = 0.80
-    ) -> tuple[int, int, float] | None:
-        """
-        Finds OK button. If a modal dialog OK button is present (between 40% and 75% Y),
-        returns that modal OK button with priority to dismiss the dialog.
-        Otherwise returns the bottom results OK button (80-95% Y).
-        """
-        template = self.load_template("button_ok")
-        if template is None:
-            return None
-
-        # Ensure contiguous screen array for zero-overhead OpenCV processing
-        if not screen.flags.c_contiguous:
-            screen = np.ascontiguousarray(screen)
-
-        s_h, s_w = screen.shape[:2]
-
-        # Prior vertical ROI: OK buttons in Dokkan are exclusively within 35%..98% Y
-        # For tall screens (>= 1600px), crop this vertical region to avoid unnecessary scanning
-        y_offset = 0
-        search_img = screen
-        if s_h >= 1600:
-            y1 = int(s_h * 0.35)
-            y2 = int(s_h * 0.98)
-            if (y2 - y1) >= template.shape[0] and s_w >= template.shape[1]:
-                search_img = screen[y1:y2, :]
-                y_offset = y1
-
-        curr_h, curr_w = search_img.shape[:2]
-        if curr_h >= 240 and curr_w >= 400:
-            if "button_ok" not in self._template_small_cache:
-                self._template_small_cache["button_ok"] = cv2.resize(
-                    template,
-                    (template.shape[1] // 2, template.shape[0] // 2),
-                    interpolation=cv2.INTER_LINEAR,
-                )
-            tmpl_s = self._template_small_cache["button_ok"]
-            if (
-                tmpl_s is not None
-                and tmpl_s.shape[0] <= curr_h // 2
-                and tmpl_s.shape[1] <= curr_w // 2
-            ):
-                img_s = cv2.resize(
-                    search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
-                )
-                res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
-                _, max_s, _, _ = cv2.minMaxLoc(res_s)
-                if max_s < threshold - 0.20:
-                    return None
-
-        res = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
-        loc = np.where(res >= threshold)
-
-        candidates: list[tuple[int, int, float]] = [
-            (pt[0], pt[1] + y_offset, float(res[pt[1], pt[0]]))
-            for pt in zip(*loc[::-1], strict=False)
-        ]
-
-        if not candidates:
-            return None
-
-        # Sort candidates descending by confidence so true peaks are chosen first (proper NMS)
-        candidates.sort(key=lambda c: c[2], reverse=True)
-
-        matches: list[tuple[int, int, float]] = []
-        for pt_x, pt_y, conf in candidates:
-            cx = pt_x + template.shape[1] // 2
-            cy = pt_y + template.shape[0] // 2
-            if not any(abs(cx - m[0]) < 30 and abs(cy - m[1]) < 30 for m in matches):
-                matches.append((int(cx), int(cy), conf))
-
-        if not matches:
-            return None
-
-        # Separate into modal popup OK (40% to 75% Y) and bottom OK (> 75% Y)
-        modal_matches = [m for m in matches if 0.40 <= (m[1] / s_h) <= 0.75]
-        if modal_matches:
-            modal_matches.sort(key=lambda x: x[2], reverse=True)
-            best = modal_matches[0]
-            return (int(best[0]), int(best[1]), float(best[2]))
-
-        bottom_matches = [m for m in matches if (m[1] / s_h) > 0.75]
-        if bottom_matches:
-            bottom_matches.sort(key=lambda x: x[2], reverse=True)
-            best = bottom_matches[0]
-            return (int(best[0]), int(best[1]), float(best[2]))
-
-        matches.sort(key=lambda x: x[2], reverse=True)
-        best = matches[0]
-        return (int(best[0]), int(best[1]), float(best[2]))
-
-    def find_attempt_again_button(
-        self, screen: np.ndarray, ok_match: tuple[int, int, float] | tuple[int, int] | None = None
-    ) -> tuple[int, int] | None:
-        """
-        Detects the 'Attempt Again' button on the stage results / clear screen.
-        Checks:
-        1. Template 'button_attempt_again' if present (primary match).
-        2. Geometry of bottom OK button:
-           - In modern Dokkan, 'Attempt Again' is on the left (~0.28 * w) and 'OK' is on the right (~0.72 * w).
-           - If OK button is right-shifted (> 0.58 * w), returns left coordinate (~0.28 * w).
-           - If OK button is left-shifted (< 0.42 * w), returns right coordinate (~0.72 * w).
-        Returns (x, y) coordinates of the 'Attempt Again' button, or None if single centered OK.
-        """
-        # 1. Template match
-        m = self.find_template(screen, "button_attempt_again", threshold=0.75)
-        if m:
-            return (m[0], m[1])
-
-        # 2. Bottom OK geometry fallback
-        s_h, s_w = screen.shape[:2]
-        if ok_match is None:
-            ok_match = self.find_ok_button(screen)
-        if ok_match:
-            ok_x, ok_y = ok_match[0], ok_match[1]
-            if (ok_y / s_h) > 0.75:
-                if (ok_x / s_w) > 0.58:
-                    return (int(s_w * 0.28), ok_y)
-                if (ok_x / s_w) < 0.42:
-                    return (int(s_w * 0.72), ok_y)
-
-        return None
-
     def find_any_template(
         self, screen: np.ndarray, template_names: list[str], threshold: float | None = None
     ) -> tuple[str, int, int, float] | None:
@@ -761,62 +597,6 @@ class Vision:
             return (0, 0, 0)
         mean_bgr = cv2.mean(roi)[:3]
         return (int(mean_bgr[0]), int(mean_bgr[1]), int(mean_bgr[2]))
-
-    def is_slot_link_max(self, screen: np.ndarray, slot_idx: int) -> bool:
-        """
-        Inspects character slot (0 to 5) on the Team Preview screen to determine
-        if all links are MAX (Lv. 10). Checks for golden MAX badge or template match.
-        Supports both modern UI and legacy layouts.
-        """
-        h, w = screen.shape[:2]
-        # Relative horizontal centers for slots 0 to 5 (Leader = 0, Sub units = 1..5)
-        # Modern UI: [0.123, 0.256, 0.393, 0.530, 0.667, 0.804]
-        # Legacy UI: [0.15, 0.29, 0.43, 0.57, 0.71, 0.85]
-        slot_centers_modern = [0.123, 0.256, 0.393, 0.530, 0.667, 0.804]
-        slot_centers_legacy = [0.15, 0.29, 0.43, 0.57, 0.71, 0.85]
-
-        if slot_idx < 0 or slot_idx >= len(slot_centers_modern):
-            return False
-
-        # Try both modern vertical center (~0.43) and legacy (~0.48)
-        candidate_coords = [
-            (slot_centers_modern[slot_idx], 0.429),
-            (slot_centers_legacy[slot_idx], 0.480),
-        ]
-
-        for rx, ry in candidate_coords:
-            cx = int(w * rx)
-            cy = int(h * ry)
-
-            # Region around the character's link skill badge (lower portion of character circle)
-            badge_h = int(h * 0.05)
-            badge_w = int(w * 0.10)
-            y1 = cy + int(h * 0.015)
-            y2 = min(h, y1 + badge_h)
-            x1 = max(0, cx - badge_w // 2)
-            x2 = min(w, cx + badge_w // 2)
-
-            roi = screen[y1:y2, x1:x2]
-            if roi.size == 0:
-                continue
-
-            # 1. Try template match if badge_link_max exists
-            tmpl_match = self.find_template(roi, "badge_link_max", threshold=0.82)
-            if tmpl_match is not None:
-                return True
-
-            # 2. Color analysis: Gold/Yellow badge detection in HSV
-            # High threshold prevents false positives from character artwork (yellow hair, armor, background)
-            hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-            lower_gold = np.array([18, 140, 160], dtype=np.uint8)
-            upper_gold = np.array([32, 255, 255], dtype=np.uint8)
-            mask = cv2.inRange(hsv, lower_gold, upper_gold)
-            gold_ratio = np.count_nonzero(mask) / float(roi.shape[0] * roi.shape[1])
-
-            if gold_ratio > 0.35:
-                return True
-
-        return False
 
     def find_banner_on_screen(
         self,
@@ -880,352 +660,3 @@ class Vision:
             return (int(center_x), int(center_y), float(best_val))
 
         return None
-
-    def is_filter_dialog_open(self, screen: np.ndarray) -> bool:
-        """Determines if the Filter / Sort modal is currently displayed."""
-        return (
-            self.find_template(screen, "button_remove_all", threshold=0.75) is not None
-            or self.find_template(screen, "header_link_skill_level", threshold=0.75) is not None
-            or self.find_template(screen, "btn_released_selected", threshold=0.75) is not None
-            or self.find_template(screen, "btn_ur_unselected", threshold=0.75) is not None
-            or self.find_template(screen, "btn_ur_selected", threshold=0.75) is not None
-            or self.find_template(screen, "btn_lr_unselected", threshold=0.75) is not None
-            or self.find_template(screen, "btn_lr_selected", threshold=0.75) is not None
-        )
-
-    def get_link_level_filter_status(self, screen: np.ndarray) -> dict[str, Any]:
-        """
-        Inspects the Filter / Sort modal (specifically the Link Skill Level section at the bottom)
-        and detects the state and click coordinates of:
-        - 'Level Up Possible' (unmaxed units)
-        - 'All at Max Level' (maxed units)
-        - 'OK' button
-        - 'Remove All' button
-        """
-        h, w = screen.shape[:2]
-        header_link = self.find_template(screen, "header_link_skill_level", threshold=0.80)
-        has_link_section = header_link is not None
-        default_btn_y = int(header_link[1] + 95) if header_link else int(h * 0.63)
-
-        res: dict[str, Any] = {
-            "is_open": self.is_filter_dialog_open(screen),
-            "has_link_section": has_link_section,
-            "level_up_possible": {"selected": False, "coords": (int(w * 0.27), default_btn_y)},
-            "all_at_max": {"selected": False, "coords": (int(w * 0.66), default_btn_y)},
-            "ok_button": None,
-            "remove_all": None,
-        }
-
-        # Check OK and Remove All buttons
-        ok_match = self.find_ok_button(screen)
-        if ok_match:
-            res["ok_button"] = (ok_match[0], ok_match[1])
-        else:
-            res["ok_button"] = (int(w * 0.50), int(h * 0.85))
-
-        rm_match = self.find_template(screen, "button_remove_all", threshold=0.80)
-        if rm_match:
-            res["remove_all"] = (rm_match[0], rm_match[1])
-
-        # Detect 'Level Up Possible' (threshold 0.85 to avoid false matches on unscrolled screens)
-        lu_sel = self.find_template(screen, "btn_level_up_possible_selected", threshold=0.88)
-        if lu_sel:
-            res["level_up_possible"]["selected"] = True
-            res["level_up_possible"]["coords"] = (lu_sel[0], lu_sel[1])
-        else:
-            lu_unsel = self.find_template(
-                screen, "btn_level_up_possible_unselected", threshold=0.85
-            )
-            if lu_unsel:
-                res["level_up_possible"]["coords"] = (lu_unsel[0], lu_unsel[1])
-
-        # Detect 'All at Max Level' (threshold 0.85)
-        max_sel = self.find_template(screen, "btn_all_at_max_selected", threshold=0.88)
-        if max_sel:
-            res["all_at_max"]["selected"] = True
-            res["all_at_max"]["coords"] = (max_sel[0], max_sel[1])
-        else:
-            max_unsel = self.find_template(screen, "btn_all_at_max_unselected", threshold=0.85)
-            if max_unsel:
-                res["all_at_max"]["coords"] = (max_unsel[0], max_unsel[1])
-
-        return res
-
-    def get_team_slots_in_box(self, screen: np.ndarray) -> list[int]:
-        """
-        Scans the character box grid (upper ~14%..70% of screen) for active team slot badges (1 to 6).
-        Returns a list of integer slot numbers (1..6) that are currently visible on cards in the box.
-        """
-        h = screen.shape[0]
-        box_roi = screen[int(h * 0.14) : int(h * 0.70), :] if h >= 800 else screen
-        found_slots: list[int] = []
-        for slot in range(1, 7):
-            tmpl = f"badge_team_slot_{slot}"
-            m = self.find_template(box_roi, tmpl, threshold=0.92)
-            if m:
-                found_slots.append(slot)
-        return found_slots
-
-    def find_first_unselected_card(self, screen: np.ndarray) -> tuple[int, int]:
-        """
-        Locates the first available card coordinate in the Character Box grid (Rows 1-4, Cols 1-5)
-        that does not have an active team slot badge.
-        Returns (x, y) tap coordinates.
-        """
-        h, w = screen.shape[:2]
-        cols = [0.097, 0.296, 0.500, 0.699, 0.898]
-        rows = [0.215, 0.323, 0.431, 0.539]
-
-        # Find all active team slot badges and their locations
-        badge_locations: list[tuple[int, int]] = []
-        for slot in range(1, 7):
-            tmpl = f"badge_team_slot_{slot}"
-            m = self.find_template(screen, tmpl, threshold=0.85)
-            if m:
-                badge_locations.append((m[0], m[1]))
-
-        for ry in rows:
-            for rx in cols:
-                cx = int(w * rx)
-                cy = int(h * ry)
-                # Check if this card slot has a team badge (within badge area)
-                has_badge = False
-                for bx, by in badge_locations:
-                    if abs(cx - bx) < int(w * 0.10) and abs(cy - by) < int(h * 0.08):
-                        has_badge = True
-                        break
-                if not has_badge:
-                    return (cx, cy)
-
-        # Fallback to Row 1, Col 1 coordinates
-        return (int(w * cols[0]), int(h * rows[0]))
-
-    def is_boost_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Returns (x, y) coordinates of the BOOST OFF button if boost is currently disabled, else None."""
-        m = self.find_template(screen, "button_boost_off", threshold=0.80)
-        if m:
-            return (m[0], m[1])
-        return None
-
-    def find_stage_saiyan_training(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds '1. Saiyan Training' stage header on event stage select screen."""
-        m = self.find_template(screen, "stage_saiyan_training", threshold=0.80)
-        if m:
-            return (m[0], m[1])
-        return None
-
-    def find_deck_remove_all(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds the 'Remove All' button on the team deck in Team Formation."""
-        m = self.find_template(screen, "button_deck_remove_all", threshold=0.80)
-        if m:
-            return (m[0], m[1])
-        return None
-
-    def find_yellow_sort_button(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """
-        Locates the yellow/gold Display Order & Filter button in the bottom right of the Character Box / Team Formation screen.
-        First tries template matching for 'tag_sort_released' and 'tag_filter_on'.
-        If neither matches, checks green back button to align Y coordinate.
-        Finally falls back to aspect-ratio adapted bottom-right coordinates.
-        """
-        m = self.find_template(screen, "tag_sort_released", threshold=0.70) or self.find_template(
-            screen, "tag_filter_on", threshold=0.70
-        )
-        if m:
-            return (m[0], m[1])
-
-        h, w = screen.shape[:2]
-        back_btn = self.find_template(screen, "button_back_green", threshold=0.70)
-        if back_btn:
-            return (int(w * 0.79), int(back_btn[1]))
-
-        aspect = h / float(w) if w > 0 else 1.77
-        if aspect >= 1.85:
-            # Modern tall display (e.g. 1080x2400)
-            return (int(w * 0.79), int(h * 0.760))
-        # Standard 16:9 display (e.g. 1080x1920)
-        return (int(w * 0.80), int(h * 0.958))
-
-    def is_sort_released(self, screen: np.ndarray) -> bool:
-        """Checks if character box sort order tag is currently set to 'Released'."""
-        return self.find_template(screen, "tag_sort_released", threshold=0.80) is not None
-
-    def is_filter_released_selected(self, screen: np.ndarray) -> bool:
-        """Checks if 'Released' is selected in the Display Order filter dialog."""
-        return self.find_template(screen, "btn_released_selected", threshold=0.80) is not None
-
-    def is_filter_ur_selected(self, screen: np.ndarray) -> bool:
-        """Checks if 'UR' rarity filter button is currently selected in the Filter dialog."""
-        _h, w = screen.shape[:2]
-        x_min, x_max = int(w * 0.58), int(w * 0.78)
-        roi = screen[:, x_min:x_max]
-        return self.find_template(roi, "btn_ur_selected", threshold=0.85) is not None
-
-    def is_filter_lr_selected(self, screen: np.ndarray) -> bool:
-        """Checks if 'LR' rarity filter button is currently selected in the Filter dialog."""
-        _h, w = screen.shape[:2]
-        x_min, x_max = int(w * 0.77), int(w * 0.99)
-        roi = screen[:, x_min:x_max]
-        return self.find_template(roi, "btn_lr_selected", threshold=0.85) is not None
-
-    def get_filter_ur_coords(self, screen: np.ndarray) -> tuple[int, int]:
-        """Returns (x, y) coordinates of the UR filter button in the Filter modal."""
-        h, w = screen.shape[:2]
-        x_min, x_max = int(w * 0.58), int(w * 0.78)
-        roi = screen[:, x_min:x_max]
-        m = self.find_template(roi, "btn_ur_selected", threshold=0.80) or self.find_template(
-            roi, "btn_ur_unselected", threshold=0.80
-        )
-        if m:
-            return (m[0] + x_min, m[1])
-        return (int(w * 0.70), int(h * 0.638))
-
-    def get_filter_lr_coords(self, screen: np.ndarray) -> tuple[int, int]:
-        """Returns (x, y) coordinates of the LR filter button in the Filter modal."""
-        h, w = screen.shape[:2]
-        x_min, x_max = int(w * 0.77), int(w * 0.99)
-        roi = screen[:, x_min:x_max]
-        m = self.find_template(roi, "btn_lr_selected", threshold=0.80) or self.find_template(
-            roi, "btn_lr_unselected", threshold=0.80
-        )
-        if m:
-            return (m[0] + x_min, m[1])
-        return (int(w * 0.84), int(h * 0.638))
-
-    def find_quest_button(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds 'Quest Dokkan Story' button on Mode Select screen."""
-        m = self.find_template(screen, "button_quest", threshold=0.80)
-        return (m[0], m[1]) if m else None
-
-    def find_badge_area_39(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds Area 39 badge on Quest Chapter 6 area list."""
-        m = self.find_template(screen, "badge_area_39", threshold=0.85)
-        return (m[0], m[1]) if m else None
-
-    def find_badge_area_35(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds Area 35 badge on Quest Chapter 6 area list."""
-        m = self.find_template(screen, "badge_area_35", threshold=0.85)
-        return (m[0], m[1]) if m else None
-
-    def find_stage_area39_3(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds Stage 3 ('3. The Time Has Come...') inside Area 39."""
-        m = self.find_template(screen, "stage_area39_3", threshold=0.85)
-        return (m[0], m[1]) if m else None
-
-    def find_stage_area35_1(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds Stage 1 ('1. Guldo vs. Chiaotzu') inside Area 35."""
-        m = self.find_template(screen, "stage_area35_1", threshold=0.85)
-        return (m[0], m[1]) if m else None
-
-    def find_chapter_6(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Finds 'Chapter 6' text/banner in Quest story carousel or area header."""
-        m = self.find_template(screen, "text_chapter_6", threshold=0.82)
-        return (m[0], m[1]) if m else None
-
-    def get_top_box_card_coords(self, screen: np.ndarray, count: int = 6) -> list[tuple[int, int]]:
-        """
-        Calculates coordinates for the top cards in the character box,
-        ordered strictly top-to-bottom and left-to-right (Row 1 Cols 1..5, Row 2 Cols 1..5, etc.).
-        Dynamically adapts between standard 16:9 (1080x1920) and tall 20:9 (1080x2400) aspect ratios.
-        """
-        h, w = screen.shape[:2]
-        cols = [0.10, 0.30, 0.50, 0.70, 0.90]
-        aspect = h / float(w)
-        # Standard 16:9 display (e.g. 1080x1920) vs tall 20:9 display with top padding (e.g. 1080x2400)
-        rows = (
-            [0.172, 0.284, 0.396, 0.508, 0.620] if aspect < 1.85 else [0.215, 0.323, 0.431, 0.539]
-        )
-
-        coords: list[tuple[int, int]] = []
-        for ry in rows:
-            for rx in cols:
-                coords.append((int(w * rx), int(h * ry)))
-                if len(coords) >= count:
-                    return coords
-        return coords
-
-    def _is_auto_toggle_green(
-        self, screen: np.ndarray, cx: int, cy: int, template_name: str
-    ) -> bool:
-        """
-        Checks whether the matched Auto Map / Auto Battle button patch is visually green (ON),
-        including dimmed green during battle animations/overlays.
-        Prevents TM_CCOEFF_NORMED false positives from toggling an active green button OFF.
-        """
-        tmpl = self.load_template(template_name)
-        t_h, t_w = tmpl.shape[:2] if tmpl is not None else (60, 110)
-        s_h, s_w = screen.shape[:2]
-        x1 = max(0, cx - t_w // 2)
-        y1 = max(0, cy - t_h // 2)
-        x2 = min(s_w, x1 + t_w)
-        y2 = min(s_h, y1 + t_h)
-        patch = screen[y1:y2, x1:x2]
-        if patch.size == 0:
-            return False
-        # Inspect inner 60% of the button to exclude the dark-green HUD background in the corners
-        ph, pw = patch.shape[:2]
-        inner = patch[
-            int(ph * 0.20) : max(int(ph * 0.80), 1), int(pw * 0.20) : max(int(pw * 0.80), 1)
-        ]
-        if inner.size == 0:
-            inner = patch
-        hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
-        # Green hue [35..88], saturated (>= 70), allowing dark/dimmed value (>= 15)
-        green_mask = (
-            (hsv[:, :, 0] >= 35)
-            & (hsv[:, :, 0] <= 88)
-            & (hsv[:, :, 1] >= 70)
-            & (hsv[:, :, 2] >= 15)
-        )
-        return float(green_mask.mean()) >= 0.25
-
-    def _find_auto_toggle_off(
-        self, screen: np.ndarray, off_template: str, on_template: str
-    ) -> tuple[int, int] | None:
-        """
-        Returns (x, y) only when the toggle is genuinely OFF (grey):
-        - off_template matches >= 0.82
-        - on_template does not match competitively at the same position
-        - the matched patch is NOT green (even if dimmed)
-        """
-        off_m = self.find_template(screen, off_template, threshold=0.82)
-        if not off_m:
-            return None
-
-        on_m = self.find_template(screen, on_template, threshold=0.72)
-        if on_m is not None:
-            same_spot = abs(on_m[0] - off_m[0]) <= 40 and abs(on_m[1] - off_m[1]) <= 40
-            if same_spot and on_m[2] >= off_m[2] - 0.05:
-                return None
-
-        if self._is_auto_toggle_green(screen, off_m[0], off_m[1], off_template):
-            return None
-
-        return (off_m[0], off_m[1])
-
-    def find_auto_map_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Returns (x, y) coordinates of the Auto Map button if it is currently OFF (grey), else None."""
-        return self._find_auto_toggle_off(screen, "btn_auto_map_off", "btn_auto_map_on")
-
-    def find_auto_battle_off(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Returns (x, y) coordinates of the Auto Battle button if it is currently OFF (grey), else None."""
-        return self._find_auto_toggle_off(screen, "btn_auto_battle_off", "btn_auto_battle_on")
-
-    def find_auto_map_on(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Returns (x, y) coordinates of the Auto Map button if it is currently ON (green), else None."""
-        m = self.find_template(screen, "btn_auto_map_on", threshold=0.80)
-        return (m[0], m[1]) if m else None
-
-    def find_auto_battle_on(self, screen: np.ndarray) -> tuple[int, int] | None:
-        """Returns (x, y) coordinates of the Auto Battle button if it is currently ON (green), else None."""
-        m = self.find_template(screen, "btn_auto_battle_on", threshold=0.80)
-        return (m[0], m[1]) if m else None
-
-    def has_auto_controls(self, screen: np.ndarray) -> bool:
-        """Checks if Auto Map or Auto Battle buttons are visible on screen."""
-        return (
-            self.find_auto_map_off(screen) is not None
-            or self.find_auto_map_on(screen) is not None
-            or self.find_auto_battle_off(screen) is not None
-            or self.find_auto_battle_on(screen) is not None
-        )

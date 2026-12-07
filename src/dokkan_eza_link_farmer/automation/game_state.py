@@ -3,6 +3,8 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING, Any
 
+from dokkan_eza_link_farmer.automation import screen_finders
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -77,12 +79,14 @@ class StateDetector:
             return
         cache["_popups_loaded"] = True
 
-        ok_match = self.vision.find_ok_button(screen)
+        ok_match = screen_finders.find_ok_button(self.vision, screen)
         cache["ok_match"] = ok_match
         if ok_match:
             meta["ok_button"] = (ok_match[0], ok_match[1])
 
-        attempt_again_match = self.vision.find_attempt_again_button(screen)
+        attempt_again_match = screen_finders.find_attempt_again_button(
+            self.vision, screen, ok_match=ok_match
+        )
         cache["attempt_again_match"] = attempt_again_match
         if attempt_again_match:
             meta["attempt_again_button"] = attempt_again_match
@@ -207,7 +211,7 @@ class StateDetector:
                 meta["button_confirm_formation"] = (confirm_btn[0], confirm_btn[1])
             if deck_remove_all:
                 meta["button_deck_remove_all"] = (deck_remove_all[0], deck_remove_all[1])
-            tag_sort_rel = self.vision.find_yellow_sort_button(screen)
+            tag_sort_rel = screen_finders.find_yellow_sort_button(self.vision, screen)
             if tag_sort_rel:
                 meta["tag_sort_released"] = tag_sort_rel
                 meta["filter_button"] = tag_sort_rel
@@ -231,8 +235,8 @@ class StateDetector:
             cache["diff_z_hard"] = diff_z_hard
             diff_super2 = self.vision.find_template(screen, "diff_super2", threshold=0.50)
             saiyan_training = self.vision.find_template(screen, "stage_saiyan_training")
-            stage_39_3 = self.vision.find_stage_area39_3(screen)
-            stage_35_1 = self.vision.find_stage_area35_1(screen)
+            stage_39_3 = screen_finders.find_stage_area39_3(self.vision, screen)
+            stage_35_1 = screen_finders.find_stage_area35_1(self.vision, screen)
             boost_off = self.vision.find_template(screen, "button_boost_off")
             stage_match = (
                 diff_super
@@ -262,9 +266,9 @@ class StateDetector:
             return True
 
         if state == GameState.QUEST_SELECT:
-            badge_39 = self.vision.find_badge_area_39(screen)
-            badge_35 = self.vision.find_badge_area_35(screen)
-            chapter_6 = self.vision.find_chapter_6(screen)
+            badge_39 = screen_finders.find_badge_area_39(self.vision, screen)
+            badge_35 = screen_finders.find_badge_area_35(self.vision, screen)
+            chapter_6 = screen_finders.find_chapter_6(self.vision, screen)
             back_green_match = self._get_back_green(screen, meta, cache)
             is_quest_area_list = (
                 back_green_match is not None

@@ -5,6 +5,7 @@ from typing import Any
 
 import numpy as np
 
+from dokkan_eza_link_farmer.automation import screen_finders
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
     AGED_MEAT_STA_VALUES,
@@ -218,7 +219,7 @@ class BaseTask:
                 # Check if 0/3 charges depleted popup dialog appears
                 try:
                     chk_screen = self.adb.screencap()
-                    ok_match = self.vision.find_ok_button(chk_screen)
+                    ok_match = screen_finders.find_ok_button(self.vision, chk_screen)
                     # Depletion modal only appeared if:
                     # 1) There was no OK button previously (e.g. stage select) and now an OK button appeared
                     # 2) Or there was a cancel button previously (e.g. Attempt Again modal) and now the cancel button is gone
@@ -327,9 +328,9 @@ class BaseTask:
 
         # Check for 'Attempt Again' on results screen if requested
         if prefer_again:
-            again_pos = meta.get("attempt_again_button") or self.vision.find_attempt_again_button(
-                screen
-            )
+            again_pos = meta.get(
+                "attempt_again_button"
+            ) or screen_finders.find_attempt_again_button(self.vision, screen)
             if again_pos:
                 self.log(t("tasks.link.attempt_again_clicked", x=again_pos[0], y=again_pos[1]))
                 self.adb.tap(again_pos[0], again_pos[1], delay_after=0.5)
@@ -419,7 +420,7 @@ class BaseTask:
 
         self.meat_planner.record_usage(plan)
         conf_screen = self.adb.screencap()
-        ok_match = inspection.ok_button or self.vision.find_ok_button(conf_screen)
+        ok_match = inspection.ok_button or screen_finders.find_ok_button(self.vision, conf_screen)
         if ok_match:
             self.adb.tap(ok_match[0], ok_match[1], delay_after=0.6)
             return True
@@ -692,7 +693,7 @@ class BaseTask:
         now = time.monotonic()
 
         if now - self._last_auto_map_tap_ts >= self._auto_toggle_cooldown_s:
-            map_off = self.vision.find_auto_map_off(screen)
+            map_off = screen_finders.find_auto_map_off(self.vision, screen)
             if map_off:
                 self.log(t("tasks.base.enabling_auto_map", x=map_off[0], y=map_off[1]))
                 self.adb.tap(map_off[0], map_off[1], delay_after=0.3)
@@ -700,7 +701,7 @@ class BaseTask:
                 return True
 
         if now - self._last_auto_battle_tap_ts >= self._auto_toggle_cooldown_s:
-            battle_off = self.vision.find_auto_battle_off(screen)
+            battle_off = screen_finders.find_auto_battle_off(self.vision, screen)
             if battle_off:
                 self.log(t("tasks.base.enabling_auto_battle", x=battle_off[0], y=battle_off[1]))
                 self.adb.tap(battle_off[0], battle_off[1], delay_after=0.3)
@@ -728,7 +729,7 @@ class BaseTask:
             return
 
         # Only tap manually if auto controls are not present (e.g. first time clearing a stage)
-        if not self.vision.has_auto_controls(screen):
+        if not screen_finders.has_auto_controls(self.vision, screen):
             self.log(t("tasks.base.auto_controls_not_present"))
             self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.52), delay_after=0.5)
 
@@ -746,7 +747,7 @@ class BaseTask:
             return
 
         # Only tap center dice if auto controls are NOT present on screen (e.g. first time clear)
-        if not self.vision.has_auto_controls(screen):
+        if not screen_finders.has_auto_controls(self.vision, screen):
             self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.80), delay_after=0.6)
 
     def navigate_to_zbattle_list(self, max_steps: int = 15) -> bool:

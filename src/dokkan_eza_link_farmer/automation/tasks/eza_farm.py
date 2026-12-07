@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from typing import Any
 
-import cv2
 import numpy as np
 
 from dokkan_eza_link_farmer.automation.game_state import GameState
@@ -41,9 +40,7 @@ class EZAFarmTask(BaseTask):
         self.platinum_statues_earned = 0
         self._target_banner_img: np.ndarray | None = None
         if self.target_eza and self.target_eza.get("banner_local_path"):
-            self._target_banner_img = cv2.imread(
-                self.target_eza["banner_local_path"], cv2.IMREAD_UNCHANGED
-            )
+            self._target_banner_img = self.vision.load_image(self.target_eza["banner_local_path"])
 
     def _record_victory(self) -> None:
         """Records cleared stage and calculates estimated Zeni earnings."""
@@ -138,15 +135,9 @@ class EZAFarmTask(BaseTask):
                 num_crop = screen[
                     max(0, cy - 50) : min(h, cy + 50), max(0, cx + 20) : min(w, cx + 240)
                 ]
-                is_999 = False
-                if (
-                    num_crop.shape[0] >= template_999.shape[0]
-                    and num_crop.shape[1] >= template_999.shape[1]
-                ):
-                    res_num = cv2.matchTemplate(num_crop, template_999, cv2.TM_CCOEFF_NORMED)
-                    _, max_val, _, _ = cv2.minMaxLoc(res_num)
-                    if max_val >= 0.85:
-                        is_999 = True
+                match_score = getattr(self.vision, "match_template_score", None)
+                score = match_score(num_crop, template_999) if callable(match_score) else 0.0
+                is_999 = isinstance(score, int | float) and score >= 0.85
 
                 if is_999:
                     self.log(t("tasks.eza.banner_already_999", idx=idx + 1, y=cy))

@@ -3,6 +3,7 @@ from typing import Any
 
 import numpy as np
 
+from dokkan_eza_link_farmer.automation import screen_finders as sf
 from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.vision import VisionProtocol
@@ -203,13 +204,13 @@ class LinkLevelFarmTask(BaseTask):
 
         # 2. Target stage card is directly visible
         if self.target_stage == "area_39_3":
-            s39_3 = meta.get("stage_area39_3") or self.vision.find_stage_area39_3(screen)
+            s39_3 = meta.get("stage_area39_3") or sf.find_stage_area39_3(self.vision, screen)
             if s39_3:
                 self.log(t("tasks.link.select_stage_card_target", name="Area 39 Stage 3"))
                 self.adb.tap(int(w * 0.50), s39_3[1], delay_after=2.0)
                 return True
         elif self.target_stage == "area_35_1":
-            s35_1 = meta.get("stage_area35_1") or self.vision.find_stage_area35_1(screen)
+            s35_1 = meta.get("stage_area35_1") or sf.find_stage_area35_1(self.vision, screen)
             if s35_1:
                 self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
                 self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
@@ -217,21 +218,21 @@ class LinkLevelFarmTask(BaseTask):
 
         # 3. Area badge is visible
         if self.target_stage == "area_39_3":
-            b39 = meta.get("badge_area_39") or self.vision.find_badge_area_39(screen)
+            b39 = meta.get("badge_area_39") or sf.find_badge_area_39(self.vision, screen)
             if b39:
                 self.log(t("tasks.link.select_quest_area", area="39"))
                 self.adb.tap(int(w * 0.50), b39[1], delay_after=2.0)
                 return True
         elif self.target_stage == "area_35_1":
-            b35 = meta.get("badge_area_35") or self.vision.find_badge_area_35(screen)
+            b35 = meta.get("badge_area_35") or sf.find_badge_area_35(self.vision, screen)
             if b35:
                 self.log(t("tasks.link.select_quest_area", area="35"))
                 self.adb.tap(int(w * 0.50), b35[1], delay_after=2.0)
                 return True
 
         # 4. Check if we are inside Chapter 6 Area List (badge_area_39 visible or header Chapter 6 at Y < 0.48 H)
-        b39_any = meta.get("badge_area_39") or self.vision.find_badge_area_39(screen)
-        c6 = meta.get("chapter_6") or self.vision.find_chapter_6(screen)
+        b39_any = meta.get("badge_area_39") or sf.find_badge_area_39(self.vision, screen)
+        c6 = meta.get("chapter_6") or sf.find_chapter_6(self.vision, screen)
         is_inside_ch6 = b39_any is not None or (c6 is not None and c6[1] < int(h * 0.48))
 
         if is_inside_ch6 and self.target_stage == "area_35_1":
@@ -243,7 +244,7 @@ class LinkLevelFarmTask(BaseTask):
                 )
                 self.wait_check(1.0)
                 curr = self.adb.screencap()
-                b35 = self.vision.find_badge_area_35(curr)
+                b35 = sf.find_badge_area_35(self.vision, curr)
                 if b35:
                     self.log(t("tasks.link.select_quest_area", area="35"))
                     self.adb.tap(int(w * 0.50), b35[1], delay_after=2.0)
@@ -277,7 +278,7 @@ class LinkLevelFarmTask(BaseTask):
                     )
                     self.wait_check(1.0)
                     curr = self.adb.screencap()
-                    s35_1 = self.vision.find_stage_area35_1(curr)
+                    s35_1 = sf.find_stage_area35_1(self.vision, curr)
                     if s35_1:
                         self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
                         self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
@@ -330,7 +331,7 @@ class LinkLevelFarmTask(BaseTask):
 
         # 2. If targeting specific stage in Stage List
         if self.target_stage == "area_39_3":
-            s39_3 = meta.get("stage_area39_3") or self.vision.find_stage_area39_3(screen)
+            s39_3 = meta.get("stage_area39_3") or sf.find_stage_area39_3(self.vision, screen)
             if s39_3:
                 self.log(t("tasks.link.select_stage_card_target", name="Area 39 Stage 3"))
                 self.adb.tap(int(w * 0.50), s39_3[1], delay_after=2.0)
@@ -339,7 +340,7 @@ class LinkLevelFarmTask(BaseTask):
             return
 
         if self.target_stage == "area_35_1":
-            s35_1 = meta.get("stage_area35_1") or self.vision.find_stage_area35_1(screen)
+            s35_1 = meta.get("stage_area35_1") or sf.find_stage_area35_1(self.vision, screen)
             if s35_1:
                 self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
                 self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
@@ -348,8 +349,8 @@ class LinkLevelFarmTask(BaseTask):
             return
 
         # Saiyan Training template match if chamber of spirit and time
-        st_match = meta.get("stage_saiyan_training") or self.vision.find_stage_saiyan_training(
-            screen
+        st_match = meta.get("stage_saiyan_training") or sf.find_stage_saiyan_training(
+            self.vision, screen
         )
         if st_match:
             self.log(t("tasks.link.select_saiyan_training"))
@@ -381,7 +382,7 @@ class LinkLevelFarmTask(BaseTask):
             meta = cur_meta or meta
 
         self.log(t("tasks.link.opening_box_filter"))
-        yellow_btn = self.vision.find_yellow_sort_button(curr)
+        yellow_btn = sf.find_yellow_sort_button(self.vision, curr)
         if yellow_btn:
             fx, fy = yellow_btn
         elif "tag_sort_released" in meta:
@@ -394,12 +395,12 @@ class LinkLevelFarmTask(BaseTask):
         # Verify filter modal is open
         screen = self.adb.screencap()
         st, _ = self.detector.detect(screen)
-        if st == GameState.FILTER_MODAL or self.vision.is_filter_dialog_open(screen):
+        if st == GameState.FILTER_MODAL or sf.is_filter_dialog_open(self.vision, screen):
             return True
         # Retry tap once if needed
         self.adb.tap(fx, fy, delay_after=2.0)
         screen = self.adb.screencap()
-        return self.vision.is_filter_dialog_open(screen)
+        return sf.is_filter_dialog_open(self.vision, screen)
 
     def set_box_link_filter(
         self,
@@ -423,14 +424,14 @@ class LinkLevelFarmTask(BaseTask):
             screen_h = int(h)
 
         # 1. Ensure Filter Modal is open
-        if not self.vision.is_filter_dialog_open(curr_screen):
+        if not sf.is_filter_dialog_open(self.vision, curr_screen):
             opened = self.open_box_filter(screen_w, screen_h)
             if not opened:
                 return False
             curr_screen = self.adb.screencap()
 
         # 2. Check Display Order 'Released' at top of dialog
-        if not self.vision.is_filter_released_selected(curr_screen):
+        if not sf.is_filter_released_selected(self.vision, curr_screen):
             self.log(t("tasks.link.setting_display_order_released"))
             rel_x = int(screen_w * 0.46)
             rel_y = int(screen_h * 0.40)
@@ -446,16 +447,16 @@ class LinkLevelFarmTask(BaseTask):
             self.log(t("tasks.link.setting_rarity_filter", ur=ur_str, lr=lr_str))
 
             # UR toggle
-            ur_is_sel = self.vision.is_filter_ur_selected(curr_screen)
+            ur_is_sel = sf.is_filter_ur_selected(self.vision, curr_screen)
             if (self.filter_ur and not ur_is_sel) or (not self.filter_ur and ur_is_sel):
-                ur_x, ur_y = self.vision.get_filter_ur_coords(curr_screen)
+                ur_x, ur_y = sf.get_filter_ur_coords(self.vision, curr_screen)
                 self.adb.tap(ur_x, ur_y, delay_after=0.6)
                 curr_screen = self.adb.screencap()
 
             # LR toggle
-            lr_is_sel = self.vision.is_filter_lr_selected(curr_screen)
+            lr_is_sel = sf.is_filter_lr_selected(self.vision, curr_screen)
             if (self.filter_lr and not lr_is_sel) or (not self.filter_lr and lr_is_sel):
-                lr_x, lr_y = self.vision.get_filter_lr_coords(curr_screen)
+                lr_x, lr_y = sf.get_filter_lr_coords(self.vision, curr_screen)
                 self.adb.tap(lr_x, lr_y, delay_after=0.6)
                 curr_screen = self.adb.screencap()
 
@@ -472,7 +473,7 @@ class LinkLevelFarmTask(BaseTask):
 
         # Ensure Link Skill Level section is visible
         scrolled_screen = self.adb.screencap()
-        status = self.vision.get_link_level_filter_status(scrolled_screen)
+        status = sf.get_link_level_filter_status(self.vision, scrolled_screen)
         if not status.get("has_link_section", False):
             self.adb.swipe(
                 int(screen_w * 0.50),
@@ -483,7 +484,7 @@ class LinkLevelFarmTask(BaseTask):
             )
             self.wait_check(1.0)
             scrolled_screen = self.adb.screencap()
-            status = self.vision.get_link_level_filter_status(scrolled_screen)
+            status = sf.get_link_level_filter_status(self.vision, scrolled_screen)
 
         lu_sel = status["level_up_possible"]["selected"]
         max_sel = status["all_at_max"]["selected"]
@@ -527,7 +528,7 @@ class LinkLevelFarmTask(BaseTask):
 
         # Inspect which team slot badges (1..6) are visible in the 'Level Up Possible' box
         box_screen = self.adb.screencap()
-        visible_slots = self.vision.get_team_slots_in_box(box_screen)
+        visible_slots = sf.get_team_slots_in_box(self.vision, box_screen)
 
         status: dict[int, bool] = {}
         for slot in range(1, 7):
@@ -588,18 +589,15 @@ class LinkLevelFarmTask(BaseTask):
 
         # 3. Tap 'Remove All' button on the team deck
         self.log(t("tasks.link.team_remove_all"))
-        deck_rm = meta.get("button_deck_remove_all") or self.vision.find_deck_remove_all(
-            curr_screen
+        deck_rm = meta.get("button_deck_remove_all") or sf.find_deck_remove_all(
+            self.vision, curr_screen
         )
-        if deck_rm:
-            rx, ry = deck_rm
-        else:
-            rx, ry = int(screen_w * 0.91), int(screen_h * 0.80)
+        rx, ry = deck_rm or (int(screen_w * 0.91), int(screen_h * 0.80))
         self.adb.tap(rx, ry, delay_after=0.8)
 
         # Check for popup confirmation OK
         popup_screen = self.adb.screencap()
-        ok_match = self.vision.find_ok_button(popup_screen)
+        ok_match = sf.find_ok_button(self.vision, popup_screen)
         if ok_match:
             self.adb.tap(ok_match[0], ok_match[1], delay_after=0.8)
         self.wait_check(0.8)
@@ -607,7 +605,7 @@ class LinkLevelFarmTask(BaseTask):
         # 4. Insert 6 cards from the top, top-to-bottom and left-to-right
         self.log(t("tasks.link.team_inserting_cards"))
         curr_box = self.adb.screencap()
-        candidate_coords = self.vision.get_top_box_card_coords(curr_box, count=10)
+        candidate_coords = sf.get_top_box_card_coords(curr_box, count=10)
         for idx in range(min(6, len(candidate_coords))):
             cx, cy = candidate_coords[idx]
             self.log(t("tasks.link.team_card_inserted", idx=idx + 1, x=cx, y=cy))
@@ -615,14 +613,14 @@ class LinkLevelFarmTask(BaseTask):
 
         # Check if all 6 slots were populated
         fresh = self.adb.screencap()
-        slots_filled = self.vision.get_team_slots_in_box(fresh)
+        slots_filled = sf.get_team_slots_in_box(self.vision, fresh)
         if len(slots_filled) < 6:
             for cand in candidate_coords[6:]:
                 if len(slots_filled) >= 6:
                     break
                 self.adb.tap(cand[0], cand[1], delay_after=0.45)
                 fresh = self.adb.screencap()
-                slots_filled = self.vision.get_team_slots_in_box(fresh)
+                slots_filled = sf.get_team_slots_in_box(self.vision, fresh)
 
         # 5. Confirm team formation
         confirm_match = self.vision.find_template(fresh, "button_confirm_formation")
@@ -814,7 +812,7 @@ class LinkLevelFarmTask(BaseTask):
                     if "quest_button" in meta:
                         self.adb.tap(*meta["quest_button"], delay_after=2.0)
                     else:
-                        quest_btn = self.vision.find_quest_button(screen)
+                        quest_btn = sf.find_quest_button(self.vision, screen)
                         if quest_btn:
                             self.adb.tap(quest_btn[0], quest_btn[1], delay_after=2.0)
                         else:

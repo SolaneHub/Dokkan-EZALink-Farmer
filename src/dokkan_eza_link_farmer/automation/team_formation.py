@@ -29,6 +29,7 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
+from dokkan_eza_link_farmer.automation import screen_finders
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
@@ -83,9 +84,7 @@ def open_filter_menu(adb: ADBProtocol, vision: VisionProtocol, w: int, h: int) -
     if screen.size == 0:
         return True
 
-    is_open = (
-        vision.is_filter_dialog_open(screen) if hasattr(vision, "is_filter_dialog_open") else False
-    )
+    is_open = screen_finders.is_filter_dialog_open(vision, screen)
     if is_open is True:
         return True
 
@@ -96,8 +95,8 @@ def open_filter_menu(adb: ADBProtocol, vision: VisionProtocol, w: int, h: int) -
         )
         if isinstance(m, (tuple, list)) and len(m) >= 2:
             filter_btn = m
-    if not filter_btn and hasattr(vision, "find_yellow_sort_button"):
-        m = vision.find_yellow_sort_button(screen)
+    if not filter_btn:
+        m = screen_finders.find_yellow_sort_button(vision, screen)
         if isinstance(m, (tuple, list)) and len(m) >= 2:
             filter_btn = m
 
@@ -109,11 +108,7 @@ def open_filter_menu(adb: ADBProtocol, vision: VisionProtocol, w: int, h: int) -
 
     adb.tap(bx, by, delay_after=1.2)
     new_screen = adb.screencap()
-    is_open_after = (
-        vision.is_filter_dialog_open(new_screen)
-        if hasattr(vision, "is_filter_dialog_open")
-        else False
-    )
+    is_open_after = screen_finders.is_filter_dialog_open(vision, new_screen)
     if is_open_after is True:
         return True
 
@@ -182,61 +177,23 @@ def apply_surgical_filter(
 
     # 3. Set Rarity: ensure exact rarity is selected without toggling it off
     if target_rarity == "UR":
-        is_ur_sel = (
-            vision.is_filter_ur_selected(curr_screen) is True
-            if hasattr(vision, "is_filter_ur_selected")
-            else False
-        )
-        is_lr_sel = (
-            vision.is_filter_lr_selected(curr_screen) is True
-            if hasattr(vision, "is_filter_lr_selected")
-            else False
-        )
+        is_ur_sel = screen_finders.is_filter_ur_selected(vision, curr_screen) is True
+        is_lr_sel = screen_finders.is_filter_lr_selected(vision, curr_screen) is True
         if is_lr_sel:
-            lr_c = (
-                vision.get_filter_lr_coords(curr_screen)
-                if hasattr(vision, "get_filter_lr_coords")
-                else (int(w * 0.84), int(h * 0.638))
-            )
+            lr_c = screen_finders.get_filter_lr_coords(vision, curr_screen)
             adb.tap(int(lr_c[0]), int(lr_c[1]), delay_after=0.4)
         if not is_ur_sel:
-            coords = (
-                vision.get_filter_ur_coords(curr_screen)
-                if hasattr(vision, "get_filter_ur_coords")
-                else None
-            )
-            if isinstance(coords, (tuple, list)) and len(coords) >= 2:
-                adb.tap(int(coords[0]), int(coords[1]), delay_after=0.4)
-            else:
-                adb.tap(int(w * 0.70), int(h * 0.638), delay_after=0.4)
+            coords = screen_finders.get_filter_ur_coords(vision, curr_screen)
+            adb.tap(int(coords[0]), int(coords[1]), delay_after=0.4)
     elif target_rarity == "LR":
-        is_ur_sel = (
-            vision.is_filter_ur_selected(curr_screen) is True
-            if hasattr(vision, "is_filter_ur_selected")
-            else False
-        )
-        is_lr_sel = (
-            vision.is_filter_lr_selected(curr_screen) is True
-            if hasattr(vision, "is_filter_lr_selected")
-            else False
-        )
+        is_ur_sel = screen_finders.is_filter_ur_selected(vision, curr_screen) is True
+        is_lr_sel = screen_finders.is_filter_lr_selected(vision, curr_screen) is True
         if is_ur_sel:
-            ur_c = (
-                vision.get_filter_ur_coords(curr_screen)
-                if hasattr(vision, "get_filter_ur_coords")
-                else (int(w * 0.70), int(h * 0.638))
-            )
+            ur_c = screen_finders.get_filter_ur_coords(vision, curr_screen)
             adb.tap(int(ur_c[0]), int(ur_c[1]), delay_after=0.4)
         if not is_lr_sel:
-            coords = (
-                vision.get_filter_lr_coords(curr_screen)
-                if hasattr(vision, "get_filter_lr_coords")
-                else None
-            )
-            if isinstance(coords, (tuple, list)) and len(coords) >= 2:
-                adb.tap(int(coords[0]), int(coords[1]), delay_after=0.4)
-            else:
-                adb.tap(int(w * 0.84), int(h * 0.638), delay_after=0.4)
+            coords = screen_finders.get_filter_lr_coords(vision, curr_screen)
+            adb.tap(int(coords[0]), int(coords[1]), delay_after=0.4)
     elif target_rarity == "SSR":
         adb.tap(int(w * 0.56), int(h * 0.638), delay_after=0.4)
 
@@ -251,7 +208,7 @@ def apply_surgical_filter(
     adb.tap(class_x, class_y, delay_after=0.4)
 
     # 6. Confirm OK
-    ok_match = vision.find_ok_button(curr_screen) if hasattr(vision, "find_ok_button") else None
+    ok_match = screen_finders.find_ok_button(vision, curr_screen)
     if isinstance(ok_match, (tuple, list)) and len(ok_match) >= 2:
         adb.tap(int(ok_match[0]), int(ok_match[1]), delay_after=1.0)
     else:
@@ -393,16 +350,15 @@ def find_card_on_screen(
                 return match
 
     # Graceful fallback: unselected card in filtered grid or top-left slot of character list
-    if hasattr(vision, "find_first_unselected_card"):
-        unselected: Any = vision.find_first_unselected_card(screen)
-        if isinstance(unselected, (tuple, list)) and len(unselected) >= 2:
-            logger.info(
-                "[find_card_on_screen] Card %d (%s) fallback to first unselected card at %s.",
-                card.id,
-                card.name,
-                unselected,
-            )
-            return (int(unselected[0]), int(unselected[1]))
+    unselected: Any = screen_finders.find_first_unselected_card(vision, screen)
+    if isinstance(unselected, (tuple, list)) and len(unselected) >= 2:
+        logger.info(
+            "[find_card_on_screen] Card %d (%s) fallback to first unselected card at %s.",
+            card.id,
+            card.name,
+            unselected,
+        )
+        return (int(unselected[0]), int(unselected[1]))
 
     # Character grid on Team Formation screen starts around row y ~ 0.38
     fallback_coords = (int(w * COL_RATIOS[0]), int(h * 0.38))
@@ -565,11 +521,7 @@ def apply_team_in_game(
             logger.info("[apply_team_in_game] Executing full formation. Clearing current deck...")
             deck_rm = (
                 meta.get("button_deck_remove_all")
-                or (
-                    vision.find_deck_remove_all(screen)
-                    if hasattr(vision, "find_deck_remove_all")
-                    else None
-                )
+                or screen_finders.find_deck_remove_all(vision, screen)
                 or vision.find_template(screen, "button_deck_remove_all")
                 or vision.find_template(screen, "button_remove_all")
             )
@@ -582,9 +534,7 @@ def apply_team_in_game(
 
             # Dismiss confirmation OK popup if present
             popup_screen = adb.screencap()
-            ok_match = (
-                vision.find_ok_button(popup_screen) if hasattr(vision, "find_ok_button") else None
-            )
+            ok_match = screen_finders.find_ok_button(vision, popup_screen)
             if isinstance(ok_match, (tuple, list)) and len(ok_match) >= 2:
                 adb.tap(int(ok_match[0]), int(ok_match[1]), delay_after=0.8)
             time.sleep(0.5)

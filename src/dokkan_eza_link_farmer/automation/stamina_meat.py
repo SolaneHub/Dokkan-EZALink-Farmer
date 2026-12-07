@@ -8,6 +8,8 @@ from typing import Any
 
 import numpy as np
 
+from dokkan_eza_link_farmer.automation import screen_finders
+
 logger = logging.getLogger(__name__)
 
 AGED_MEAT_STA_VALUES: dict[str, int] = {
@@ -383,13 +385,13 @@ def _find_modal_ok_cancel(
     ok_btn: tuple[int, int] | None = None
     cancel_btn: tuple[int, int] | None = None
 
-    ok_m = vision.find_ok_button(screen)
+    ok_m = screen_finders.find_ok_button(vision, screen)
     if ok_m and ok_m[1] < int(h * y_max_ratio):
         ok_btn = (ok_m[0], ok_m[1])
     elif h >= 800:
         # Search upper/mid modal band explicitly if background OK won full-screen match
         band_y1, band_y2 = int(h * 0.45), int(h * y_max_ratio)
-        sub_ok = vision.find_ok_button(screen[band_y1:band_y2, :])
+        sub_ok = screen_finders.find_ok_button(vision, screen[band_y1:band_y2, :])
         if sub_ok:
             ok_btn = (sub_ok[0], sub_ok[1] + band_y1)
 
