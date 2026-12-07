@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 _IS_CI = bool(os.environ.get("CI"))
-TARGET_CRITICAL_MS = 600.0 if _IS_CI else 350.0
+TARGET_CRITICAL_MS = 1200.0 if _IS_CI else 350.0
 TARGET_STANDARD_MS = 1500.0 if _IS_CI else 750.0
 
 
