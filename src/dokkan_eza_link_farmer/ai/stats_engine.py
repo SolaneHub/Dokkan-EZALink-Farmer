@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import re
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
+    ParsedActiveSkill,
+    ParsedDomain,
+    ParsedStandby,
+    parse_active_skill_structured,
+    parse_domain_structured,
+    parse_standby_structured,
+)
 
 PHASE_1_TIMINGS = frozenset({1, 15})
 PHASE_2_TIMINGS = frozenset({4, 5, 7})
@@ -68,6 +79,9 @@ class StructuredDefenseProfile:
     link_def_pct: float
     temp_guard_turns: int
     temp_dr_turns: int
+    sa_def_raise_pct: float = 0.0
+    temp_pre_hit_dr: float = 0.0
+    temp_pre_hit_guard: bool = False
 
 
 def _to_int(val: Any, default: int = 0) -> int:
@@ -97,14 +111,81 @@ def _is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
 
 
 def _is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
-    """Return True if a Phase 2 row is unconditional or triggered by attacking/SA."""
+    """Return True if a Phase 2 row is unconditional, SA-triggered, or <=18 Ki on attack."""
+    if _to_int(row.get("probability"), 100) < 100:
+        return False
     causality_rows = row.get("causality_rows") or []
     if not causality_rows:
         return True
-    return all(
-        _to_int(c.get("causality_type"), -1) in _PHASE_2_ATTACK_CAUSALITY_TYPES
-        for c in causality_rows
+    timing = _to_int(row.get("exec_timing_type"), -1)
+    for c in causality_rows:
+        ctype = _to_int(c.get("causality_type"), -1)
+        if ctype in _PHASE_2_ATTACK_CAUSALITY_TYPES:
+            continue
+        # DokkanDB Ki-meter SA trigger (causality_type=3, <=18 Ki => cau_val1 in [0, 600])
+        if ctype == 3 and timing in (4, 7) and 0 <= _to_int(c.get("cau_val1"), 0) <= 600:
+            continue
+        return False
+    return True
+
+
+def _is_filtered_ally_support_row(row: dict[str, Any]) -> bool:
+    """Return True for category/ally-filtered support rows (`target_type=2` + `sub_target_type_set_id>0`).
+
+    DokkanDB's stats calculator does not unconditionally credit filtered ally support rows to self.
+    """
+    return (
+        _to_int(row.get("target_type"), 0) == 2
+        and _to_int(row.get("sub_target_type_set_id"), 0) > 0
     )
+
+
+def _is_slot23_position_row(row: dict[str, Any]) -> bool:
+    """Return True if a timing=11 row targets Slot 2 or Slot 3 (causality_type=19, cau_val1 in {1, 2})."""
+    if _to_int(row.get("probability"), 100) < 100:
+        return False
+    causality_rows = row.get("causality_rows") or []
+    if not causality_rows:
+        return False
+    if not all(_to_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
+        return False
+    return any(_to_int(c.get("cau_val1"), -1) in (1, 2) for c in causality_rows)
+
+
+_SA_DEF_EXPLICIT_RE = re.compile(
+    r"raises\s+(?:atk\s*&\s*)?def\s+by\s+(\d+)%",
+    re.IGNORECASE,
+)
+
+
+def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
+    """Extracts the single-SA DEF raise percentage from card SA descriptions (EZA > Base)."""
+    descs = card.get("special_descriptions_eza") or card.get("special_descriptions") or []
+    if not isinstance(descs, list):
+        return 0.0
+    best = 0.0
+    for raw in descs:
+        text = " ".join(str(raw or "").split()).lower()
+        if "def" not in text or "raises" not in text:
+            continue
+        # Ignore ally-only raises (e.g., "raises allies' ATK by 30%")
+        if "allies'" in text and "raises atk & def" not in text and "raises def" not in text:
+            continue
+        explicit = _SA_DEF_EXPLICIT_RE.search(text)
+        if explicit:
+            best = max(best, float(int(explicit.group(1))))
+            continue
+        if "massively raises" in text and (
+            "def" in text.split("causes")[0] or "raises def" in text or "atk & def" in text
+        ):
+            best = max(best, 100.0)
+        elif "greatly raises" in text and (
+            "def" in text.split("causes")[0] or "raises def" in text or "atk & def" in text
+        ):
+            best = max(best, 50.0)
+        elif "raises atk & def" in text or "raises def" in text:
+            best = max(best, 30.0)
+    return best
 
 
 def _extract_def_pct(row: dict[str, Any]) -> float:
@@ -125,7 +206,7 @@ def _extract_dr_pct(row: dict[str, Any]) -> float:
     prob = _to_int(row.get("probability"), 100)
     if prob < 100:
         return 0.0
-    if eff == 13 and calc == 2:
+    if eff == 13 and calc in (0, 2):
         # In DokkanDB, efficacy_type=13 stores residual damage taken % (e.g. 60 => 40% DR).
         return max(0.0, 100.0 - _to_float(row.get("eff_value1")))
     return 0.0
@@ -144,8 +225,20 @@ def _is_guard_row(row: dict[str, Any]) -> bool:
 
 
 def _compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
+    if not stats:
+        return 0
+    for table_key in ("def_table_eza", "def_table_max"):
+        tbl = stats.get(table_key)
+        if isinstance(tbl, dict):
+            val_55 = _to_int(tbl.get("55") if "55" in tbl else tbl.get(55), 0)
+            if val_55 > 0:
+                return val_55
     eza_def = _to_int(stats.get("def_max_eza"))
-    base_def = eza_def if eza_def > 0 else _to_int(stats.get("def_max"))
+    base_def = (
+        eza_def if eza_def > 0 else (_to_int(stats.get("def_max")) or _to_int(card.get("def_max")))
+    )
+    if base_def <= 0:
+        return 0
     rarity = _to_int(card.get("rarity"))
     # Standard DFE/LR/summonable UR receive +2000 DEF at 55%; F2P/lower-rarity receive +1200.
     hipo_bonus = 2000 if rarity >= 4 else 1200
@@ -173,6 +266,17 @@ def sum_link_def_and_survival(
 
 _SHARED_STATS_CLIENT: list[DokkanDBStatsProtocol] = []
 _PROFILE_MEM_CACHE: dict[tuple[int, float, tuple[int, ...], str], StructuredDefenseProfile] = {}
+_MECHANICS_MEM_CACHE: dict[tuple[int, str], StructuredCardMechanics | None] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredCardMechanics:
+    """Cached structured Active Skill, Domain, Standby, and Transformation IDs for a card."""
+
+    active: ParsedActiveSkill | None = None
+    domain: ParsedDomain | None = None
+    standby: ParsedStandby | None = None
+    transformation_ids: tuple[int, ...] = ()
 
 
 def _get_shared_stats_client() -> DokkanDBStatsProtocol:
@@ -181,6 +285,15 @@ def _get_shared_stats_client() -> DokkanDBStatsProtocol:
 
         _SHARED_STATS_CLIENT.append(DokkanDBClient())
     return _SHARED_STATS_CLIENT[0]
+
+
+def _extract_active_passive_text(card: dict[str, Any]) -> str:
+    """Extracts the most advanced passive skill text from a raw DokkanDB card payload."""
+    for key in ("eza_passive_skill_description", "passive_skill_description", "passive_skill"):
+        val = card.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return ""
 
 
 def _select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
@@ -202,11 +315,13 @@ def compute_defense_profile(
     client: DokkanDBStatsProtocol | None = None,
     region: str = "glb",
     cache_only: bool = False,
+    fallback_base_def_55: int = 0,
 ) -> StructuredDefenseProfile:
     """Compute 55% HiPo / Link Lv.10 / 0 Skill Orb defense & survival profile for a card."""
     link_ids = [int(x) for x in (shared_link_ids or []) if int(x) > 0]
     cache_key = (int(card_id), float(lead_pct), tuple(link_ids), region.lower())
-    if cache_only and client is None and cache_key in _PROFILE_MEM_CACHE:
+    use_mem_cache = cache_only and client is None and fallback_base_def_55 <= 0
+    if use_mem_cache and cache_key in _PROFILE_MEM_CACHE:
         return _PROFILE_MEM_CACHE[cache_key]
 
     if client is None:
@@ -218,7 +333,17 @@ def compute_defense_profile(
             if hasattr(client, "get_card")
             else None
         ) or {}
-        if not card:
+        stats = (
+            client.get_card_stats_with_hp(card_id, region=region, cache_only=True) or {}
+            if card
+            else {}
+        )
+        passive_data = (
+            client.get_card_calculator_passive(card_id, region=region, cache_only=True) or {}
+            if card and (stats or fallback_base_def_55 > 0)
+            else {}
+        )
+        if not card or (not stats and fallback_base_def_55 <= 0) or not passive_data:
             empty_prof = StructuredDefenseProfile(
                 base_def_55=0,
                 pre_attack_def=0.0,
@@ -232,19 +357,33 @@ def compute_defense_profile(
                 link_def_pct=0.0,
                 temp_guard_turns=0,
                 temp_dr_turns=0,
+                sa_def_raise_pct=0.0,
             )
-            _PROFILE_MEM_CACHE[cache_key] = empty_prof
+            if use_mem_cache:
+                _PROFILE_MEM_CACHE[cache_key] = empty_prof
             return empty_prof
-        stats = client.get_card_stats_with_hp(card_id, region=region, cache_only=True) or {}
-        passive_data = (
-            client.get_card_calculator_passive(card_id, region=region, cache_only=True) or {}
-        )
     else:
         card = client.get_card(card_id, region=region) or {}
         stats = client.get_card_stats_with_hp(card_id, region=region) or {}
         passive_data = client.get_card_calculator_passive(card_id, region=region) or {}
 
-    base_def_55 = _compute_base_def_55(card, stats)
+    base_def_55 = _compute_base_def_55(card, stats) or int(fallback_base_def_55)
+    if base_def_55 <= 0:
+        return StructuredDefenseProfile(
+            base_def_55=0,
+            pre_attack_def=0.0,
+            post_attack_def=0.0,
+            pre_hit_dr=0.0,
+            post_attack_dr=0.0,
+            pre_hit_guard=False,
+            post_attack_guard=False,
+            dodge_chance=0.0,
+            int_free_dodge=0.0,
+            link_def_pct=0.0,
+            temp_guard_turns=0,
+            temp_dr_turns=0,
+            sa_def_raise_pct=0.0,
+        )
     element = _to_int(card.get("element"), -1)
     int_free_dodge = 5.0 if element in INT_ELEMENTS else 0.0
 
@@ -261,6 +400,24 @@ def compute_defense_profile(
     variants = passive_data.get("variants") or []
     active_variant = _select_active_variant(variants) if variants else {}
     rows: list[dict[str, Any]] = active_variant.get("rows", []) if active_variant else []
+    if not rows:
+        empty_prof = StructuredDefenseProfile(
+            base_def_55=0,
+            pre_attack_def=0.0,
+            post_attack_def=0.0,
+            pre_hit_dr=0.0,
+            post_attack_dr=0.0,
+            pre_hit_guard=False,
+            post_attack_guard=False,
+            dodge_chance=0.0,
+            int_free_dodge=0.0,
+            link_def_pct=0.0,
+            temp_guard_turns=0,
+            temp_dr_turns=0,
+        )
+        if use_mem_cache:
+            _PROFILE_MEM_CACHE[cache_key] = empty_prof
+        return empty_prof
 
     phase1_def_pct = 0.0
     phase2_def_pct = 0.0
@@ -271,8 +428,12 @@ def compute_defense_profile(
     dodge_chance = int_free_dodge + link_dodge_pct
     temp_guard_turns = 0
     temp_dr_turns = 0
+    temp_pre_hit_dr = 0.0
+    temp_pre_hit_guard = False
 
     for row in rows:
+        if _is_filtered_ally_support_row(row):
+            continue
         timing = _to_int(row.get("exec_timing_type"), -1)
         turn = _to_int(row.get("turn"), 1)
         is_once = _to_int(row.get("is_once"), 0)
@@ -285,50 +446,88 @@ def compute_defense_profile(
             if dr > 0:
                 if is_t1_only:
                     temp_dr_turns = max(temp_dr_turns, 1)
+                elif is_once == 1 and 1 <= turn < 99:
+                    temp_pre_hit_dr = max(temp_pre_hit_dr, dr)
+                    temp_dr_turns = max(temp_dr_turns, turn)
+                elif is_once == 1 and turn >= 99:
+                    pre_hit_dr = max(pre_hit_dr, dr)
                 else:
-                    # Avoid summing multiple mutually-exclusive/duplicate once-only DR rows
-                    if is_once == 1 and turn >= 99:
-                        pre_hit_dr = max(pre_hit_dr, dr)
-                    else:
-                        pre_hit_dr += dr
-                    if is_once == 1 and 1 <= turn < 99:
-                        temp_dr_turns = max(temp_dr_turns, turn)
+                    pre_hit_dr += dr
             if _is_guard_row(row):
                 if is_t1_only:
                     temp_guard_turns = max(temp_guard_turns, 1)
+                elif is_once == 1 and 1 <= turn < 99:
+                    temp_pre_hit_guard = True
+                    temp_guard_turns = max(temp_guard_turns, turn)
                 else:
                     pre_hit_guard = True
-                    if is_once == 1 and 1 <= turn < 99:
-                        temp_guard_turns = max(temp_guard_turns, turn)
             if timing == 1 and not is_t1_only:
                 dodge_chance += _extract_dodge_pct(row)
         elif timing in PHASE_2_TIMINGS and _is_phase2_attack_eligible(row):
             phase2_def_pct += _extract_def_pct(row)
             post_attack_dr_add += _extract_dr_pct(row)
+            eff = _to_int(row.get("efficacy_type"), -1)
+            v3 = _to_int(row.get("eff_value3"), -1)
+            # Incremental DEF per attack performed (efficacy_type=98, eff_value3=1): 1 attack conservative
+            if eff == 98 and v3 == 1 and _to_int(row.get("calc_option"), -1) == 2:
+                step = _to_float(row.get("eff_value1"))
+                cap = _to_float(row.get("eff_value2"))
+                phase2_def_pct += min(cap, step) if cap > 0 else step
             # Incremental within-the-turn DR per attack (efficacy_type=98, eff_value3=4, turn=1)
-            if (
-                _to_int(row.get("efficacy_type"), -1) == 98
-                and _to_int(row.get("eff_value3"), -1) == 4
-                and turn == 1
-            ):
+            elif timing == 4 and eff == 98 and v3 == 4 and turn == 1:
                 step = _to_float(row.get("eff_value1"))
                 cap = _to_float(row.get("eff_value2"))
                 post_attack_dr_add += min(cap, step * 3.0) if cap > 0 else step * 3.0
             if _is_guard_row(row):
                 post_attack_guard = True
+        elif (
+            timing == 6
+            and not (row.get("causality_rows") or [])
+            and _to_int(row.get("probability"), 100) >= 100
+        ):
+            # Unconditional "when receiving an attack" buffs: DEF multiplies in Phase 2, DR/Guard apply pre-hit.
+            phase2_def_pct += _extract_def_pct(row)
+            pre_hit_dr += _extract_dr_pct(row)
+            if _is_guard_row(row):
+                pre_hit_guard = True
+        elif timing == 11 and _is_slot23_position_row(row):
+            # Slot 2/3 position-restricted buffs: credit only to post-attack/floater stats, never Slot 1 pre-hit.
+            phase2_def_pct += _extract_def_pct(row)
+            post_attack_dr_add += _extract_dr_pct(row)
+            if _is_guard_row(row):
+                post_attack_guard = True
 
+    sa_def_raise_pct = _extract_sa_def_raise_pct(card)
     lead_mult = 1.0 + (2.0 * lead_pct / 100.0)
     pre_attack_def = (
         base_def_55 * lead_mult * (1.0 + phase1_def_pct / 100.0) * (1.0 + link_def_pct / 100.0)
     )
-    post_attack_def = pre_attack_def * (1.0 + phase2_def_pct / 100.0)
+    post_attack_def = (
+        pre_attack_def * (1.0 + phase2_def_pct / 100.0) * (1.0 + sa_def_raise_pct / 100.0)
+    )
 
-    return StructuredDefenseProfile(
+    post_attack_dr_base = pre_hit_dr
+    passive_text = _extract_active_passive_text(card)
+    if passive_text and pre_hit_dr > link_dr_pct:
+        from dokkan_eza_link_farmer.ai.passive_text_rules import BEFORE_RECEIVING_PATTERNS
+        from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+
+        passive_low = passive_text.lower()
+        has_before_recv = any(p in passive_low for p in BEFORE_RECEIVING_PATTERNS)
+        if has_before_recv or (not pre_hit_guard and post_attack_guard):
+            snap = parse_passive_snapshot(passive_text)
+            if (has_before_recv and snap.is_once_only_dr) or (
+                (snap.is_once_only_dr or snap.has_pre_attack_only_dr)
+                and (snap.has_on_hit_guard or (not pre_hit_guard and post_attack_guard))
+            ):
+                post_attack_dr_base = min(pre_hit_dr, float(snap.permanent_dr) + link_dr_pct)
+
+    profile = StructuredDefenseProfile(
         base_def_55=base_def_55,
         pre_attack_def=round(pre_attack_def, 1),
         post_attack_def=round(post_attack_def, 1),
         pre_hit_dr=min(100.0, pre_hit_dr),
-        post_attack_dr=min(100.0, pre_hit_dr + post_attack_dr_add),
+        post_attack_dr=min(100.0, post_attack_dr_base + post_attack_dr_add),
         pre_hit_guard=pre_hit_guard,
         post_attack_guard=pre_hit_guard or post_attack_guard,
         dodge_chance=min(100.0, dodge_chance),
@@ -336,4 +535,133 @@ def compute_defense_profile(
         link_def_pct=link_def_pct,
         temp_guard_turns=temp_guard_turns,
         temp_dr_turns=temp_dr_turns,
+        sa_def_raise_pct=sa_def_raise_pct,
+        temp_pre_hit_dr=min(100.0, temp_pre_hit_dr),
+        temp_pre_hit_guard=temp_pre_hit_guard,
     )
+    if use_mem_cache:
+        _PROFILE_MEM_CACHE[cache_key] = profile
+    return profile
+
+
+def clear_profile_mem_cache() -> None:
+    """Clears the in-memory structured defense profile & mechanics caches."""
+    _PROFILE_MEM_CACHE.clear()
+    _MECHANICS_MEM_CACHE.clear()
+
+
+def compute_card_mechanics(
+    card_id: int,
+    *,
+    client: DokkanDBStatsProtocol | None = None,
+    region: str = "glb",
+    cache_only: bool = True,
+) -> StructuredCardMechanics | None:
+    """Returns cached structured Active Skill, Domain, Standby, and transformation IDs."""
+    cid = int(card_id)
+    if cid <= 0:
+        return None
+    mkey = (cid, region.lower())
+    use_mem = cache_only and client is None
+    if use_mem and mkey in _MECHANICS_MEM_CACHE:
+        return _MECHANICS_MEM_CACHE[mkey]
+
+    stats_client = client if client is not None else _get_shared_stats_client()
+    card = stats_client.get_card(cid, region=region, cache_only=cache_only)
+    if not isinstance(card, dict) or not card:
+        if use_mem:
+            _MECHANICS_MEM_CACHE[mkey] = None
+        return None
+
+    raw_tids = card.get("transformation_ids") or []
+    tids = tuple(
+        t for x in (raw_tids if isinstance(raw_tids, list) else []) if (t := _to_int(x, 0)) > 0
+    )
+    mech = StructuredCardMechanics(
+        active=parse_active_skill_structured(card),
+        domain=parse_domain_structured(card),
+        standby=parse_standby_structured(card, list(tids)),
+        transformation_ids=tids,
+    )
+    if use_mem:
+        _MECHANICS_MEM_CACHE[mkey] = mech
+    return mech
+
+
+def compute_multi_form_profiles(
+    card_id: int,
+    lead_pct: float,
+    *,
+    transformation_ids: list[int] | None = None,
+    shared_link_ids: list[int] | None = None,
+    client: DokkanDBStatsProtocol | None = None,
+    region: str = "glb",
+    cache_only: bool = True,
+) -> dict[int, StructuredDefenseProfile]:
+    """Computes 55% HiPo profiles for base `card_id` and all its transformed/standby/exchange forms."""
+    profiles: dict[int, StructuredDefenseProfile] = {}
+    base_prof = compute_defense_profile(
+        card_id,
+        lead_pct=lead_pct,
+        shared_link_ids=shared_link_ids,
+        client=client,
+        region=region,
+        cache_only=cache_only,
+    )
+    if base_prof.base_def_55 > 0:
+        profiles[int(card_id)] = base_prof
+
+    tids: list[int] = [int(t) for t in (transformation_ids or []) if int(t) > 0]
+    if not tids:
+        mech = compute_card_mechanics(card_id, client=client, region=region, cache_only=cache_only)
+        if mech is not None:
+            tids = list(mech.transformation_ids)
+
+    for tid in tids:
+        f_prof = compute_defense_profile(
+            tid,
+            lead_pct=lead_pct,
+            shared_link_ids=shared_link_ids,
+            client=client,
+            region=region,
+            cache_only=cache_only,
+            fallback_base_def_55=base_prof.base_def_55,
+        )
+        if f_prof.base_def_55 > 0:
+            profiles[tid] = f_prof
+    return profiles
+
+
+def hydrate_defense_profiles(
+    card_ids: list[int],
+    *,
+    include_transformations: bool = True,
+    client: DokkanDBStatsProtocol | None = None,
+    region: str = "glb",
+) -> int:
+    """Ensures 55% HiPo stats and calculator passive rows are cached on disk for `card_ids` (and transforms)."""
+    stats_client = client if client is not None else _get_shared_stats_client()
+    hydrated = 0
+    seen: set[int] = set()
+    queue: list[int] = sorted({int(x) for x in card_ids if int(x) > 0})
+    while queue:
+        cid = queue.pop(0)
+        if cid in seen:
+            continue
+        seen.add(cid)
+        with contextlib.suppress(KeyError, ValueError, TypeError, OSError, RuntimeError):
+            card = stats_client.get_card(cid, region=region)
+            stats = stats_client.get_card_stats_with_hp(cid, region=region)
+            passive = stats_client.get_card_calculator_passive(cid, region=region)
+            if card and (stats or cid >= 4_000_000) and passive:
+                hydrated += 1
+            if include_transformations and isinstance(card, dict):
+                raw_tids = card.get("transformation_ids") or []
+                if isinstance(raw_tids, list):
+                    for raw_tid in raw_tids:
+                        tid = _to_int(raw_tid, 0)
+                        if tid > 0 and tid not in seen:
+                            queue.append(tid)
+    if hydrated > 0:
+        clear_profile_mem_cache()
+    return hydrated

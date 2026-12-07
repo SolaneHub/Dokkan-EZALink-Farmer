@@ -6,6 +6,7 @@ parsing into a single deterministic pass used by domain models, syncer, and runt
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from dokkan_eza_link_farmer.ai.passive_text_rules import (
@@ -31,6 +32,7 @@ from dokkan_eza_link_farmer.ai.passive_text_rules import (
     RAINBOW_ORB_RES,
     SA_RAISES_DEF_SIMPLE_RE,
     SA_STACKS_DEF_RE_1,
+    SECTION_SPLIT_RE,
     SLOT_1_PATTERNS,
     SLOT_2_PATTERNS,
     SLOT_3_PATTERNS,
@@ -189,7 +191,12 @@ def _extract_header_context(header: str) -> _HeaderContext:
     )
     m_hki = KI_REQ_RE.search(header)
     ki_req = int(m_hki.group(1)) if m_hki else None
-    is_enemy_cond, req_cats, req_classes = extract_enemy_condition_targets(" ".join(header.split()))
+    header_clean = " ".join(header.split())
+    is_enemy_cond, req_cats, req_classes = extract_enemy_condition_targets(header_clean)
+    if not is_enemy_cond and re.search(
+        r"(?:facing|are)\s+[2-9]\s+or\s+more\s+enemies", header_clean
+    ):
+        is_enemy_cond = True
     is_basic = "basic effect" in header or header == ""
     is_conditional = (
         is_sphere
@@ -236,8 +243,11 @@ def _extract_header_context(header: str) -> _HeaderContext:
 
 
 def _scan_line_flags(line: str, hctx: _HeaderContext, st: _PassiveScanState) -> _LineFlags:
+    is_forever = "{passiveimg:forever}" in line
     timed, turns = hctx.is_timed, hctx.turns
-    if m_lt := FOR_TURNS_RE.search(line):
+    if is_forever:
+        timed, turns = False, None
+    elif m_lt := FOR_TURNS_RE.search(line):
         timed, turns = True, int(m_lt.group(1))
     elif (
         "for 1 turn" in line
@@ -264,11 +274,27 @@ def _scan_line_flags(line: str, hctx: _HeaderContext, st: _PassiveScanState) -> 
 
     line_clean = " ".join(line.split())
     own_enemy_cond, l_cats, l_classes = extract_enemy_condition_targets(line_clean)
+    if not own_enemy_cond and re.search(
+        r"(?:facing|are)\s+[2-9]\s+or\s+more\s+enemies", line_clean
+    ):
+        own_enemy_cond = True
+    guard_activated_hit = any(
+        p in hctx.header or p in line
+        for p in (
+            "whenever guard is activated",
+            "when guard is activated",
+            "after guard is activated",
+        )
+    )
     return _LineFlags(
         timed=timed,
         turns=turns,
-        on_hit=hctx.is_on_hit or any(p in line for p in ON_HIT_PATTERNS),
-        once_only=hctx.is_once_only or any(p in line for p in ONCE_ONLY_PATTERNS),
+        on_hit=hctx.is_on_hit or guard_activated_hit or any(p in line for p in ON_HIT_PATTERNS),
+        once_only=(
+            False
+            if is_forever
+            else (hctx.is_once_only or any(p in line for p in ONCE_ONLY_PATTERNS))
+        ),
         slot_1=slot_1,
         slot_2_3=hctx.is_slot_2_3 or slot_2 or slot_3,
         ally_cond=hctx.is_ally_cond or any(p in line for p in ALLY_CONDITIONAL_PATTERNS),
@@ -278,16 +304,9 @@ def _scan_line_flags(line: str, hctx: _HeaderContext, st: _PassiveScanState) -> 
         or any(p in line for p in BEFORE_RECEIVING_PATTERNS),
         buildup=(
             hctx.is_buildup
+            or guard_activated_hit
             or any(p in line for p in BUILDUP_ACTION_PATTERNS)
-            or (
-                "(up to " in line
-                and (
-                    "per " in line
-                    or "each " in line
-                    or "every " in line
-                    or "at the start of each turn" in hctx.header
-                )
-            )
+            or "(up to " in line
         ),
         sphere_rel=(
             hctx.is_sphere
@@ -365,7 +384,17 @@ def _apply_dr_line(line: str, lf: _LineFlags, hctx: _HeaderContext, st: _Passive
         if lf.timed:
             if lf.turns:
                 st.dr_turn_limits.append(lf.turns)
-        elif (hctx.is_basic or not hctx.is_conditional) and not any(
+        elif (
+            hctx.is_basic
+            or not hctx.is_conditional
+            or (
+                hctx.is_entrance
+                and "{passiveimg:forever}" in line
+                and not hctx.is_ally_cond
+                and not hctx.is_enemy_cond
+                and not any(k in hctx.header for k in ("when ", "if ", "hp is"))
+            )
+        ) and not any(
             (
                 lf.on_hit,
                 lf.once_only,
@@ -437,7 +466,17 @@ def _apply_guard_line(
         st.is_guard_permanent = True
         st.has_non_domain_perm_guard = True
 
-    if (hctx.is_basic or not hctx.is_conditional) and not any(
+    if (
+        hctx.is_basic
+        or not hctx.is_conditional
+        or (
+            hctx.is_entrance
+            and "{passiveimg:forever}" in line
+            and not hctx.is_ally_cond
+            and not hctx.is_enemy_cond
+            and not any(k in hctx.header for k in ("when ", "if ", "hp is"))
+        )
+    ) and not any(
         (
             lf.on_hit,
             lf.once_only,
@@ -500,6 +539,29 @@ def _apply_dodge_line(
         st.base_dodge = line_val
 
 
+def _parse_reversible_exchange_unlock(
+    passive: str,
+) -> tuple[int | None, bool, tuple[str, ...], int]:
+    """Extract Reversible Exchange unlock turn, entry-turn flag, categories, and enemy count."""
+    blocks = SECTION_SPLIT_RE.split(passive)
+    for i in range(1, len(blocks), 2):
+        header = blocks[i].strip()
+        content = blocks[i + 1].lower() if i + 1 < len(blocks) else ""
+        if "reversible exchange" not in content:
+            continue
+        h_low = header.lower()
+        turn_m = re.search(r"starting from the (\d+)(?:st|nd|rd|th) turn", h_low)
+        unlock_turn = int(turn_m.group(1)) if turn_m else None
+        from_entry = "from the character's entry turn" in h_low
+        cats: tuple[str, ...] = ()
+        if "category all" in h_low:
+            cats = tuple(re.findall(r'"([^"]+)"', header))
+        enemy_m = re.search(r"facing (\d+) or more enemies", h_low)
+        min_enemies = int(enemy_m.group(1)) if enemy_m else 0
+        return unlock_turn, from_entry, cats, min_enemies
+    return None, False, (), 0
+
+
 def _finalize_passive_state(
     st: _PassiveScanState,
     sa_data: ParsedSATags,
@@ -508,6 +570,7 @@ def _finalize_passive_state(
     combined_ps: str,
     raises_def_on_sa: bool,
     has_reversible_exchange: bool,
+    active_low: str = "",
 ) -> ParsedPassiveSnapshot:
     text_no_ally_guard = ALLY_GUARD_STRIP_RE.sub("", text)
     if (
@@ -583,7 +646,7 @@ def _finalize_passive_state(
         st.has_on_hit_guard
         or st.has_on_hit_dr
         or (st.has_on_hit_def and st.pre_hit_dr < 50 and not st.pre_hit_guard)
-        or (st.is_once_only_dr and st.pre_hit_dr < 50)
+        or (st.is_once_only_dr and st.pre_hit_dr < 50 and not st.pre_hit_guard)
     )
     slot1_exclusive = (
         (
@@ -639,6 +702,11 @@ def _finalize_passive_state(
     ) and any(k in combined_ps for k in ("guard", "damage reduction", "reduces damage"))
     has_slot1_guard_text = "guard" in combined_ps
 
+    ex_turn, ex_entry, ex_cats, ex_enemies = (
+        _parse_reversible_exchange_unlock(passive)
+        if has_reversible_exchange
+        else (None, False, (), 0)
+    )
     return ParsedPassiveSnapshot(
         sot_def_pct=extract_sot_def_percent(passive),
         max_dr=st.max_dr,
@@ -708,7 +776,7 @@ def _finalize_passive_state(
         has_taunt=any(k in combined_ps for k in TAUNT_TOKENS),
         has_support=has_support,
         has_standby="standby" in combined_ps,
-        has_domain="domain" in combined_ps,
+        has_domain=("domain" in combined_ps) or ("domain" in active_low),
         has_orb_changing=has_orb_changing,
         has_rainbow_orb_changing=has_rainbow_orb_changing,
         slot1_viable=slot1_viable,
@@ -729,6 +797,10 @@ def _finalize_passive_state(
         has_slot1_def_text_clause=has_slot1_def_text_clause,
         has_slot1_guard_text=has_slot1_guard_text,
         has_reversible_exchange=has_reversible_exchange,
+        exchange_unlock_turn=ex_turn,
+        exchange_from_entry_turn=ex_entry,
+        exchange_unlock_categories=ex_cats,
+        exchange_unlock_min_enemies=ex_enemies,
         team_conditional_buffs=parse_team_conditional_buff_data(passive),
     )
 
@@ -776,6 +848,7 @@ def parse_passive_snapshot(
         combined_ps,
         raises_def_on_sa,
         has_reversible_exchange,
+        active_low=active_low,
     )
 
 

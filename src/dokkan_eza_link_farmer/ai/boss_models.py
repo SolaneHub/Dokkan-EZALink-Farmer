@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from dokkan_eza_link_farmer.ai._coerce import (
     safe_bool as _safe_bool,
+)
+from dokkan_eza_link_farmer.ai._coerce import (
+    safe_float as _safe_float,
 )
 from dokkan_eza_link_farmer.ai._coerce import (
     safe_int as _safe_int,
@@ -211,6 +214,103 @@ class BossMechanic:
     id: int
     name: str
     description: str = ""
+    efficacy_type: int = 0
+    eff_value1: int | None = None
+    eff_value2: int | None = None
+    eff_value3: int | None = None
+    calc_option: int = 0
+    probability: int = 100
+    turn: int = 0
+
+
+@dataclass(slots=True)
+class BossActionEntry:
+    """Single action entry from DokkanDB enemy AI conditions (Action Summary)."""
+
+    action_type: int = 1
+    action_name: str = "Normal"
+    weight: int = 0
+    chance_pct: float = 0.0
+    max_per_turn: int = 0
+    cooldown: int = 0
+    attack_order: int = -1
+    hp_rate_begin: int = 0
+    hp_rate_end: int = 100
+    atk_rate_1: int = 100
+    atk_rate_2: int = 100
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | Any) -> BossActionEntry:
+        if isinstance(data, cls):
+            return data
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            action_type=_safe_int(data.get("action_type"), 1),
+            action_name=_safe_str(data.get("action_name"), "Normal"),
+            weight=_safe_int(data.get("weight"), 0),
+            chance_pct=_safe_float(data.get("chance_pct"), 0.0),
+            max_per_turn=_safe_int(data.get("max_per_turn"), 0),
+            cooldown=_safe_int(data.get("cooldown"), 0),
+            attack_order=_safe_int(data.get("attack_order"), -1),
+            hp_rate_begin=_safe_int(data.get("hp_rate_begin"), 0),
+            hp_rate_end=_safe_int(data.get("hp_rate_end"), 100),
+            atk_rate_1=_safe_int(data.get("atk_rate_1"), 100),
+            atk_rate_2=_safe_int(data.get("atk_rate_2"), 100),
+        )
+
+
+@dataclass(slots=True)
+class BossSuperAttack:
+    """Structured enemy Super Attack telemetry (multiplier, damage, chance, cooldown, effects)."""
+
+    name: str = "Super Attack"
+    description: str = ""
+    category: str = "Other"
+    increase_rate: int = 0
+    multiplier: float = 0.0
+    damage: int = 0
+    chance_pct: float = 0.0
+    max_per_turn: int = 1
+    cooldown: int = 0
+    attack_order: int = -1
+    lowers_def_pct: int = 0
+    lowers_atk_pct: int = 0
+    raises_atk_pct: int = 0
+    seals_sa: bool = False
+    stuns: bool = False
+    is_aoe: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | Any) -> BossSuperAttack:
+        if isinstance(data, cls):
+            return data
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            name=_safe_str(data.get("name"), "Super Attack"),
+            description=_safe_str(data.get("description"), ""),
+            category=_safe_str(data.get("category"), "Other"),
+            increase_rate=_safe_int(data.get("increase_rate"), 0),
+            multiplier=_safe_float(data.get("multiplier"), 0.0),
+            damage=_safe_int(data.get("damage"), 0),
+            chance_pct=_safe_float(data.get("chance_pct"), 0.0),
+            max_per_turn=_safe_int(data.get("max_per_turn"), 1),
+            cooldown=_safe_int(data.get("cooldown"), 0),
+            attack_order=_safe_int(data.get("attack_order"), -1),
+            lowers_def_pct=_safe_int(data.get("lowers_def_pct"), 0),
+            lowers_atk_pct=_safe_int(data.get("lowers_atk_pct"), 0),
+            raises_atk_pct=_safe_int(data.get("raises_atk_pct"), 0),
+            seals_sa=_safe_bool(data.get("seals_sa"), False),
+            stuns=_safe_bool(data.get("stuns"), False),
+            is_aoe=_safe_bool(data.get("is_aoe"), False),
+        )
 
 
 @dataclass(slots=True)
@@ -230,6 +330,17 @@ class BossEnemy:
     categories: list[str] = field(default_factory=list)
     category_ids: list[int] = field(default_factory=list)
     card_class: str = ""
+    ai_type: int = 0
+    damage_reduction_pct: int = 0
+    damage_negation_threshold: int = 0
+    atk_boost_guaranteed_pct: int = 0
+    atk_boost_max_pct: int = 0
+    fixed_turn_damage: int = 0
+    base_sa_damage: int = 0
+    peak_atk: int = 0
+    peak_sa_damage: int = 0
+    action_summary: list[BossActionEntry] = field(default_factory=list)
+    super_attacks: list[BossSuperAttack] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -245,8 +356,31 @@ class BossEnemy:
             "categories": list(self.categories),
             "category_ids": list(self.category_ids),
             "card_class": self.card_class,
+            "ai_type": self.ai_type,
+            "damage_reduction_pct": self.damage_reduction_pct,
+            "damage_negation_threshold": self.damage_negation_threshold,
+            "atk_boost_guaranteed_pct": self.atk_boost_guaranteed_pct,
+            "atk_boost_max_pct": self.atk_boost_max_pct,
+            "fixed_turn_damage": self.fixed_turn_damage,
+            "base_sa_damage": self.base_sa_damage,
+            "peak_atk": self.peak_atk,
+            "peak_sa_damage": self.peak_sa_damage,
+            "action_summary": [a.to_dict() for a in self.action_summary],
+            "super_attacks": [sa.to_dict() for sa in self.super_attacks],
             "mechanics": [
-                {"id": m.id, "name": m.name, "description": m.description} for m in self.mechanics
+                {
+                    "id": m.id,
+                    "name": m.name,
+                    "description": m.description,
+                    "efficacy_type": m.efficacy_type,
+                    "eff_value1": m.eff_value1,
+                    "eff_value2": m.eff_value2,
+                    "eff_value3": m.eff_value3,
+                    "calc_option": m.calc_option,
+                    "probability": m.probability,
+                    "turn": m.turn,
+                }
+                for m in self.mechanics
             ],
         }
 
@@ -261,6 +395,19 @@ class BossEnemy:
                 id=_safe_int(m.get("id"), 0),
                 name=_safe_str(m.get("name"), ""),
                 description=_safe_str(m.get("description"), ""),
+                efficacy_type=_safe_int(m.get("efficacy_type"), 0),
+                eff_value1=_safe_int(m["eff_value1"], 0)
+                if m.get("eff_value1") is not None
+                else None,
+                eff_value2=_safe_int(m["eff_value2"], 0)
+                if m.get("eff_value2") is not None
+                else None,
+                eff_value3=_safe_int(m["eff_value3"], 0)
+                if m.get("eff_value3") is not None
+                else None,
+                calc_option=_safe_int(m.get("calc_option"), 0),
+                probability=_safe_int(m.get("probability"), 100),
+                turn=_safe_int(m.get("turn"), 0),
             )
             for m in (data.get("mechanics") or [])
             if isinstance(m, dict)
@@ -290,6 +437,25 @@ class BossEnemy:
             categories=list(data.get("categories") or []),
             category_ids=list(data.get("category_ids") or []),
             card_class=_safe_str(data.get("card_class"), ""),
+            ai_type=_safe_int(data.get("ai_type"), 0),
+            damage_reduction_pct=_safe_int(data.get("damage_reduction_pct"), 0),
+            damage_negation_threshold=_safe_int(data.get("damage_negation_threshold"), 0),
+            atk_boost_guaranteed_pct=_safe_int(data.get("atk_boost_guaranteed_pct"), 0),
+            atk_boost_max_pct=_safe_int(data.get("atk_boost_max_pct"), 0),
+            fixed_turn_damage=_safe_int(data.get("fixed_turn_damage"), 0),
+            base_sa_damage=_safe_int(data.get("base_sa_damage"), 0),
+            peak_atk=_safe_int(data.get("peak_atk"), 0),
+            peak_sa_damage=_safe_int(data.get("peak_sa_damage"), 0),
+            action_summary=[
+                BossActionEntry.from_dict(a)
+                for a in (data.get("action_summary") or [])
+                if isinstance(a, (dict, BossActionEntry))
+            ],
+            super_attacks=[
+                BossSuperAttack.from_dict(sa)
+                for sa in (data.get("super_attacks") or [])
+                if isinstance(sa, (dict, BossSuperAttack))
+            ],
         )
 
 
@@ -316,6 +482,17 @@ class BossPhase:
     def_stat: int = 0
     actions_per_turn: int = 0
     estimated_sa_damage: int = 0
+    peak_atk: int = 0
+    peak_sa_damage: int = 0
+    damage_reduction_pct: int = 0
+    damage_negation_threshold: int = 0
+    fixed_turn_damage: int = 0
+    sa_lowers_def_pct: int = 0
+    sa_guaranteed_slot0: bool = False
+    sa_seals: bool = False
+    sa_max_per_turn: int = 0
+    sa_chance_pct: float = 0.0
+    sa_cooldown: int = 0
     special_skills: list[str] = field(default_factory=list)
 
     @property
@@ -375,6 +552,10 @@ class BossPhase:
 
         if self.atk > 0 and not self.estimated_sa_damage:
             self.estimated_sa_damage = int(self.atk * 2.5)
+        if self.atk > 0 and not self.peak_atk:
+            self.peak_atk = self.atk
+        if self.estimated_sa_damage > 0 and not self.peak_sa_damage:
+            self.peak_sa_damage = self.estimated_sa_damage
 
         if self.bosses and not self.element:
             primary = self.bosses[0]
@@ -524,6 +705,17 @@ class BossPhase:
             "def_stat": self.def_stat,
             "actions_per_turn": self.actions_per_turn,
             "estimated_sa_damage": self.estimated_sa_damage,
+            "peak_atk": self.peak_atk,
+            "peak_sa_damage": self.peak_sa_damage,
+            "damage_reduction_pct": self.damage_reduction_pct,
+            "damage_negation_threshold": self.damage_negation_threshold,
+            "fixed_turn_damage": self.fixed_turn_damage,
+            "sa_lowers_def_pct": self.sa_lowers_def_pct,
+            "sa_guaranteed_slot0": self.sa_guaranteed_slot0,
+            "sa_seals": self.sa_seals,
+            "sa_max_per_turn": self.sa_max_per_turn,
+            "sa_chance_pct": self.sa_chance_pct,
+            "sa_cooldown": self.sa_cooldown,
             "special_skills": self.special_skills,
             "bosses": [b.to_dict() for b in self.bosses],
         }
@@ -569,6 +761,17 @@ class BossPhase:
             def_stat=_safe_int(data.get("def_stat"), 0),
             actions_per_turn=_safe_int(data.get("actions_per_turn"), 0),
             estimated_sa_damage=_safe_int(data.get("estimated_sa_damage"), 0),
+            peak_atk=_safe_int(data.get("peak_atk"), 0),
+            peak_sa_damage=_safe_int(data.get("peak_sa_damage"), 0),
+            damage_reduction_pct=_safe_int(data.get("damage_reduction_pct"), 0),
+            damage_negation_threshold=_safe_int(data.get("damage_negation_threshold"), 0),
+            fixed_turn_damage=_safe_int(data.get("fixed_turn_damage"), 0),
+            sa_lowers_def_pct=_safe_int(data.get("sa_lowers_def_pct"), 0),
+            sa_guaranteed_slot0=_safe_bool(data.get("sa_guaranteed_slot0"), False),
+            sa_seals=_safe_bool(data.get("sa_seals"), False),
+            sa_max_per_turn=_safe_int(data.get("sa_max_per_turn"), 0),
+            sa_chance_pct=_safe_float(data.get("sa_chance_pct"), 0.0),
+            sa_cooldown=_safe_int(data.get("sa_cooldown"), 0),
             special_skills=list(data.get("special_skills") or []),
         )
 
@@ -619,6 +822,33 @@ def infer_difficulty_from_stage_id(stage_id: Any) -> int | None:
     return None
 
 
+def _infer_max_item_slots(event_name: str, stage_name: str) -> int | None:
+    text = f"{event_name} {stage_name}".lower()
+    if any(k in text for k in ("super battle road", "sbr")):
+        return 4
+    if any(
+        k in text
+        for k in (
+            "supreme magnificent battle",
+            "red zone",
+            "anniversary battle",
+            "spectacle",
+        )
+    ):
+        return 1
+    if any(
+        k in text
+        for k in (
+            "fighting legend",
+            "boss rush",
+            "infinite dragon ball history",
+            "idbh",
+        )
+    ):
+        return 2
+    return None
+
+
 @dataclass(slots=True)
 class BossStage:
     """Complete challenge stage telemetry with full BossPhase sequences."""
@@ -630,6 +860,8 @@ class BossStage:
     difficulty: int = 1
     phases: list[BossPhase] = field(default_factory=list)
     total_battles: int = 1
+    max_item_slots: int | None = None
+    allow_support_memory: bool = True
 
     @property
     def difficulty_name(self) -> str:
@@ -648,6 +880,8 @@ class BossStage:
             "difficulty": self.difficulty,
             "total_battles": self.total_battles,
             "is_multi_battle": self.is_multi_battle,
+            "max_item_slots": self.max_item_slots,
+            "allow_support_memory": self.allow_support_memory,
             "phases": [p.to_dict() for p in self.phases],
         }
 
@@ -657,6 +891,9 @@ class BossStage:
             return data
         if not data or not isinstance(data, dict):
             return cls(stage_id=0, event_id=0, stage_name="", event_name="")
+        raw_max_items = data.get("max_item_slots")
+        max_item_slots = _safe_int(raw_max_items, 0) if raw_max_items is not None else None
+        allow_support_memory = bool(data.get("allow_support_memory", True))
         return cls(
             stage_id=_safe_int(data.get("stage_id"), 0),
             event_id=_safe_int(data.get("event_id"), 0),
@@ -664,6 +901,8 @@ class BossStage:
             event_name=_safe_str(data.get("event_name"), ""),
             difficulty=_safe_int(data.get("difficulty"), 1),
             total_battles=_safe_int(data.get("total_battles"), 1) or 1,
+            max_item_slots=max_item_slots,
+            allow_support_memory=allow_support_memory,
             phases=[
                 BossPhase.from_dict(p)
                 for p in (data.get("phases") or [])
@@ -685,13 +924,23 @@ class BossStage:
         else:
             inferred = infer_difficulty_from_stage_id(stage_data.get("stage_id"))
             diff = inferred if inferred is not None else 1
+        stage_name = _safe_str(stage_data.get("stage_name"), "")
+        event_name = _safe_str(stage_data.get("event_name"), "")
+        raw_max_items = stage_data.get("max_item_slots")
+        if raw_max_items is not None:
+            max_item_slots: int | None = _safe_int(raw_max_items, 0)
+        else:
+            max_item_slots = _infer_max_item_slots(event_name, stage_name)
+        allow_support_memory = bool(stage_data.get("allow_support_memory", True))
         return cls(
             stage_id=_safe_int(stage_data.get("stage_id"), 0),
             event_id=_safe_int(stage_data.get("event_id"), 0),
-            stage_name=_safe_str(stage_data.get("stage_name"), ""),
-            event_name=_safe_str(stage_data.get("event_name"), ""),
+            stage_name=stage_name,
+            event_name=event_name,
             difficulty=diff,
             total_battles=total_battles,
+            max_item_slots=max_item_slots,
+            allow_support_memory=allow_support_memory,
             phases=phases,
         )
 
@@ -716,10 +965,12 @@ __all__ = [
     "DIFFICULTY_CODES",
     "DIFFICULTY_NAMES",
     "TYPE_NAMES",
+    "BossActionEntry",
     "BossEnemy",
     "BossMechanic",
     "BossPhase",
     "BossStage",
+    "BossSuperAttack",
     "ChallengeStageInfo",
     "infer_boss_categories_from_name",
     "infer_difficulty_from_stage_id",

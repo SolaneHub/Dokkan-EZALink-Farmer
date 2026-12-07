@@ -8,6 +8,15 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai._coerce import safe_int, safe_str
+from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
+    ParsedActiveSkill,
+    ParsedDomain,
+    ParsedStandby,
+    infer_form_kind_and_turn,
+    parse_active_skill_structured,
+    parse_domain_structured,
+    parse_standby_structured,
+)
 from dokkan_eza_link_farmer.ai.card_models import (
     CardForm,
     SATags,
@@ -184,13 +193,21 @@ def _parse_transformations(
     card_is_seza: bool,
     has_seza_data: bool,
     cached_detail_loader: Callable[[int], dict[str, Any] | None] | None,
+    *,
+    parsed_active: ParsedActiveSkill | None = None,
+    parsed_domain: ParsedDomain | None = None,
+    parsed_standby: ParsedStandby | None = None,
 ) -> list[CardForm]:
+    _ = (active_cond, active_eff)
+    base_name = str(data.get("name") or "")
     transformations: list[CardForm] = []
     trans_data = data.get("transformation_data")
     if isinstance(trans_data, list) and trans_data:
         for idx, trans in enumerate(trans_data, start=1):
             if not isinstance(trans, dict):
                 continue
+            fid = safe_int(trans.get("id"), 0)
+            fname = str(trans.get("name") or f"Transform_{idx}")
             raw_t_descs = trans.get("special_descriptions") or []
             t_sa_list = raw_t_descs if isinstance(raw_t_descs, (list, tuple)) else []
             t_sa_text = " | ".join(str(s) for s in t_sa_list if s)
@@ -198,11 +215,20 @@ def _parse_transformations(
             t_sa_tags = sa_tags_from_parsed(t_sa_parsed)
             t_pass_text = safe_str(trans.get("passive_skill_description"), "")
             t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass_text, t_sa_text))
+            _kind, inferred_turn = infer_form_kind_and_turn(
+                form_id=fid,
+                form_index=idx,
+                form_name=fname,
+                base_card_name=base_name,
+                active=parsed_active,
+                domain=parsed_domain,
+                standby=parsed_standby,
+            )
             transformations.append(
                 CardForm(
-                    form_id=safe_int(trans.get("id"), 0),
+                    form_id=fid,
                     form_index=idx,
-                    form_name=str(trans.get("name") or f"Transform_{idx}"),
+                    form_name=fname,
                     element=safe_int(trans.get("element"), base_element),
                     links=_extract_links(trans),
                     link_ids=_safe_int_list(trans.get("link_ids") or []),
@@ -210,7 +236,7 @@ def _parse_transformations(
                     super_attack_text=t_sa_text,
                     passive_tags=t_pass_tags,
                     sa_tags=t_sa_tags,
-                    min_turn=safe_int(trans.get("min_turn"), idx + 3),
+                    min_turn=safe_int(trans.get("min_turn"), inferred_turn),
                 )
             )
         return transformations
@@ -259,12 +285,15 @@ def _parse_transformations(
 
         t_sa_tags = sa_tags_from_parsed(parse_sa_tags_data(t_sa_text))
         t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass, t_sa_text))
-
-        min_t = idx + 4
-        if "exchange" in tname.lower() or "reversible" in active_eff.lower():
-            min_t = 4
-        elif "potara" in active_eff.lower() or "fusion" in active_eff.lower() or "5" in active_cond:
-            min_t = 5
+        _kind, min_t = infer_form_kind_and_turn(
+            form_id=tid,
+            form_index=idx + 1,
+            form_name=tname,
+            base_card_name=base_name,
+            active=parsed_active,
+            domain=parsed_domain,
+            standby=parsed_standby,
+        )
 
         transformations.append(
             CardForm(
@@ -362,6 +391,10 @@ def parse_card_from_dokkandb(
         if categories_catalog is not None
         else None
     )
+    parsed_active = parse_active_skill_structured(data)
+    parsed_domain = parse_domain_structured(data)
+    raw_tids = _safe_int_list(data.get("transformation_ids") or [])
+    parsed_standby = parse_standby_structured(data, raw_tids)
     transformations = _parse_transformations(
         data,
         element,
@@ -373,6 +406,9 @@ def parse_card_from_dokkandb(
         card_is_seza,
         has_seza_data,
         cached_detail_loader,
+        parsed_active=parsed_active,
+        parsed_domain=parsed_domain,
+        parsed_standby=parsed_standby,
     )
 
     eff_pot = snap_potential_percentage(
@@ -392,6 +428,7 @@ def parse_card_from_dokkandb(
         "category_ids": category_ids,
         "links": links,
         "link_ids": parsed_link_ids,
+        "defense": safe_int(data.get("def_max") or data.get("defense"), 0),
         "thumb_url": thumb_url,
         "has_eza": bool(card_is_eza),
         "is_eza": bool(card_is_eza),

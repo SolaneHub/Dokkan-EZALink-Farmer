@@ -5,6 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+
 from dokkan_eza_link_farmer.ai._coerce import (
     safe_bool as _safe_bool,
 )
@@ -192,7 +197,16 @@ class DefenseProfile:
     has_slot1_def_text_clause: bool = False
     has_slot1_guard_text: bool = False
     has_reversible_exchange: bool = False
+    exchange_unlock_turn: int | None = None
+    exchange_from_entry_turn: bool = False
+    exchange_unlock_categories: tuple[str, ...] = ()
+    exchange_unlock_min_enemies: int = 0
     team_conditional_buffs: tuple[TeamConditionalBuff, ...] = ()
+
+    @property
+    def permanent_dr_percent(self) -> int:
+        """Alias for ``permanent_dr`` matching ``PassiveTags.permanent_dr_percent``."""
+        return self.permanent_dr
 
     def to_legacy_dict(self) -> dict[str, Any]:
         """Materializes the legacy dictionary format expected by diagnostic callers."""
@@ -381,7 +395,7 @@ def build_defense_profile(
         or has_on_hit_guard
         or has_on_hit_dr
         or (has_on_hit_def and pre_hit_dr < 50 and not pre_hit_guard)
-        or (is_once_only_dr and pre_hit_dr < 50)
+        or (is_once_only_dr and pre_hit_dr < 50 and not pre_hit_guard)
     )
 
     is_orb_hungry = bool(has_orb_conditional_defense or (bt is not None and bt.is_orb_hungry))
@@ -475,8 +489,40 @@ def build_defense_profile(
         has_slot1_def_text_clause=snap.has_slot1_def_text_clause,
         has_slot1_guard_text=snap.has_slot1_guard_text,
         has_reversible_exchange=snap.has_reversible_exchange,
+        exchange_unlock_turn=snap.exchange_unlock_turn,
+        exchange_from_entry_turn=snap.exchange_from_entry_turn,
+        exchange_unlock_categories=snap.exchange_unlock_categories,
+        exchange_unlock_min_enemies=snap.exchange_unlock_min_enemies,
         team_conditional_buffs=team_buffs,
     )
+
+
+def resolve_exchange_unlock_turn(
+    card: DokkanCard,
+    prof: DefenseProfile,
+    selected_team: Sequence[DokkanCard] | None = None,
+    phase: Any = None,
+) -> int:
+    """Resolve the effective unlock turn for a Reversible Exchange unit."""
+    if prof.exchange_unlock_categories and selected_team:
+        req_cats = {c.lower() for c in prof.exchange_unlock_categories}
+        for ally in selected_team:
+            if ally.id == card.id:
+                continue
+            ally_cats = {c.lower() for c in (ally.categories or [])}
+            if req_cats & ally_cats:
+                return 1
+    if (
+        prof.exchange_unlock_min_enemies > 0
+        and phase is not None
+        and int(getattr(phase, "enemy_count", 1) or 1) >= prof.exchange_unlock_min_enemies
+    ):
+        return 1
+    if prof.exchange_unlock_turn is not None:
+        return prof.exchange_unlock_turn
+    if card.transformations:
+        return int(card.transformations[0].min_turn or 1)
+    return 1
 
 
 __all__ = [

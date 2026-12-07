@@ -406,6 +406,10 @@ class ParsedPassiveSnapshot:
     has_slot1_def_text_clause: bool = False
     has_slot1_guard_text: bool = False
     has_reversible_exchange: bool = False
+    exchange_unlock_turn: int | None = None
+    exchange_from_entry_turn: bool = False
+    exchange_unlock_categories: tuple[str, ...] = ()
+    exchange_unlock_min_enemies: int = 0
     team_conditional_buffs: tuple[ParsedTeamBuff, ...] = ()
 
 

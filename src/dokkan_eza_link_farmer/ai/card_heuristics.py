@@ -40,7 +40,13 @@ def get_tactical_form_timeline(card: Any) -> list[dict[str, str]]:
         cond_lower = (card.active_skill_condition or "").lower()
 
         if "switch" in name_lower or "switch" in eff_lower:
-            event_type, timing = "Scambio Reversibile (Switch)", "Turno 1+ (Ogni Turno)"
+            prof_rev = get_defense_profile(card)
+            t_str = (
+                f"Turno {prof_rev.exchange_unlock_turn}+"
+                if prof_rev.exchange_unlock_turn
+                else "Turno 1+ (Ogni Turno)"
+            )
+            event_type, timing = "Scambio Reversibile (Switch)", t_str
         elif "exchange" in name_lower or "exchange" in eff_lower:
             event_type = "Scambio (Exchange)"
             timing = (
@@ -227,7 +233,9 @@ def _survives_phase_requirements(
         (bool(team_def.get("guard")) and p_dr >= 30) or p_dr >= 75
     )
     has_unshielded_hit_gate = not team_shield_active and (
-        prof.is_once_only_dr or prof.has_on_hit_guard or prof.has_on_hit_dr
+        (prof.is_once_only_dr and not (p_guard and prof.permanent_dr >= 30))
+        or prof.has_on_hit_guard
+        or prof.has_on_hit_dr
     )
     has_on_hit_fragility = (
         not team_shield_active and prof.has_on_hit_defense and not (slot1_exclusive and p_dr >= 30)
@@ -240,7 +248,15 @@ def _survives_phase_requirements(
             return True
         if not p_guard or has_unshielded_hit_gate or has_on_hit_fragility:
             return False
-        return bool(p_dr >= 30 or p_dodge >= 50 or prof.has_revive)
+        return bool(
+            p_dr >= 30
+            or p_dodge >= 50
+            or (
+                prof.has_revive
+                and prof.guard_turns_limit is None
+                and not prof.has_domain_only_guard
+            )
+        )
 
     if p_dr >= 60 or p_dodge >= 70:
         return True
@@ -300,7 +316,12 @@ def is_slot1_viable(
     if (
         prof.pre_hit_guard
         or (prof.is_guard_unconditional and prof.has_guard)
-        or (prof.has_guard and not prof.has_domain_only_guard and prof.has_revive)
+        or (
+            prof.has_guard
+            and not prof.has_domain_only_guard
+            and prof.guard_turns_limit is None
+            and prof.has_revive
+        )
         or (team_bypass and bool(team_def.get("guard")))
     ) or (
         not (getattr(card, "passive_skill", "") or "")

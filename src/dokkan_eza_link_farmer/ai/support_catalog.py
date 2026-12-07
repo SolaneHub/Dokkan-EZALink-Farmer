@@ -181,14 +181,25 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
 
 def get_recommended_support_items(
     boss_stage: Any | None = None,
-    max_items: int = 4,
+    max_items: int | None = None,
     language: str | None = None,
+    *,
+    no_items: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Returns the top recommended support items ranked strictly from strongest to weakest.
     Maximum items allowed: 4.
     """
-    _ = boss_stage
+    if no_items:
+        return []
+    if max_items is not None:
+        limit = max_items
+    elif boss_stage is not None and getattr(boss_stage, "max_item_slots", None) is not None:
+        limit = int(boss_stage.max_item_slots)
+    else:
+        limit = 4
+    if limit <= 0:
+        return []
     lang = language or "en"
     if lang == "it":
         return [
@@ -201,7 +212,7 @@ def get_recommended_support_items(
                 "tactical_timing": it["tactical_timing"],
                 "usage": it["tactical_timing"],
             }
-            for it in TIER_1_SUPPORT_ITEMS[:max_items]
+            for it in TIER_1_SUPPORT_ITEMS[:limit]
         ]
 
     # English descriptions
@@ -229,7 +240,7 @@ def get_recommended_support_items(
     }
 
     result = []
-    for it in TIER_1_SUPPORT_ITEMS[:max_items]:
+    for it in TIER_1_SUPPORT_ITEMS[:limit]:
         item_id = it.get("id")
         eff, timing = (en_desc.get(item_id) if isinstance(item_id, int) else None) or (
             it["effect"],
@@ -253,12 +264,13 @@ def get_recommended_support_memory(
     team_cards: list[DokkanCard],
     boss_stage: Any | None = None,
     language: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     """
     Recommends the best Support Memory prioritizing those that last for the entire battle duration
     ("in battle" / "rest of battle") matching the dominant categories of the synthesized team.
     """
-    _ = boss_stage
+    if boss_stage is not None and getattr(boss_stage, "allow_support_memory", True) is False:
+        return None
     lang = language or "en"
     if not team_cards:
         universal = CURATED_PERMANENT_MEMORIES[-1]
