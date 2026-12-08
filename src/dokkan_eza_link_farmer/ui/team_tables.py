@@ -1,15 +1,20 @@
-"""Pure text and Markdown formatting utilities for teams, rotations, and stage intelligence."""
+"""Plain-text and Markdown formatting utilities for teams, rotations, and stage intelligence."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
 from dokkan_eza_link_farmer.ai.category_catalog import resolve_category_name
-from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
+from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_category_name(cid: int, card: DokkanCard, leader: DokkanCard) -> str:
@@ -41,8 +46,6 @@ def _has_stacking_def(c: DokkanCard) -> bool:
 def _build_rotation_role_map(
     team_cards: list[DokkanCard], boss_stage: Any, lang: str
 ) -> dict[int, str]:
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
-
     role_map: dict[int, str] = {}
     if len(team_cards) != 6:
         return role_map
@@ -86,9 +89,7 @@ def _build_rotation_role_map(
             else:
                 role_map[fl.id] = "Floater (Slot 3)"
     except (AttributeError, TypeError, ValueError) as exc:
-        import logging
-
-        logging.getLogger(__name__).debug("Role map computation failed: %s", exc)
+        logger.debug("Role map computation failed: %s", exc)
     return role_map
 
 
@@ -128,7 +129,7 @@ def _defense_tags_str(c: DokkanCard, team_cards: list[DokkanCard], boss_stage: A
     else:
         guard_lbl = "Guard" if has_guard else "No Guard"
 
-    team_def = calculate_team_conditional_defense(c, team_cards)
+    team_def = TeamBuilder.get_team_conditional_defense(c, team_cards)
     pt = c.base_form.passive_tags if (c.base_form and c.base_form.passive_tags) else None
     base_dr = max(c.damage_reduction_percent, pt.dr_base_percent if pt else 0)
     dr_pct = max(base_dr, team_def.get("dr", base_dr))
@@ -354,32 +355,6 @@ def format_stage_tactical_briefing(boss_stage: Any, language: str = "it") -> str
     return "\n".join(lines)
 
 
-def format_card_for_strategy(card: DokkanCard) -> str:
-    """Formats card name and key kit mechanics for tactical strategy analysis."""
-    tags: list[str] = []
-    if card.has_guard:
-        tags.append("Guardia garantita")
-    dr_pct = getattr(card, "damage_reduction_percent", 0)
-    if dr_pct > 0:
-        tags.append(f"Riduzione danno {dr_pct}%")
-    elif getattr(card, "has_damage_reduction", False):
-        tags.append("Riduzione danno")
-    for attr, label in (
-        ("has_stacking_def", "Stacking DEF"),
-        ("has_target_taunt", "Taunt/Bersaglio"),
-        ("has_dodge", "Schivata"),
-        ("has_active_skill", "Active Skill"),
-        ("has_standby", "Standby"),
-        ("has_revive", "Revive"),
-        ("has_support", "Supporto alleati"),
-        ("has_orb_changing", "Cambia-orbi"),
-    ):
-        if getattr(card, attr, False):
-            tags.append(label)
-    kit_desc = f" [Kit: {', '.join(tags)}]" if tags else ""
-    return f"{card.full_name}{kit_desc}"
-
-
 def generate_deterministic_tactical_guide(
     rot_a: Any,
     rot_b: Any,
@@ -390,8 +365,6 @@ def generate_deterministic_tactical_guide(
     language: str = "it",
 ) -> str:
     """Generates the clean algorithmic tactical guide adhering to standard rotation structure."""
-    from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
-
     is_it = language == "it"
 
     def _nb(c: DokkanCard) -> str:
@@ -639,10 +612,72 @@ def generate_deterministic_tactical_guide(
     )
 
 
+def render_stage_summary_table(phases: list[Any]) -> Any:
+    """Builds a compact Rich Table summarizing boss phases, HP, ATK/SA, actions, and gimmicks."""
+    from rich import box
+    from rich.table import Table
+
+    from dokkan_eza_link_farmer.ui.formatters import format_damage_short
+
+    t_stage = Table(box=box.SIMPLE, expand=False, padding=(0, 1), header_style="bold dim")
+    t_stage.add_column("Phase", style="bold cyan", no_wrap=True)
+    t_stage.add_column("Boss", no_wrap=False)
+    t_stage.add_column("HP", justify="right", style="green", no_wrap=True)
+    t_stage.add_column("ATK / SA", justify="right", style="yellow", no_wrap=True)
+    t_stage.add_column("Act", justify="right", no_wrap=True)
+    t_stage.add_column("Gimmicks", no_wrap=False)
+    for p in phases:
+        p_idx = getattr(p, "phase_index", 1)
+        bosses = getattr(p, "bosses", None) or []
+        b_name = getattr(bosses[0], "name", f"Phase {p_idx}") if bosses else f"Phase {p_idx}"
+        hp_val = getattr(p, "hp", 0) or (getattr(bosses[0], "hp", 0) if bosses else 0)
+        hp_str = f"{hp_val / 1_000_000:.0f}M" if hp_val >= 1_000_000 else "-"
+        atk_val = int(getattr(p, "atk", 0) or 0)
+        sa_val = int(getattr(p, "estimated_sa_damage", 0) or 0)
+        peak_sa_val = int(getattr(p, "peak_sa_damage", 0) or 0)
+        sa_display = (
+            f"{format_damage_short(sa_val)}→{format_damage_short(peak_sa_val)}"
+            if peak_sa_val > sa_val > 0
+            else format_damage_short(peak_sa_val or sa_val)
+        )
+        act_val = getattr(p, "actions_per_turn", 0) or "-"
+        gims: list[str] = []
+        if getattr(p, "sa_guaranteed_slot0", False):
+            gims.append("[bold red]Slot 0 SA[/bold red]")
+        if getattr(p, "locks_slots", False):
+            gims.append("[bold red]Locks Slot[/bold red]")
+        if getattr(p, "cancels_dodge", False):
+            gims.append("[bold yellow]Cancels Dodge[/bold yellow]")
+        if getattr(p, "has_aoe", False):
+            gims.append("[bold red]AoE[/bold red]")
+        if getattr(p, "sa_seals", False):
+            gims.append("[yellow]Seals SA[/yellow]")
+        dmg_neg = int(getattr(p, "damage_negation_threshold", 0) or 0)
+        if dmg_neg >= 1_000_000:
+            gims.append(f"[yellow]Null <{dmg_neg // 1_000_000}M[/yellow]")
+        fixed_dmg = int(getattr(p, "fixed_turn_damage", 0) or 0)
+        if fixed_dmg > 0:
+            gims.append(f"[dim]{fixed_dmg // 1000}k/t[/dim]")
+        boss_dr = int(getattr(p, "damage_reduction_pct", 0) or 0)
+        if boss_dr > 0:
+            gims.append(f"[dim]DR {boss_dr}%[/dim]")
+        if getattr(p, "immune_stun", False) and getattr(p, "immune_seal", False):
+            gims.append("[dim]Immune All[/dim]")
+        t_stage.add_row(
+            f"F{p_idx}",
+            b_name,
+            hp_str,
+            f"{atk_val // 1000}k / {sa_display}",
+            str(act_val),
+            ", ".join(gims) if gims else "-",
+        )
+    return t_stage
+
+
 __all__ = [
     "_resolve_category_name",
-    "format_card_for_strategy",
     "format_stage_tactical_briefing",
     "format_team_summary_table",
     "generate_deterministic_tactical_guide",
+    "render_stage_summary_table",
 ]

@@ -130,7 +130,7 @@ def render_team_summary_table_rich(
             rot_a_obj, rot_b_obj, fl_list = optimize_rotations_for_team(
                 combat_team, boss_stage=boss_stage
             )
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             rot_a_obj = rot_b_obj = fl_list = None
 
     if rot_a_obj is not None and rot_b_obj is not None and fl_list is not None:
@@ -153,7 +153,7 @@ def render_team_summary_table_rich(
                     lbl_f = f"Floater #{f_idx}"
                     rot_role_by_obj[id(fl)] = lbl_f
                     rot_role_by_key[_slot_key(fl, bool(fl is friend_leader))] = lbl_f
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             pass
 
     slots_entries: list[tuple[Any, bool]] = [(c, False) for c in team_cards]
@@ -203,7 +203,7 @@ def render_team_summary_table_rich(
         if not base_role:
             try:
                 is_s1_tmp = solver.is_slot1_viable(c, boss_stage=boss_stage)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, KeyError):
                 is_s1_tmp = False
             base_role = "Slot 1 Tank" if is_s1_tmp else f"Slot #{idx}"
 
@@ -226,11 +226,11 @@ def render_team_summary_table_rich(
         if can_check_cov and lead is not None:
             try:
                 ev = solver.evaluate_card(c, lead, boss_stage=boss_stage, selected_team=team_cards)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, KeyError):
                 ev = None
         try:
             s1_viable = solver.is_slot1_viable(c, boss_stage=boss_stage)
-        except Exception:
+        except (AttributeError, TypeError, ValueError, KeyError):
             s1_viable = is_slot1_viable(c, boss_stage=boss_stage)
 
         if ev is not None:
@@ -273,9 +273,194 @@ def render_team_summary_table_rich(
     return t
 
 
+def format_damage_short(val: float | None) -> str:
+    """Formats a damage or stat value concisely (~1.25M or ~450k)."""
+    if not val or val <= 0:
+        return "-"
+    if val >= 1_000_000:
+        return f"~{val / 1_000_000:.2f}M"
+    return f"~{int(val) // 1000}k"
+
+
+def format_short_type(card: Any) -> Text:
+    """Formats card typing as compact styled Text (e.g. S.STR, E.AGL)."""
+    ename = str(getattr(card, "element_name", "") or "")
+    parts = ename.split()
+    if len(parts) == 2:
+        prefix = "S." if parts[0].lower() == "super" else "E."
+        short = f"{prefix}{parts[1].upper()}"
+    else:
+        short = ename or "-"
+    col = element_color(int(getattr(card, "element", 0) or 0))
+    return Text(short, style=col)
+
+
+def format_clickable_card_id(card: Any) -> str:
+    """Formats a card ID as a Rich clickable dokkaninfo link."""
+    cid = int(getattr(card, "id", 0) or 0)
+    if cid <= 0:
+        return "-"
+    return f"[link=https://dokkaninfo.com/cards/{cid}]{cid}[/link]"
+
+
+def format_card_meta_line(card: Any) -> str:
+    """Formats rarity, cost, EZA/SEZA status, and subname into a metadata line."""
+    parts: list[str] = []
+    rarity = getattr(card, "rarity", None)
+    if rarity == 5:
+        parts.append("LR")
+    elif rarity == 4:
+        parts.append("UR")
+    elif rarity == 3:
+        parts.append("SSR")
+    cost = getattr(card, "cost", None)
+    if isinstance(cost, int) and cost > 0:
+        parts.append(f"Cost {cost}")
+    if getattr(card, "is_seza", False):
+        parts.append("SEZA")
+    elif getattr(card, "is_eza", False) or getattr(card, "has_eza", False):
+        parts.append("EZA")
+    sub = str(getattr(card, "subname", "") or getattr(card, "title", "") or "").strip()
+    if sub:
+        parts.append(sub)
+    return " · ".join(parts)
+
+
+def format_unit_cell(
+    card: Any,
+    leader: Any | None = None,
+    friend: Any | None = None,
+    is_friend_slot: bool = False,
+) -> Text:
+    """Formats a card's name, Lead/Friend badge, and dim metadata line for Rich tables."""
+    if card is None:
+        return Text("None")
+    name = str(getattr(card, "name", "Unknown") or "Unknown").replace("\n", " ").strip()
+    col = element_color(int(getattr(card, "element", 0) or 0))
+    line1 = Text(name, style=f"bold {col}")
+    if (
+        is_friend_slot
+        or getattr(card, "is_friend_leader", False)
+        or (friend is not None and card is friend)
+    ):
+        line1.append(" [Friend]", style="bold cyan")
+    elif (leader is not None and card is leader) or (
+        leader is not None
+        and getattr(card, "id", None) is not None
+        and getattr(card, "id", None) == getattr(leader, "id", None)
+    ):
+        line1.append(" [Lead]", style="bold green")
+    meta = format_card_meta_line(card)
+    if meta:
+        return Text.assemble(line1, "\n", Text(meta, style="dim"))
+    return line1
+
+
+def format_kit_badges(card: Any, all_team: list[Any]) -> str:
+    """Formats up to 3 concise defensive/utility kit badges for a card."""
+    from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+
+    if card is None:
+        return "-"
+    tags: list[str] = []
+    base_pt = (
+        getattr(card.base_form, "passive_tags", None)
+        if hasattr(card, "base_form") and card.base_form is not None
+        else None
+    )
+    if getattr(card, "has_guard", False):
+        if base_pt is not None and (
+            getattr(base_pt, "has_domain_only_guard", False)
+            or (
+                not getattr(base_pt, "is_guard_unconditional", True)
+                and not getattr(base_pt, "has_guard", False)
+            )
+        ):
+            tags.append("Guard (Cond.)")
+        else:
+            tags.append("Guard")
+    cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
+    struct_prof = None
+    if cid > 0:
+        try:
+            from dokkan_eza_link_farmer.ai.stats_engine import compute_defense_profile
+
+            cand_prof = compute_defense_profile(cid, lead_pct=200.0, cache_only=True)
+            if cand_prof.base_def_55 > 0:
+                struct_prof = cand_prof
+        except Exception:
+            struct_prof = None
+
+    if struct_prof is not None:
+        pre_c = min(100, round(struct_prof.pre_hit_dr))
+        post_c = min(100, round(struct_prof.post_attack_dr))
+        if struct_prof.pre_hit_guard:
+            tags.append("Guard")
+        elif struct_prof.post_attack_guard:
+            if pre_c > post_c:
+                tags = [t_item for t_item in tags if t_item != "Guard"]
+                tags.append("Guard (post-hit)")
+            else:
+                tags.append("Guard")
+        if post_c > pre_c:
+            tags.append(
+                f"DR {pre_c}% ({post_c}% post-SA)" if pre_c > 0 else f"DR up to {post_c}% post-SA"
+            )
+        elif pre_c > post_c:
+            dr_tag = "1st-hit" if TeamBuilder.is_before_receiving_dr(card) else "pre-attack"
+            tags.append(
+                f"DR {post_c}% ({pre_c}% {dr_tag})" if post_c > 0 else f"DR {pre_c}% {dr_tag}"
+            )
+        elif pre_c > 0:
+            tags.append(f"DR {pre_c}%")
+        if getattr(card, "has_stacking_def", False):
+            tags.append("Stack")
+        if struct_prof.dodge_chance > 0:
+            tags.append("Dodge")
+        if getattr(card, "has_orb_changing", False):
+            tags.append("Orbs")
+        if getattr(card, "has_support", False):
+            tags.append("Support")
+        return " · ".join(list(dict.fromkeys(tags))[:3]) if tags else "Attacker"
+
+    team_def = TeamBuilder.get_team_conditional_defense(card, all_team) if all_team else {}
+    base_dr = int(getattr(card, "damage_reduction_percent", 0) or 0)
+    team_dr = int(team_def.get("dr", base_dr) or 0)
+    max_dr = int(getattr(card, "max_damage_reduction_percent", 0) or 0)
+    def_prof = getattr(card, "defense_profile", None)
+    post_dr = int(getattr(def_prof, "post_attack_dr_percent", 0) or 0) if def_prof else 0
+    if post_dr > team_dr:
+        pre_c, post_c = min(100, team_dr), min(100, post_dr)
+        tags.append(
+            f"DR {pre_c}% ({post_c}% post-SA)" if pre_c > 0 else f"DR up to {post_c}% post-SA"
+        )
+    elif team_dr > 0:
+        tc, mc = min(100, team_dr), min(100, max_dr)
+        tags.append(f"DR {tc}-{mc}%" if mc > tc else f"DR {tc}%")
+    elif max_dr > 0:
+        tags.append(f"DR up to {min(100, max_dr)}%")
+    elif getattr(card, "has_damage_reduction", False):
+        tags.append("DR")
+    if getattr(card, "has_stacking_def", False):
+        tags.append("Stack")
+    if getattr(card, "has_dodge", False):
+        tags.append("Dodge")
+    if getattr(card, "has_orb_changing", False):
+        tags.append("Orbs")
+    if getattr(card, "has_support", False):
+        tags.append("Support")
+    return " · ".join(list(dict.fromkeys(tags))[:3]) if tags else "Attacker"
+
+
 __all__ = [
     "dokkan_colored_name",
     "element_color",
+    "format_card_meta_line",
+    "format_clickable_card_id",
+    "format_damage_short",
+    "format_kit_badges",
+    "format_short_type",
+    "format_unit_cell",
     "render_team_summary_table_rich",
     "rich_formatted_name",
 ]

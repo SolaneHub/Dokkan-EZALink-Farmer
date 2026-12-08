@@ -8,10 +8,15 @@ from rich.table import Table
 from rich.text import Text
 
 from dokkan_eza_link_farmer.ai.boss_models import DIFFICULTY_NAMES
-from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.core.i18n import get_language, t
 from dokkan_eza_link_farmer.ui.formatters import (
     element_color,
+    format_clickable_card_id,
+    format_damage_short,
+    format_kit_badges,
+    format_short_type,
+    format_unit_cell,
     rich_formatted_name,
 )
 
@@ -370,10 +375,6 @@ def render_team_presentation(
 
     from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
     from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-    from dokkan_eza_link_farmer.ai.passive_parser import (
-        get_defense_profile,
-        parse_defense_mechanics,
-    )
     from dokkan_eza_link_farmer.ai.solver_scoring import (
         calculate_damage_taken,
         estimate_sot_defense,
@@ -392,175 +393,6 @@ def render_team_presentation(
     eff_friend = friend if friend is not None else leader
     roster_7 = [*all_team, eff_friend] if eff_friend is not None else all_team
 
-    def _fmt_m(val: float | None) -> str:
-        if not val or val <= 0:
-            return "-"
-        if val >= 1_000_000:
-            return f"~{val / 1_000_000:.2f}M"
-        return f"~{int(val) // 1000}k"
-
-    def _short_type(card: Any) -> Text:
-        ename = str(getattr(card, "element_name", "") or "")
-        parts = ename.split()
-        if len(parts) == 2:
-            prefix = "S." if parts[0].lower() == "super" else "E."
-            short = f"{prefix}{parts[1].upper()}"
-        else:
-            short = ename or "-"
-        col = element_color(int(getattr(card, "element", 0) or 0))
-        return Text(short, style=col)
-
-    def _clickable_id(card: Any) -> str:
-        cid = int(getattr(card, "id", 0) or 0)
-        if cid <= 0:
-            return "-"
-        return f"[link=https://dokkaninfo.com/cards/{cid}]{cid}[/link]"
-
-    def _format_card_meta_line(card: Any) -> str:
-        parts: list[str] = []
-        rarity = getattr(card, "rarity", None)
-        if rarity == 5:
-            parts.append("LR")
-        elif rarity == 4:
-            parts.append("UR")
-        elif rarity == 3:
-            parts.append("SSR")
-        cost = getattr(card, "cost", None)
-        if isinstance(cost, int) and cost > 0:
-            parts.append(f"Cost {cost}")
-        if getattr(card, "is_seza", False):
-            parts.append("SEZA")
-        elif getattr(card, "is_eza", False) or getattr(card, "has_eza", False):
-            parts.append("EZA")
-        sub = str(getattr(card, "subname", "") or getattr(card, "title", "") or "").strip()
-        if sub:
-            parts.append(sub)
-        return " · ".join(parts)
-
-    def _unit_cell(card: Any, is_friend_slot: bool = False) -> Text:
-        if card is None:
-            return Text("None")
-        name = str(getattr(card, "name", "Unknown") or "Unknown").replace("\n", " ").strip()
-        col = element_color(int(getattr(card, "element", 0) or 0))
-        line1 = Text(name, style=f"bold {col}")
-        if (
-            is_friend_slot
-            or getattr(card, "is_friend_leader", False)
-            or (friend is not None and card is friend)
-        ):
-            line1.append(" [Friend]", style="bold cyan")
-        elif (leader is not None and card is leader) or (
-            leader is not None
-            and getattr(card, "id", None) is not None
-            and getattr(card, "id", None) == getattr(leader, "id", None)
-        ):
-            line1.append(" [Lead]", style="bold green")
-        meta = _format_card_meta_line(card)
-        if meta:
-            return Text.assemble(line1, "\n", Text(meta, style="dim"))
-        return line1
-
-    def _kit_badges(card: Any) -> str:
-        if card is None:
-            return "-"
-        tags: list[str] = []
-        base_pt = (
-            getattr(card.base_form, "passive_tags", None)
-            if hasattr(card, "base_form") and card.base_form is not None
-            else None
-        )
-        if getattr(card, "has_guard", False):
-            if base_pt is not None and (
-                getattr(base_pt, "has_domain_only_guard", False)
-                or (
-                    not getattr(base_pt, "is_guard_unconditional", True)
-                    and not getattr(base_pt, "has_guard", False)
-                )
-            ):
-                tags.append("Guard (Cond.)")
-            else:
-                tags.append("Guard")
-        cid = int(getattr(card, "card_id", getattr(card, "id", 0)) or 0)
-        struct_prof = None
-        if cid > 0:
-            try:
-                from dokkan_eza_link_farmer.ai.stats_engine import compute_defense_profile
-
-                cand_prof = compute_defense_profile(cid, lead_pct=200.0, cache_only=True)
-                if cand_prof.base_def_55 > 0:
-                    struct_prof = cand_prof
-            except Exception:
-                struct_prof = None
-
-        if struct_prof is not None:
-            pre_c = min(100, round(struct_prof.pre_hit_dr))
-            post_c = min(100, round(struct_prof.post_attack_dr))
-            if struct_prof.pre_hit_guard:
-                tags.append("Guard")
-            elif struct_prof.post_attack_guard:
-                if pre_c > post_c:
-                    tags = [t_item for t_item in tags if t_item != "Guard"]
-                    tags.append("Guard (post-hit)")
-                else:
-                    tags.append("Guard")
-            if post_c > pre_c:
-                tags.append(
-                    f"DR {pre_c}% ({post_c}% post-SA)"
-                    if pre_c > 0
-                    else f"DR up to {post_c}% post-SA"
-                )
-            elif pre_c > post_c:
-                from dokkan_eza_link_farmer.ai.passive_text_rules import BEFORE_RECEIVING_PATTERNS
-
-                p_low = (getattr(card, "passive_skill", "") or "").lower()
-                dr_tag = (
-                    "1st-hit"
-                    if any(p in p_low for p in BEFORE_RECEIVING_PATTERNS)
-                    else "pre-attack"
-                )
-                tags.append(
-                    f"DR {post_c}% ({pre_c}% {dr_tag})" if post_c > 0 else f"DR {pre_c}% {dr_tag}"
-                )
-            elif pre_c > 0:
-                tags.append(f"DR {pre_c}%")
-            if getattr(card, "has_stacking_def", False):
-                tags.append("Stack")
-            if struct_prof.dodge_chance > 0:
-                tags.append("Dodge")
-            if getattr(card, "has_orb_changing", False):
-                tags.append("Orbs")
-            if getattr(card, "has_support", False):
-                tags.append("Support")
-            return " · ".join(list(dict.fromkeys(tags))[:3]) if tags else "Attacker"
-
-        team_def = calculate_team_conditional_defense(card, all_team) if all_team else {}
-        base_dr = int(getattr(card, "damage_reduction_percent", 0) or 0)
-        team_dr = int(team_def.get("dr", base_dr) or 0)
-        max_dr = int(getattr(card, "max_damage_reduction_percent", 0) or 0)
-        def_prof = getattr(card, "defense_profile", None)
-        post_dr = int(getattr(def_prof, "post_attack_dr_percent", 0) or 0) if def_prof else 0
-        if post_dr > team_dr:
-            pre_c, post_c = min(100, team_dr), min(100, post_dr)
-            tags.append(
-                f"DR {pre_c}% ({post_c}% post-SA)" if pre_c > 0 else f"DR up to {post_c}% post-SA"
-            )
-        elif team_dr > 0:
-            tc, mc = min(100, team_dr), min(100, max_dr)
-            tags.append(f"DR {tc}-{mc}%" if mc > tc else f"DR {tc}%")
-        elif max_dr > 0:
-            tags.append(f"DR up to {min(100, max_dr)}%")
-        elif getattr(card, "has_damage_reduction", False):
-            tags.append("DR")
-        if getattr(card, "has_stacking_def", False):
-            tags.append("Stack")
-        if getattr(card, "has_dodge", False):
-            tags.append("Dodge")
-        if getattr(card, "has_orb_changing", False):
-            tags.append("Orbs")
-        if getattr(card, "has_support", False):
-            tags.append("Support")
-        return " · ".join(list(dict.fromkeys(tags))[:3]) if tags else "Attacker"
-
     # 1. STAGE
     if stage_obj is not None:
         max_sa = max(
@@ -575,67 +407,15 @@ def render_team_presentation(
         st_id = getattr(stage_obj, "stage_id", "")
         c.print(
             f"\n[bold]{ev_name} — {st_name}[/bold] "
-            f"[dim]({st_id} · {len(phases)} Phases · Worst SA {_fmt_m(max_sa)})[/dim]"
+            f"[dim]({st_id} · {len(phases)} Phases · Worst SA {format_damage_short(max_sa)})[/dim]"
         )
         if getattr(rec, "mission_summary", None):
             c.print(f"[green]Mission:[/green] {rec.mission_summary}")
         if phases:
+            from dokkan_eza_link_farmer.ui.team_tables import render_stage_summary_table
+
             c.print("\n[bold cyan]STAGE[/bold cyan]")
-            t_stage = Table(box=box.SIMPLE, expand=False, padding=(0, 1), header_style="bold dim")
-            t_stage.add_column("Phase", style="bold cyan", no_wrap=True)
-            t_stage.add_column("Boss", no_wrap=False)
-            t_stage.add_column("HP", justify="right", style="green", no_wrap=True)
-            t_stage.add_column("ATK / SA", justify="right", style="yellow", no_wrap=True)
-            t_stage.add_column("Act", justify="right", no_wrap=True)
-            t_stage.add_column("Gimmicks", no_wrap=False)
-            for p in phases:
-                p_idx = getattr(p, "phase_index", 1)
-                bosses = getattr(p, "bosses", None) or []
-                b_name = (
-                    getattr(bosses[0], "name", f"Phase {p_idx}") if bosses else f"Phase {p_idx}"
-                )
-                hp_val = getattr(p, "hp", 0) or (getattr(bosses[0], "hp", 0) if bosses else 0)
-                hp_str = f"{hp_val / 1_000_000:.0f}M" if hp_val >= 1_000_000 else "-"
-                atk_val = int(getattr(p, "atk", 0) or 0)
-                sa_val = int(getattr(p, "estimated_sa_damage", 0) or 0)
-                peak_sa_val = int(getattr(p, "peak_sa_damage", 0) or 0)
-                sa_display = (
-                    f"{_fmt_m(sa_val)}→{_fmt_m(peak_sa_val)}"
-                    if peak_sa_val > sa_val > 0
-                    else _fmt_m(peak_sa_val or sa_val)
-                )
-                act_val = getattr(p, "actions_per_turn", 0) or "-"
-                gims: list[str] = []
-                if getattr(p, "sa_guaranteed_slot0", False):
-                    gims.append("[bold red]Slot 0 SA[/bold red]")
-                if getattr(p, "locks_slots", False):
-                    gims.append("[bold red]Locks Slot[/bold red]")
-                if getattr(p, "cancels_dodge", False):
-                    gims.append("[bold yellow]Cancels Dodge[/bold yellow]")
-                if getattr(p, "has_aoe", False):
-                    gims.append("[bold red]AoE[/bold red]")
-                if getattr(p, "sa_seals", False):
-                    gims.append("[yellow]Seals SA[/yellow]")
-                dmg_neg = int(getattr(p, "damage_negation_threshold", 0) or 0)
-                if dmg_neg >= 1_000_000:
-                    gims.append(f"[yellow]Null <{dmg_neg // 1_000_000}M[/yellow]")
-                fixed_dmg = int(getattr(p, "fixed_turn_damage", 0) or 0)
-                if fixed_dmg > 0:
-                    gims.append(f"[dim]{fixed_dmg // 1000}k/t[/dim]")
-                boss_dr = int(getattr(p, "damage_reduction_pct", 0) or 0)
-                if boss_dr > 0:
-                    gims.append(f"[dim]DR {boss_dr}%[/dim]")
-                if getattr(p, "immune_stun", False) and getattr(p, "immune_seal", False):
-                    gims.append("[dim]Immune All[/dim]")
-                t_stage.add_row(
-                    f"F{p_idx}",
-                    b_name,
-                    hp_str,
-                    f"{atk_val // 1000}k / {sa_display}",
-                    str(act_val),
-                    ", ".join(gims) if gims else "-",
-                )
-            c.print(t_stage)
+            c.print(render_stage_summary_table(phases))
 
     # 2. TEAM & ROTATIONS
     c.print("\n[bold cyan]TEAM & ROTATIONS[/bold cyan]")
@@ -682,14 +462,14 @@ def render_team_presentation(
         )
         sc_str = f"{ev.score:.1f}" if ev is not None else "-"
         if ev is not None and ev.estimated_damage_taken is not None and ev.worst_phase_index:
-            pre_s = _fmt_m(ev.estimated_damage_taken)
+            pre_s = format_damage_short(ev.estimated_damage_taken)
             post_dmg = getattr(ev, "estimated_post_sa_damage", None)
             if (
                 post_dmg is not None
                 and ev.estimated_damage_taken > 0
                 and post_dmg < int(ev.estimated_damage_taken * 0.85)
             ):
-                sa_str = f"{pre_s}→{_fmt_m(post_dmg)} (F{ev.worst_phase_index})"
+                sa_str = f"{pre_s}→{format_damage_short(post_dmg)} (F{ev.worst_phase_index})"
             else:
                 sa_str = f"{pre_s} (F{ev.worst_phase_index})"
         else:
@@ -697,14 +477,14 @@ def render_team_presentation(
         s1_str = "[green]✓[/green]" if s1_ok else "[red]✗[/red]"
         t_team.add_row(
             slot_txt,
-            _clickable_id(card),
-            _unit_cell(card, is_friend_slot=is_friend_slot),
-            _short_type(card),
+            format_clickable_card_id(card),
+            format_unit_cell(card, leader=leader, friend=friend, is_friend_slot=is_friend_slot),
+            format_short_type(card),
             lead_str,
             sc_str,
             sa_str,
             s1_str,
-            _kit_badges(card),
+            format_kit_badges(card, all_team),
         )
 
     rot_a = getattr(rec, "rotation_a", None)
@@ -755,7 +535,7 @@ def render_team_presentation(
         side_a, side_b = [pt.strip() for pt in cname.split(" + ", 1)]
         from dokkan_eza_link_farmer.ai.defense_profile import resolve_exchange_unlock_turn
 
-        prof_rev = get_defense_profile(card_item)
+        prof_rev = TeamBuilder.get_card_defense_profile(card_item)
         unlock_turn = resolve_exchange_unlock_turn(card_item, prof_rev, roster_7)
         unlock_tag = (
             f"T{unlock_turn}+ · Team"
@@ -766,7 +546,7 @@ def render_team_presentation(
         if transforms and phases:
             target_phase = phases[-1] if len(phases) > 1 else phases[0]
             p_sa = int(getattr(target_phase, "estimated_sa_damage", 0) or 2_500_000)
-            prof_a = get_defense_profile(card_item)
+            prof_a = TeamBuilder.get_card_defense_profile(card_item)
             sa_guard = bool(prof_a.pre_hit_guard or prof_a.is_guard_unconditional)
             sa_dr = int(prof_a.pre_hit_dr or 0)
             sa_def = estimate_sot_defense(card_item, lead_pct=lead_pct, prof=prof_a)
@@ -796,7 +576,7 @@ def render_team_presentation(
                     potential_percent=int(getattr(card_item, "potential_percent", 0) or 0),
                     passive_skill=pb_text,
                 )
-                mb = parse_defense_mechanics(cb)
+                mb = TeamBuilder.get_card_defense_mechanics(cb)
                 sb_guard = bool(
                     mb.get("pre_hit_guard")
                     or mb.get("is_guard_unconditional")
@@ -833,14 +613,14 @@ def render_team_presentation(
                 notes.append(
                     (
                         "Switch",
-                        f"{side_a} + {side_b} ({unlock_tag}): Start {side_a} → Switch to {side_b} in F{switch_pi} [SA {_fmt_m(side_a_sa)} → {_fmt_m(side_b_sa)}]",
+                        f"{side_a} + {side_b} ({unlock_tag}): Start {side_a} → Switch to {side_b} in F{switch_pi} [SA {format_damage_short(side_a_sa)} → {format_damage_short(side_b_sa)}]",
                     )
                 )
             else:
                 notes.append(
                     (
                         "Switch",
-                        f"{side_a} + {side_b} ({unlock_tag}): Keep {side_a} [SA {_fmt_m(side_a_sa)} vs {_fmt_m(side_b_sa)} on {side_b}]",
+                        f"{side_a} + {side_b} ({unlock_tag}): Keep {side_a} [SA {format_damage_short(side_a_sa)} vs {format_damage_short(side_b_sa)} on {side_b}]",
                     )
                 )
         elif any(bool(getattr(p, "cancels_dodge", False)) for p in phases[1:]) and getattr(
@@ -871,7 +651,7 @@ def render_team_presentation(
             or getattr(c_item, "active_skill_effect", None) is not None
             or getattr(c_item, "defense_profile", None) is not None
         )
-        and get_defense_profile(c_item).has_domain
+        and TeamBuilder.get_card_defense_profile(c_item).has_domain
     ]
     if len(domain_units) >= 2:
         notes.append(
@@ -944,9 +724,9 @@ def render_team_presentation(
             hl_s = " · ".join(str(x).split("(")[0].strip() for x in hl) if hl else "-"
             t_bench.add_row(
                 str(idx),
-                _clickable_id(cc),
-                _unit_cell(cc),
-                _short_type(cc),
+                format_clickable_card_id(cc),
+                format_unit_cell(cc, leader=leader, friend=friend),
+                format_short_type(cc),
                 sc_s,
                 hl_s,
             )
