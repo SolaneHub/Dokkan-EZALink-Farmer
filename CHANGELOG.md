@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.5.0] - 2026-12-08
+
+### Architecture, Zero God-Modules & Strict AI Typing
+- **Final God-Module Decomposition (`ai.rotation_optimizer`, `ai.endgame.retry_policy`, `automation.tasks.link_team_swap`, `integrations.dokkandb_catalog_fetch`, `ui.team_tables`, `ARCHITECTURE.md`)**: extracted rotation optimization from `ai.synergy`, retry policy from `ai.endgame.runner`, team swapping from `automation.tasks.link_level_farm`, catalog fetching from `integrations.dokkandb_client`, and table rendering from `ui.briefing`, removing `_LEGACY_LOC_CEILINGS` to enforce a hard 1,000-LOC cap across `src/`.
+- **Strict Layer Boundaries & Pyright `ai/` Hardening (`ui.formatters`, `ai/`, `pyproject.toml`)**: removed legacy `ai.formatters` in favor of `ui.formatters`, banned internal `ai/` parser imports from `ui/`, and enabled strict Pyright `reportUnknown*` error checks for `src/dokkan_eza_link_farmer/ai`.
+
+### Vision Performance, Matrix & Contract Coverage
+- **Vision & StateDetector Latency Optimization (`automation.vision`, `automation.screen_finders`, `automation.game_state`, `tools/bench_vision.py`)**: added `get_cached_half_frame`, prioritized `BATTLE_SCREEN` detection with lazy popup caching, and tightened the standard Vision benchmark target (`250ms` local / `600ms` CI over 5 iterations).
+- **Soak Audit & Expanded Test Suites (`tools/run_matrix.py`, `tests/ci/test_persistence_contracts.py`, `tests/integration/test_dokkandb_cache_and_fallback.py`, `tests/`)**: wired `tools/audit_dokkandb_mechanics.py --strict` into the `soak` tier, added persistence and DokkanDB cache/fallback contract suites, and aligned all unit/CI suites.
+
 ## [v3.4.0] - 2026-12-07
 
 ### Architecture, Module Decomposition & Exception Hygiene
