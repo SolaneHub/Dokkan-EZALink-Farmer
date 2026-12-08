@@ -206,6 +206,7 @@ class TestTeamFormationDryRun:
         # Second launch prevented while running
         assert engine.start_stage_farm() is False
         engine.stop_task()
+        assert engine.wait_for_task(timeout=5.0) is True
         assert not engine.is_task_running()
 
 

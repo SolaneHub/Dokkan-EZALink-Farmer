@@ -8,8 +8,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
 
+import pytest
 import requests
-from tests.harness.fake_clock import VirtualClock
 
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    import pytest
+pytestmark = pytest.mark.real_time
 
 
 def _start_local_server(
@@ -32,6 +32,7 @@ def _start_local_server(
             for k, v in headers.items():
                 self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
 
@@ -39,8 +40,11 @@ def _start_local_server(
             _ = (code, size)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    server.daemon_threads = True
     port = int(server.server_address[1])
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
     thread.start()
     return server, port, thread
 
@@ -256,14 +260,18 @@ class TestDokkanDBCacheAndFallback:
                 url = url.replace("https://dokkaninfo.com", f"http://127.0.0.1:{port}", 1)
             return real_get(url, *args, **kwargs)
 
+        def _noop_sleep(_seconds: float) -> None:
+            return None
+
+        DokkanDBClient.reset_rate_limit_state()
         monkeypatch.setattr(requests, "get", routed_get)
+        monkeypatch.setattr(time, "sleep", _noop_sleep)
 
         client = DokkanDBClient(cache_dir=str(tmp_path), cache_ttl_seconds=60)
 
         try:
-            with VirtualClock():
-                card_2002 = client.get_card(2002)
-                card_3003 = client.get_card(3003)
+            card_2002 = client.get_card(2002)
+            card_3003 = client.get_card(3003)
 
             assert card_2002 is not None
             assert card_2002["name"] == "Vegeta"

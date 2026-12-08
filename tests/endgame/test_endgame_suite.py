@@ -1407,6 +1407,7 @@ class TestEndgameRunnerEdgeCases:
         assert started is True
         assert engine.current_task is not None
         engine.stop_task()
+        assert engine.wait_for_task(timeout=5.0) is True
         assert engine.is_task_running() is False
 
     @pytest.mark.parametrize(
@@ -1743,6 +1744,7 @@ class TestSubsystemIsolation:
         assert started is True
         assert engine.current_task is not None
         engine.stop_task()
+        assert engine.wait_for_task(timeout=5.0) is True
 
 
 # ==============================================================================
