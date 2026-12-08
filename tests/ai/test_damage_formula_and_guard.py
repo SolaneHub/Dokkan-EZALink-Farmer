@@ -336,7 +336,7 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
         rot_a, rot_b, floaters = optimize_rotations_for_team(team)
 
         # Check that tactical guide triggers warning if a slot 1 locked card is floated
-        from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
+        from dokkan_eza_link_farmer.ui.team_tables import generate_deterministic_tactical_guide
 
         guide = generate_deterministic_tactical_guide(
             rot_a, rot_b, floaters, leader=tank1, friend=tank2

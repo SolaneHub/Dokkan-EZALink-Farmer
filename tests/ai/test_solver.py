@@ -34,7 +34,6 @@ from dokkan_eza_link_farmer.ai.card_models import (
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
 from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
 from dokkan_eza_link_farmer.ai.solver import (
     ELEMENT_ADVANTAGE,
@@ -44,6 +43,7 @@ from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
     get_base_form_name,
 )
+from dokkan_eza_link_farmer.ui.team_tables import format_team_summary_table
 
 
 class TestTypeMatrix:

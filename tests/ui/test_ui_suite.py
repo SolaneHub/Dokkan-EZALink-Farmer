@@ -282,31 +282,28 @@ class TestUIPanels:
         )
         assert "emulator-5554" in buf.getvalue()
 
-    def test_render_doctor_and_status_empty_partial_dict(self) -> None:
+    def test_render_panels_handles_empty_none_and_malformed_inputs(self) -> None:
         console, buf = _create_test_console()
         panels.render_doctor({}, console)
         assert "Diagnostics" in buf.getvalue() or "Diagnostica" in buf.getvalue()
 
         console, buf = _create_test_console()
-        panels.render_status({}, console)
-        assert "Status" in buf.getvalue() or "Stato" in buf.getvalue()
-
-    def test_render_panels_with_none_values_and_malformed_devices(self) -> None:
-        console, buf = _create_test_console()
         panels.render_doctor(
             {"adb": None, "scrcpy": None, "install_help": None, "devices": None},
             console,
         )
-        assert (
-            "Missing" in buf.getvalue()
-            or "Mancante" in buf.getvalue()
-            or "Assente" in buf.getvalue()
-        )
+        out = buf.getvalue()
+        assert "Missing" in out or "Mancante" in out or "Assente" in out
 
         console, buf = _create_test_console()
         panels.render_devices_table([{"serial": "emulator-5554"}, "plain_device"], console)
-        assert "emulator-5554" in buf.getvalue()
-        assert "plain_device" in buf.getvalue()
+        out = buf.getvalue()
+        assert "emulator-5554" in out
+        assert "plain_device" in out
+
+        console, buf = _create_test_console()
+        panels.render_status({}, console)
+        assert "Status" in buf.getvalue() or "Stato" in buf.getvalue()
 
         console, buf = _create_test_console()
         panels.render_status(
@@ -639,26 +636,14 @@ class TestUIWizards:
         assert stage.stage_id == 1001
 
         monkeypatch.setattr(questionary, "select", _ScriptedPrompts([None]))
-        res = wizards.select_challenge_boss_stage(engine, console)
-        assert res is None
-
-    def test_select_challenge_boss_stage_dokkandb_cancellation(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        engine = FakeBotEngine()
-        engine.dokkandb.challenge_events = [{"id": 100, "name": "Test Event"}]
-        engine.dokkandb.event_details = {
-            "quests": [{"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 1001}]}]
-        }
-        console, _ = _create_test_console()
+        assert wizards.select_challenge_boss_stage(engine, console) is None
 
         monkeypatch.setattr(
             questionary,
             "select",
             _ScriptedPrompts([{"id": 100, "name": "Test Event"}, KeyboardInterrupt()]),
         )
-        res = wizards.select_challenge_boss_stage(engine, console)
-        assert res is None
+        assert wizards.select_challenge_boss_stage(engine, console) is None
 
     def test_prompt_stage_missions_cancellation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stage = BossStage(
@@ -814,10 +799,7 @@ class TestUITerminalCLI:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
         from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
 
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
 
         engine = FakeBotEngine()
         engine.dokkandb.challenge_events = [
@@ -834,51 +816,66 @@ class TestUITerminalCLI:
         engine.dokkandb.event_missions = []
         engine.dokkandb.challenge_missions = []
 
-        # 1. Direct --eza 999 flag
-        cli_eza = TerminalCLI(engine, args=["--eza", "999"])
-        cli_eza.run()
-        assert engine.calls_for("start_eza_farm") == [{"target_level": 999}]
+        # 1. Direct --eza variants
+        for eza_args, expected_level in [(["--eza", "999"], 999), (["--eza", "auto", "50"], 50)]:
+            engine.reset()
+            TerminalCLI(engine, args=eza_args).run()
+            assert engine.calls_for("start_eza_farm") == [{"target_level": expected_level}]
 
-        # 2. Direct --link 39-3 with --boost and --runs
-        engine.reset()
-        cli_link = TerminalCLI(engine, args=["--link", "39-3", "--boost", "--runs", "10"])
-        cli_link.run()
-        link_calls = engine.calls_for("start_link_level_farm")
-        assert len(link_calls) == 1
-        assert link_calls[0]["target_stage"] == "area_39_3"
-        assert link_calls[0]["use_boost"] is True
-        assert link_calls[0]["runs"] == 10
+        # 2. Direct --link variants
+        for link_args, expected_stage, expected_boost, expected_runs in [
+            (["--link", "39-3", "--boost", "--runs", "10"], "area_39_3", True, 10),
+            (["--link=35-1", "--runs=10"], "area_35_1", None, 10),
+            (["--link", "area_12_3"], "area_12_3", None, None),
+        ]:
+            engine.reset()
+            TerminalCLI(engine, args=link_args).run()
+            link_calls = engine.calls_for("start_link_level_farm")
+            assert len(link_calls) == 1
+            assert link_calls[0]["target_stage"] == expected_stage
+            assert link_calls[0]["use_boost"] is expected_boost
+            assert link_calls[0]["runs"] == expected_runs
 
         # 3. Direct --stage 15 with --super2
         engine.reset()
-        cli_stage = TerminalCLI(engine, args=["--stage", "15", "--super2"])
-        cli_stage.run()
+        TerminalCLI(engine, args=["--stage", "15", "--super2"]).run()
         assert engine.calls_for("start_stage_farm") == [
             {"runs": 15, "use_boost": None, "preferred_difficulty": "super2"}
         ]
 
-        # 4. Direct --challenge flag with event and stage
-        engine.reset()
-        cli_chal = TerminalCLI(engine, args=["--challenge", "broly", "1"])
-        cli_chal.run()
-        chal_calls = engine.calls_for("start_ai_endgame")
-        assert len(chal_calls) == 1
-        assert chal_calls[0]["stage_num"] == 1
-        assert chal_calls[0]["target_event"]["id"] == 601
-        assert chal_calls[0]["stage_identifier"].stage_id == 60101
+        # 4. Direct --challenge variants
+        for chal_args, expected_stage_num, expected_stage_id in [
+            (["--challenge", "broly", "1"], 1, 60101),
+            (["--challenge=broly", "1"], 1, 60101),
+            (["--challenge", "broly", "--stage", "1"], 1, 60101),
+            (["--challenge=broly", "--stage=2"], 2, 60102),
+        ]:
+            engine.reset()
+            TerminalCLI(engine, args=chal_args).run()
+            chal_calls = engine.calls_for("start_ai_endgame")
+            assert len(chal_calls) == 1
+            assert chal_calls[0]["stage_num"] == expected_stage_num
+            assert chal_calls[0]["target_event"]["id"] == 601
+            assert chal_calls[0]["stage_identifier"].stage_id == expected_stage_id
+            assert engine.calls_for("start_stage_farm") == []
 
-        # 5. Direct --ai-run flag with --stage does not conflict with stage farming
-        engine.reset()
-        cli_ai = TerminalCLI(engine, args=["--ai-run", "--stage", "10101", "--dry-run"])
-        cli_ai.run()
-        endgame_calls = engine.calls_for("run_ai_endgame_sync")
-        assert len(endgame_calls) == 1
-        assert endgame_calls[0]["stage_identifier"].event_id == 10101
-        assert endgame_calls[0]["stage_identifier"].stage_id == 60101
-        assert endgame_calls[0]["dry_run"] is True
-        assert endgame_calls[0]["force_solve"] is False
-        assert endgame_calls[0]["max_attempts"] is None
-        assert engine.calls_for("start_stage_farm") == []
+        # 5. Direct --ai-run / --ai run variants
+        for ai_args, expected_dry in [
+            (["--ai-run", "--stage", "10101", "--dry-run"], True),
+            (["--ai-run", "--dry-run", "10101"], True),
+            (["--ai", "run", "--stage", "10101"], False),
+            (["--ai", "run", "10101"], False),
+        ]:
+            engine.reset()
+            TerminalCLI(engine, args=ai_args).run()
+            endgame_calls = engine.calls_for("run_ai_endgame_sync")
+            assert len(endgame_calls) == 1
+            assert endgame_calls[0]["stage_identifier"].event_id == 10101
+            assert endgame_calls[0]["stage_identifier"].stage_id == 60101
+            assert endgame_calls[0]["dry_run"] is expected_dry
+            assert endgame_calls[0]["force_solve"] is False
+            assert endgame_calls[0]["max_attempts"] is None
+            assert engine.calls_for("start_stage_farm") == []
 
         # 6. Direct --enrich-box flag
         engine.reset()
@@ -895,90 +892,14 @@ class TestUITerminalCLI:
             return [101]
 
         monkeypatch.setattr(DokkanSyncer, "sync_box_details", fake_sync)
-        cli_enrich = TerminalCLI(engine, args=["--enrich-box"])
-        cli_enrich.run()
+        TerminalCLI(engine, args=["--enrich-box"]).run()
         assert sync_calls == [{"box_file": None, "force": False, "save_to_file": True}]
 
-        # 7. Direct --challenge=broly 1 with = syntax
-        engine.reset()
-        cli_chal = TerminalCLI(engine, args=["--challenge=broly", "1"])
-        cli_chal.run()
-        chal_calls = engine.calls_for("start_ai_endgame")
-        assert len(chal_calls) == 1
-        assert chal_calls[0]["stage_num"] == 1
-        assert chal_calls[0]["stage_identifier"].stage_id == 60101
-
-        # 8. Direct --ai-run with intervening flag (--dry-run) before positional stage
-        engine.reset()
-        cli_ai2 = TerminalCLI(engine, args=["--ai-run", "--dry-run", "10101"])
-        cli_ai2.run()
-        endgame_calls = engine.calls_for("run_ai_endgame_sync")
-        assert len(endgame_calls) == 1
-        assert endgame_calls[0]["stage_identifier"].event_id == 10101
-        assert endgame_calls[0]["dry_run"] is True
-
-        # 9. Direct --eza with auto and target level
-        engine.reset()
-        cli_eza_auto = TerminalCLI(engine, args=["--eza", "auto", "50"])
-        cli_eza_auto.run()
-        assert engine.calls_for("start_eza_farm") == [{"target_level": 50}]
-
-        # 10. Direct --link with = syntax and --runs
-        engine.reset()
-        cli_link_eq = TerminalCLI(engine, args=["--link=35-1", "--runs=10"])
-        cli_link_eq.run()
-        link_calls = engine.calls_for("start_link_level_farm")
-        assert link_calls[0]["target_stage"] == "area_35_1"
-        assert link_calls[0]["runs"] == 10
-
-        # 11. Direct --link with arbitrary positional stage
-        engine.reset()
-        cli_link_pos = TerminalCLI(engine, args=["--link", "area_12_3"])
-        cli_link_pos.run()
-        assert engine.calls_for("start_link_level_farm")[0]["target_stage"] == "area_12_3"
-
-        # 12. Direct --challenge with --stage flag bypasses stage farm
-        engine.reset()
-        cli_chal2 = TerminalCLI(engine, args=["--challenge", "broly", "--stage", "1"])
-        cli_chal2.run()
-        chal_calls = engine.calls_for("start_ai_endgame")
-        assert len(chal_calls) == 1
-        assert chal_calls[0]["stage_num"] == 1
-        assert engine.calls_for("start_stage_farm") == []
-
-        # 13. Direct --challenge=broly --stage=2 with = syntax
-        engine.reset()
-        cli_chal3 = TerminalCLI(engine, args=["--challenge=broly", "--stage=2"])
-        cli_chal3.run()
-        chal_calls = engine.calls_for("start_ai_endgame")
-        assert len(chal_calls) == 1
-        assert chal_calls[0]["stage_num"] == 2
-        assert chal_calls[0]["stage_identifier"].stage_id == 60102
-        assert engine.calls_for("start_stage_farm") == []
-
-        # 14. Standalone --challenge without args opens interactive selector
+        # 7. Standalone --challenge without args opens interactive selector
         engine.reset()
         monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
-        cli_chal4 = TerminalCLI(engine, args=["--challenge"])
-        cli_chal4.run()
+        TerminalCLI(engine, args=["--challenge"]).run()
         assert engine.calls_for("start_ai_endgame") == []
-
-        # 15. Direct --ai run --stage 10101
-        engine.reset()
-        cli_ai_stage = TerminalCLI(engine, args=["--ai", "run", "--stage", "10101"])
-        cli_ai_stage.run()
-        endgame_calls = engine.calls_for("run_ai_endgame_sync")
-        assert len(endgame_calls) == 1
-        assert endgame_calls[0]["stage_identifier"].event_id == 10101
-        assert engine.calls_for("start_stage_farm") == []
-
-        # 16. Direct --ai run 10101 positional
-        engine.reset()
-        cli_ai_pos = TerminalCLI(engine, args=["--ai", "run", "10101"])
-        cli_ai_pos.run()
-        endgame_calls = engine.calls_for("run_ai_endgame_sync")
-        assert len(endgame_calls) == 1
-        assert endgame_calls[0]["stage_identifier"].event_id == 10101
 
     def test_handle_challenge_interactive_declarative_stage_and_event_id(self) -> None:
         """Verifies handle_challenge_interactive executes zero-interaction runs for event IDs and stage flags."""
@@ -996,40 +917,19 @@ class TestUITerminalCLI:
         engine.dokkandb.challenge_missions = []
         console, _ = _create_test_console()
 
-        # 1. Event ID only -> defaults to Stage 1 without prompt
-        engine.reset()
-        wizards.handle_challenge_interactive(engine, console, ["601"])
-        calls = engine.calls_for("start_ai_endgame")
-        assert len(calls) == 1
-        assert calls[0]["stage_num"] == 1
-        assert calls[0]["target_event"]["id"] == 601
-        assert calls[0]["stage_identifier"].stage_id == 60101
-
-        # 2. Event ID + Stage positional
-        engine.reset()
-        wizards.handle_challenge_interactive(engine, console, ["601", "2"])
-        calls = engine.calls_for("start_ai_endgame")
-        assert len(calls) == 1
-        assert calls[0]["stage_num"] == 2
-        assert calls[0]["stage_identifier"].stage_id == 60102
-
-        # 3. Event ID + --stage flag
-        engine.reset()
-        wizards.handle_challenge_interactive(engine, console, ["601", "--stage", "2"])
-        calls = engine.calls_for("start_ai_endgame")
-        assert len(calls) == 1
-        assert calls[0]["stage_num"] == 2
-
-        # 4. Event name + --stage= flag
-        engine.reset()
-        wizards.handle_challenge_interactive(
-            engine,
-            console,
-            ["broly", "--stage=2"],
-        )
-        calls = engine.calls_for("start_ai_endgame")
-        assert len(calls) == 1
-        assert calls[0]["stage_num"] == 2
+        for args, expected_num, expected_id in [
+            (["601"], 1, 60101),
+            (["601", "2"], 2, 60102),
+            (["601", "--stage", "2"], 2, 60102),
+            (["broly", "--stage=2"], 2, 60102),
+        ]:
+            engine.reset()
+            wizards.handle_challenge_interactive(engine, console, args)
+            calls = engine.calls_for("start_ai_endgame")
+            assert len(calls) == 1
+            assert calls[0]["stage_num"] == expected_num
+            assert calls[0]["target_event"]["id"] == 601
+            assert calls[0]["stage_identifier"].stage_id == expected_id
 
     def test_handle_eza_interactive_declarative_flags(self) -> None:
         """Verifies that handle_eza_interactive parses varied declarative level flags without interaction."""
@@ -1133,10 +1033,7 @@ class TestUITerminalCLI:
     ) -> None:
         from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
 
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         console, buf = _create_test_console()
         engine = FakeBotEngine()
         lead = DokkanCard(
@@ -1302,10 +1199,7 @@ class TestUITerminalCLI:
     def test_cli_team_declarative_flags_and_ai_run(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         engine = FakeBotEngine()
         lead = DokkanCard(id=101, name="Goku", element=10, category_ids=[17])
         pool = [lead] + [
@@ -1427,10 +1321,7 @@ def test_ai_build_team_for_stage_bis_and_lazy_modes(
 
     engine.team_builder.catalog_calls.clear()
     rendered.clear()
-    monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
     monkeypatch.setattr(
         questionary,
         "checkbox",
@@ -1520,10 +1411,7 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
     engine.team_builder.catalog_pool = cards
     engine.team_builder.result = (rec, [])
 
-    monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
+    monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
     console, _buf = _create_test_console()
     checkbox_prompts = _ScriptedPrompts([[parsed_mission], [c.card_id for c in cards]])
     monkeypatch.setattr(questionary, "checkbox", checkbox_prompts)

@@ -342,7 +342,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert card.leader_spec.extra_boost_pct == 50
 
     def test_format_team_summary_table_removes_embedded_newlines(self) -> None:
-        from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
+        from dokkan_eza_link_farmer.ui.team_tables import format_team_summary_table
 
         card_with_newline = DokkanCard(
             id=1022381,
@@ -376,7 +376,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert "&\n" not in table
 
     def test_resolve_category_name_fallback_to_global_catalog(self) -> None:
-        from dokkan_eza_link_farmer.ai.formatters import _resolve_category_name
+        from dokkan_eza_link_farmer.ui.team_tables import _resolve_category_name
 
         # Card has category ID 95 but empty categories list
         card = DokkanCard(id=9999, name="Blank Cats", category_ids=[95], categories=[])
@@ -705,7 +705,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         self,
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        from dokkan_eza_link_farmer.ai.formatters import format_stage_tactical_briefing
+        from dokkan_eza_link_farmer.ui.team_tables import format_stage_tactical_briefing
 
         # Italian briefing
         briefing_it = format_stage_tactical_briefing(multi_enemy_boss_stage, language="it")

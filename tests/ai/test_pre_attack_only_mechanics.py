@@ -13,16 +13,16 @@ from dokkan_eza_link_farmer.ai.card_models import (
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.formatters import (
-    format_team_summary_table,
-    generate_deterministic_tactical_guide,
-)
 from dokkan_eza_link_farmer.ai.passive_parser import parse_defense_mechanics
 from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
 )
 from dokkan_eza_link_farmer.ai.synergy import (
     optimize_rotations_for_team,
+)
+from dokkan_eza_link_farmer.ui.team_tables import (
+    format_team_summary_table,
+    generate_deterministic_tactical_guide,
 )
 
 

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import subprocess
 import time
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
@@ -35,46 +35,89 @@ def shared_vision() -> Vision:
     return Vision()
 
 
+class _FakeShellProc:
+    """In-memory subprocess.Popen stand-in for testing ADBClient persistent shell."""
+
+    def __init__(self, *, broken_pipe: bool = False) -> None:
+        self.broken_pipe = broken_pipe
+        self.written: list[str] = []
+        self.flushed = 0
+        self.closed = False
+        self.terminated = False
+        self.stdin = self
+
+    def poll(self) -> int | None:
+        return None
+
+    def write(self, data: str) -> int:
+        if self.broken_pipe:
+            raise BrokenPipeError("Pipe broken")
+        self.written.append(data)
+        return len(data)
+
+    def flush(self) -> None:
+        self.flushed += 1
+
+    def close(self) -> None:
+        self.closed = True
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        _ = timeout
+        return 0
+
+
 class TestADBPerformance:
     """Verifies low-latency persistent shell operations and fallback mechanisms in ADBClient."""
 
-    def test_tap_fast_and_burst_via_persistent_shell(self) -> None:
+    def test_tap_fast_and_burst_via_persistent_shell(self, monkeypatch: pytest.MonkeyPatch) -> None:
         client = ADBClient(serial="test_serial_123")
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.stdin = MagicMock()
+        fake_proc = _FakeShellProc()
 
-        with patch.object(client, "_ensure_shell", return_value=mock_proc):
-            # Test fast tap (< 5ms)
-            client.tap_fast(500, 1000, delay_after=0.0)
-            mock_proc.stdin.write.assert_called_with("input tap 500 1000\n")
-            mock_proc.stdin.flush.assert_called()
+        def _fake_popen(*_args: Any, **_kwargs: Any) -> _FakeShellProc:
+            return fake_proc
 
-            # Test tap burst
-            coords = [(100, 200), (300, 400), (500, 600)]
-            client.tap_burst(coords, interval_ms=0)
-            written = [call.args[0] for call in mock_proc.stdin.write.call_args_list]
-            assert "input tap 100 200\n" in written
-            assert "input tap 300 400\n" in written
-            assert "input tap 500 600\n" in written
+        monkeypatch.setattr(subprocess, "Popen", _fake_popen)
 
-            # Test persistent shell swipe
-            client.swipe(100, 200, 300, 400, duration_ms=100, delay_after=0.0)
-            written_swipe = [call.args[0] for call in mock_proc.stdin.write.call_args_list]
-            assert "input swipe 100 200 300 400 100\n" in written_swipe
+        # Test fast tap (< 5ms)
+        client.tap_fast(500, 1000, delay_after=0.0)
+        assert fake_proc.written[-1] == "input tap 500 1000\n"
+        assert fake_proc.flushed >= 1
 
-    def test_tap_fast_fallback_on_pipe_error(self) -> None:
-        client = ADBClient(serial="test_serial_123")
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.stdin.write.side_effect = BrokenPipeError("Pipe broken")
+        # Test tap burst
+        coords = [(100, 200), (300, 400), (500, 600)]
+        client.tap_burst(coords, interval_ms=0)
+        assert "input tap 100 200\n" in fake_proc.written
+        assert "input tap 300 400\n" in fake_proc.written
+        assert "input tap 500 600\n" in fake_proc.written
 
-        with (
-            patch.object(client, "_ensure_shell", return_value=mock_proc),
-            patch.object(client, "run_cmd") as mock_run_cmd,
-        ):
-            client.tap_fast(300, 600, delay_after=0.0)
-            mock_run_cmd.assert_called_once_with(["shell", "input", "tap", "300", "600"])
+        # Test persistent shell swipe
+        client.swipe(100, 200, 300, 400, duration_ms=100, delay_after=0.0)
+        assert "input swipe 100 200 300 400 100\n" in fake_proc.written
+
+    def test_tap_fast_fallback_on_pipe_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        client = ADBClient(serial="test_serial_123", adb_path="adb")
+        fake_proc = _FakeShellProc(broken_pipe=True)
+
+        def _fake_popen(*_args: Any, **_kwargs: Any) -> _FakeShellProc:
+            return fake_proc
+
+        monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+        fallback_cmds: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            fallback_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        client.tap_fast(300, 600, delay_after=0.0)
+        assert fake_proc.closed is True
+        assert fallback_cmds == [
+            [client.adb_path, "-s", "test_serial_123", "shell", "input", "tap", "300", "600"]
+        ]
 
     def test_fake_adb_supports_fast_tap_and_burst(self) -> None:
         fake = FakeADBClient()
@@ -464,42 +507,34 @@ class TestAutoControlHardening:
         assert task.ensure_stage_auto_controls(screen) is False
         assert len(fake_adb.tap_history) == 1
 
-    def test_check_team_links_uses_only_level_up_possible_and_detects_missing_slot(self) -> None:
-        from unittest.mock import patch
-
+    def test_check_team_links_uses_only_level_up_possible_and_detects_missing_slot(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = FakeVision(fallback=shared_vision)
         task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config={})
 
-        frame_all_6 = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        for slot in range(1, 7):
-            paste_template_on_canvas(
-                frame_all_6, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
-            )
-        fake_adb.set_current_frame(frame_all_6)
-
-        filter_status = {
-            "has_link_section": True,
-            "level_up_possible": {"selected": False, "coords": (300, 1200)},
-            "all_at_max": {"selected": False, "coords": (700, 1200)},
-            "ok_button": (540, 2232),
+        filter_open_frame = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        filter_open_frame.state = GameState.FILTER_MODAL
+        filter_open_frame.meta_lookup = {
+            "header_link_skill_level": (540, 1105, 0.99),
+            "btn_released_selected": (300, 900, 0.99),
+            "btn_level_up_possible_unselected": (300, 1200, 0.99),
+            "btn_all_at_max_unselected": (700, 1200, 0.99),
+            "button_ok": (540, 2232, 0.99),
         }
+
+        frame_all_6 = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        frame_all_6.state = GameState.TEAM_EDIT
+        frame_all_6.meta_lookup = {
+            f"badge_team_slot_{slot}": (100 + slot * 120, 500, 0.99) for slot in range(1, 7)
+        }
+
+        fake_adb.set_current_frame(filter_open_frame)
+        fake_adb.add_transition(540, 2232, radius=40, next_frame=frame_all_6)
+
         # First check: sets 'level_up_possible' once (never 'all_at_max'), all 6 slots visible -> none maxed
-        with (
-            patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_dialog_open",
-                return_value=True,
-            ),
-            patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_released_selected",
-                return_value=True,
-            ),
-            patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.get_link_level_filter_status",
-                return_value=filter_status,
-            ),
-            VirtualClock(),
-        ):
+        with VirtualClock():
             status = task.check_team_links_via_filter(1080, 2400)
         assert all(not v for v in status.values())
         assert task.box_filter_initialized is True
@@ -511,11 +546,11 @@ class TestAutoControlHardening:
 
         # Subsequent check (filter already initialized): does NOT reopen filter, detects missing slot 4 as maxed
         fake_adb.clear_history()
-        frame_missing_4 = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        for slot in (1, 2, 3, 5, 6):
-            paste_template_on_canvas(
-                frame_missing_4, f"badge_team_slot_{slot}", 100 + slot * 120, 500, vision=vision
-            )
+        frame_missing_4 = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        frame_missing_4.state = GameState.TEAM_EDIT
+        frame_missing_4.meta_lookup = {
+            f"badge_team_slot_{slot}": (100 + slot * 120, 500, 0.99) for slot in (1, 2, 3, 5, 6)
+        }
         fake_adb.set_current_frame(frame_missing_4)
 
         status2 = task.check_team_links_via_filter(1080, 2400)
@@ -569,7 +604,10 @@ class TestADBWirelessDiscovery:
         )
         assert ADBClient.parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
 
-    def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(self) -> None:
+    def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         client = ADBClient(adb_path="adb")
         mdns_out = "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
         connected_wifi = False
@@ -597,28 +635,30 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        with (
-            patch.object(client, "run_cmd", side_effect=fake_run_cmd),
-            patch.object(client, "_save_wireless_endpoint"),
-        ):
-            serial = client.auto_connect()
-            assert serial == "192.168.1.169:46879"
-            assert client.get_screen_size() == (1080, 2400)
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        serial = client.auto_connect()
+        assert serial == "192.168.1.169:46879"
+        assert client.get_screen_size() == (1080, 2400)
 
-    def test_pair_wireless_pairs_and_connects(self) -> None:
+    def test_pair_wireless_pairs_and_connects(self, monkeypatch: pytest.MonkeyPatch) -> None:
         client = ADBClient(adb_path="adb")
-        with (
-            patch.object(
-                client, "run_cmd", return_value="Successfully paired to 192.168.1.169:33055"
-            ) as mock_run,
-            patch.object(
-                client, "probe_and_connect_wireless", return_value=["192.168.1.169:46879"]
-            ) as mock_probe,
-        ):
-            out = client.pair_wireless("192.168.1.169:33055", "599596")
-            assert "Successfully paired" in out
-            mock_run.assert_called_once_with(["pair", "192.168.1.169:33055", "599596"], timeout=15)
-            mock_probe.assert_called_once()
+        run_calls: list[tuple[list[str], int]] = []
+        probe_calls: list[bool] = []
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            run_calls.append((args, timeout))
+            return "Successfully paired to 192.168.1.169:33055"
+
+        def fake_probe() -> list[str]:
+            probe_calls.append(True)
+            return ["192.168.1.169:46879"]
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        monkeypatch.setattr(client, "probe_and_connect_wireless", fake_probe)
+        out = client.pair_wireless("192.168.1.169:33055", "599596")
+        assert "Successfully paired" in out
+        assert run_calls == [(["pair", "192.168.1.169:33055", "599596"], 15)]
+        assert len(probe_calls) == 1
 
 
 class TestHomogeneousAgedMeatRefill:
@@ -694,7 +734,9 @@ class TestHomogeneousAgedMeatRefill:
         assert insp.items["M"].tap_coords == (850, 1120)
         assert insp.items["L"].tap_coords == (850, 1320)
 
-    def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(self) -> None:
+    def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
         # Even though config has stamina_refill_mode='none', use_meat=True enables meat refill
@@ -720,18 +762,18 @@ class TestHomogeneousAgedMeatRefill:
         non_blank = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         paste_template_on_canvas(non_blank, "button_ok", 720, 1650, vision=vision)
         fake_adb.set_current_frame(non_blank)
-        with patch(
-            "dokkan_eza_link_farmer.automation.stamina_meat._get_ocr_engine",
-            return_value=_fake_ocr_engine,
-        ):
-            ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
-            assert ok is True
-            # Must tap S (+ button at 850, 920) then OK (near 720, 1650)
-            assert fake_adb.tap_history[0]["x"] == 850
-            assert fake_adb.tap_history[0]["y"] == 920
-            assert abs(fake_adb.tap_history[1]["x"] - 720) <= 15
-            assert abs(fake_adb.tap_history[1]["y"] - 1650) <= 15
-            assert task.meat_planner.session_used == {"S": 1, "M": 0, "L": 0}
+        monkeypatch.setattr(
+            "dokkan_eza_link_farmer.automation.stamina_meat.get_ocr_engine",
+            lambda: _fake_ocr_engine,
+        )
+        ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
+        assert ok is True
+        # Must tap S (+ button at 850, 920) then OK (near 720, 1650)
+        assert fake_adb.tap_history[0]["x"] == 850
+        assert fake_adb.tap_history[0]["y"] == 920
+        assert abs(fake_adb.tap_history[1]["x"] - 720) <= 15
+        assert abs(fake_adb.tap_history[1]["y"] - 1650) <= 15
+        assert task.meat_planner.session_used == {"S": 1, "M": 0, "L": 0}
 
     def test_zero_overflow_never_exceeds_max_sta(self) -> None:
         planner = AgedMeatPlanner()
@@ -748,7 +790,9 @@ class TestHomogeneousAgedMeatRefill:
         assert planner.choose_next_size(counts, current_sta=410, max_sta=422) is None
         assert AgedMeatPlanner.compute_safe_quantity("S", current_sta=410, max_sta=422) == 0
 
-    def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(self) -> None:
+    def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         fake_adb = FakeADBClient()
         vision = Vision()
         task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
@@ -838,11 +882,16 @@ class TestHomogeneousAgedMeatRefill:
         fake_adb.add_transition(845, 1026, radius=40, next_frame=select_item_frame)
         fake_adb.add_transition(153, 1692, radius=40, next_frame=blank_frame)
 
-        with patch(
+        seq_iter = iter(seq)
+
+        def _next_inspection(*_args: Any, **_kwargs: Any) -> RestoreStaInspection:
+            return next(seq_iter)
+
+        monkeypatch.setattr(
             "dokkan_eza_link_farmer.automation.tasks.base_task.inspect_restore_sta_screen",
-            side_effect=seq,
-        ):
-            ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (538, 1770)})
+            _next_inspection,
+        )
+        ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (538, 1770)})
 
         assert ok is True
         taps = [(t["x"], t["y"]) for t in fake_adb.tap_history]
@@ -933,7 +982,7 @@ class TestHomogeneousAgedMeatRefill:
         assert insp_done.ok_button == (540, int(2400 * 0.556))
 
     def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(
-        self, shared_vision: Vision
+        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_adb = FakeADBClient()
         vision = shared_vision
@@ -948,21 +997,21 @@ class TestHomogeneousAgedMeatRefill:
             return ([(None, "STA 27", 0.99)], None)
 
         # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
-        with patch(
+        monkeypatch.setattr(
             "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-            return_value=_ocr_54,
-        ):
-            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+            lambda: _ocr_54,
+        )
+        task.record_stage_sta_from_row(screen, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
         screen_boost_off = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         paste_template_on_canvas(screen_boost_off, "button_boost_off", 700, 1850, vision=vision)
-        with patch(
+        monkeypatch.setattr(
             "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-            return_value=_ocr_27,
-        ):
-            task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
+            lambda: _ocr_27,
+        )
+        task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
@@ -976,16 +1025,16 @@ class TestHomogeneousAgedMeatRefill:
             parsed_screens.append(sc)
             return (54, 22, 422)
 
-        with patch(
+        monkeypatch.setattr(
             "dokkan_eza_link_farmer.automation.tasks.base_task.parse_confirm_sta_requirements",
-            side_effect=fake_parse,
-        ):
-            task.dismiss_results_and_popups(
-                1080,
-                2400,
-                {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
-                screen=before_screen,
-            )
+            fake_parse,
+        )
+        task.dismiss_results_and_popups(
+            1080,
+            2400,
+            {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
+            screen=before_screen,
+        )
 
         assert len(parsed_screens) == 1
         assert parsed_screens[0] is after_screen
@@ -994,19 +1043,18 @@ class TestHomogeneousAgedMeatRefill:
         assert task.last_sta_max == 422
 
     def test_battle_and_map_do_not_tap_when_auto_controls_active(self) -> None:
-        from unittest.mock import patch
-
         fake_adb = FakeADBClient()
         vision = FakeVision()
         task = BaseTask(adb=fake_adb, vision=vision, config={})
-        screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
+        screen = np.zeros((2400, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        screen.state = GameState.BATTLE_SCREEN
+        screen.meta_lookup = {
+            "btn_auto_battle_on": (700, 2100, 0.99),
+            "btn_auto_map_on": (200, 2100, 0.99),
+        }
 
-        with patch(
-            "dokkan_eza_link_farmer.automation.screen_finders.has_auto_controls",
-            return_value=True,
-        ):
-            task.handle_battle(1080, 2400, {}, screen=screen)
-            task.handle_map(1080, 2400, {}, screen=screen)
+        task.handle_battle(1080, 2400, {}, screen=screen)
+        task.handle_map(1080, 2400, {}, screen=screen)
 
         assert fake_adb.tap_history == []
 
@@ -1044,7 +1092,9 @@ class TestHomogeneousAgedMeatRefill:
         assert "button_start" not in calls
         assert "diff_super" not in calls
 
-    def test_shared_ocr_single_instance_and_dokkandb_no_cv2(self) -> None:
+    def test_shared_ocr_single_instance_and_dokkandb_no_cv2(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import inspect
 
         from dokkan_eza_link_farmer.automation import stamina_meat
@@ -1054,8 +1104,8 @@ class TestHomogeneousAgedMeatRefill:
 
         assert box_scanner.get_shared_ocr is vision_mod.get_shared_ocr
         assert box_scanner.SHARED_OCR_CACHE is vision_mod.SHARED_OCR_CACHE
-        with patch.object(vision_mod, "get_shared_ocr", return_value="sentinel_ocr"):
-            assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
+        monkeypatch.setattr(vision_mod, "get_shared_ocr", lambda: "sentinel_ocr")
+        assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
 
         src = inspect.getsource(dokkandb_client)
         assert "import cv2" not in src

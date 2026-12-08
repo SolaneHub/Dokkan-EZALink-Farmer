@@ -125,7 +125,7 @@ class TestDokkanAI:
 
         rec = tb.build_team_plan(cards, language="it")
         assert rec.leader.name == "Leader"
-        assert "Rotazione A" in rec.tactical_analysis
+        assert "Rotation A:" in rec.tactical_analysis
         assert "Whis" in rec.recommended_items
 
     def test_support_catalog_items_and_memory(self) -> None:
