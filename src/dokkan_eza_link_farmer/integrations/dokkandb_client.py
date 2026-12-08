@@ -4,10 +4,8 @@ import contextlib
 import json
 import logging
 import random
-import re
 import threading
 import time
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import requests
@@ -18,8 +16,26 @@ from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
 from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
     filter_missions_by_stage as _filter_missions_by_stage,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_cache import (
-    is_event_currently_open as _is_event_currently_open,
+from dokkan_eza_link_farmer.integrations.dokkandb_catalog_fetch import (
+    FETCH_ERRORS as _FETCH_ERRORS,
+)
+from dokkan_eza_link_farmer.integrations.dokkandb_catalog_fetch import (
+    collect_stage_boss_ids,
+    enrich_boss_cards,
+    extract_event_missions,
+    filter_cards_by_query,
+    filter_challenge_events,
+    filter_link_level_events,
+    first_item_or_none,
+    list_or_none,
+    match_challenge_missions,
+    normalize_zbattles,
+    parse_enemy_info_payload,
+    parse_stage_battles,
+    resolve_ai_conditions_map,
+    resolve_challenge_categories,
+    resolve_event_id_by_name,
+    unwrap_dict,
 )
 from dokkan_eza_link_farmer.integrations.dokkandb_stage_parser import assemble_stage_boss_summary
 
@@ -39,26 +55,6 @@ SUPABASE_CHAR_THUMB_URL_TEMPLATE = (
     f"{SUPABASE_ASSETS_BASE_URL}/character/thumb"
     "/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
 )
-
-_FETCH_ERRORS = (requests.RequestException, json.JSONDecodeError, ValueError, TypeError, OSError)
-
-
-def _first_item_or_none(data: Any) -> Any:
-    return data[0] if isinstance(data, list) and data else None
-
-
-def _list_or_none(data: Any) -> Any:
-    return data if isinstance(data, list) else None
-
-
-def _event_sort_key(k: Any) -> int:
-    return int(k) if isinstance(k, str) and k.isdigit() else 0
-
-
-def _unwrap_dict(data: Any, *, unwrap_list: bool = True) -> dict[str, Any] | None:
-    if unwrap_list and isinstance(data, list) and data:
-        return data[0] if isinstance(data[0], dict) else None
-    return data if isinstance(data, dict) else None
 
 
 class DokkanDBClient:
@@ -180,17 +176,7 @@ class DokkanDBClient:
             timeout=12,
             force_refresh=force_refresh,
         )
-        if not data:
-            return []
-        now = datetime.now(UTC)
-        return [
-            {**raw, "is_currently_open": is_open}
-            for raw in data
-            if isinstance(raw, dict)
-            and (
-                (is_open := _is_event_currently_open(raw, now, label="zbattle")) or not active_only
-            )
-        ]
+        return normalize_zbattles(data, active_only=active_only)
 
     def get_events(
         self, category: int | None = None, region: str = "glb", force_refresh: bool = False
@@ -307,7 +293,7 @@ class DokkanDBClient:
                     )
                     break
                 resp.raise_for_status()
-                card_info = _unwrap_dict(resp.json(), unwrap_list=True) or (
+                card_info = unwrap_dict(resp.json(), unwrap_list=True) or (
                     self._lookup_alternate_card_id(card_id, region=region)
                 )
             except requests.RequestException as e:
@@ -335,7 +321,7 @@ class DokkanDBClient:
             try:
                 alt_resp = requests.get(alt_url, headers=self.DEFAULT_HEADERS, timeout=8)
                 if alt_resp.status_code == 200 and (
-                    cand := _unwrap_dict(alt_resp.json(), unwrap_list=True)
+                    cand := unwrap_dict(alt_resp.json(), unwrap_list=True)
                 ):
                     return {**cand, "id": card_id}
             except (requests.RequestException, json.JSONDecodeError, ValueError) as e:
@@ -346,27 +332,11 @@ class DokkanDBClient:
         self, region: str = "glb", active_only: bool = False
     ) -> list[dict[str, Any]]:
         """Retrieves known Link Level farming events from DokkanDB."""
-        now = datetime.now(UTC)
-        target_keywords = (
-            "chamber of spirit and time",
-            "turtle school's intensive training",
-            "grand elder guru's guidance",
-            "god-level intensive training",
+        return filter_link_level_events(
+            self.get_events(region=region),
+            active_only=active_only,
+            download_banner=lambda item: self.download_banner(item, prefer_button=True),
         )
-        results: list[dict[str, Any]] = []
-        for ev in self.get_events(region=region):
-            if not any(kw in (ev.get("name") or "").lower() for kw in target_keywords):
-                continue
-            is_open = _is_event_currently_open(ev, now, label="link-level event")
-            if active_only and not is_open:
-                continue
-            item = {**ev, "is_currently_open": is_open}
-            if banner_path := self.download_banner(item, prefer_button=True):
-                item["banner_local_path"] = banner_path
-            results.append(item)
-
-        results.sort(key=lambda x: (not x.get("is_currently_open", False), -int(x.get("id", 0))))
-        return results
 
     def get_chamber_of_spirit_and_time(self, region: str = "glb") -> dict[str, Any] | None:
         """Finds the 'Chamber of Spirit and Time' event, prioritizing the currently active version."""
@@ -394,51 +364,17 @@ class DokkanDBClient:
         """Retrieves challenge category events from DokkanDB matching Tab 5 ('Challenge') ordering."""
         challenge_cats: set[int] = {20}
         try:
-            for t in self.get_area_tabs(region=region, force_refresh=force_refresh):
-                if t.get("id") != 5 and (t.get("name") or "").strip().lower() not in (
-                    "challenge",
-                    "挑戦",
-                ):
-                    continue
-                raw = t.get("area_category_ids")
-                if isinstance(raw, str):
-                    try:
-                        raw = json.loads(raw)
-                    except (json.JSONDecodeError, TypeError) as e:
-                        logger.warning(f"Failed parsing challenge area_category_ids ({raw!r}): {e}")
-                        continue
-                cats = raw.get("area_category_ids") if isinstance(raw, dict) else raw
-                if isinstance(cats, list):
-                    challenge_cats.update(cats)
+            challenge_cats = resolve_challenge_categories(
+                self.get_area_tabs(region=region, force_refresh=force_refresh)
+            )
         except _FETCH_ERRORS as e:
             logger.debug(f"Could not resolve area-tabs for challenge: {e}")
 
-        now = datetime.now(UTC)
-        results = [
-            {**ev, "is_currently_open": is_open}
-            for ev in self.get_events(region=region, force_refresh=force_refresh)
-            if ev.get("category") in challenge_cats
-            and "dummy_image.png" not in (ev.get("banner_image_path") or "").replace("\\", "/")
-            and (
-                (
-                    is_open := _is_event_currently_open(
-                        ev, now, allow_portal=True, label="challenge event"
-                    )
-                )
-                or not active_only
-            )
-        ]
-
-        results.sort(
-            key=lambda x: (
-                not x.get("is_currently_open", False),
-                1 if x.get("active") == "portal" else 0,
-                -int(x.get("event_priority") or 0),
-                -int(x.get("announcement_id") or 0),
-                -int(x.get("id") or 0),
-            )
+        return filter_challenge_events(
+            self.get_events(region=region, force_refresh=force_refresh),
+            challenge_cats,
+            active_only=active_only,
         )
-        return results
 
     def get_event_details(
         self, event_id: int, region: str = "glb", force_refresh: bool = False
@@ -450,7 +386,7 @@ class DokkanDBClient:
             region=region,
             timeout=15,
             force_refresh=force_refresh,
-            transform=_first_item_or_none,
+            transform=first_item_or_none,
         )
 
     def _fetch_by_ids(
@@ -466,7 +402,7 @@ class DokkanDBClient:
             timeout=12,
             force_refresh=force_refresh,
             fallback_to_stale=False,
-            transform=_list_or_none,
+            transform=list_or_none,
         )
         return data or []
 
@@ -501,52 +437,14 @@ class DokkanDBClient:
             timeout=12,
             force_refresh=force_refresh,
             fallback_to_stale=False,
-            transform=_list_or_none,
+            transform=list_or_none,
         )
         return data or []
 
     def _parse_stage_battles(
         self, stage_data: dict[str, Any], enemy_info: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        payload = stage_data.get("payload", {})
-        sug = payload.get("sugoroku", {}) if isinstance(payload, dict) else {}
-        events = sug.get("events", {}) if isinstance(sug, dict) else {}
-
-        battle_events: list[dict[str, Any]] = []
-        if isinstance(events, dict):
-            battle_events = [
-                events[k]
-                for k in sorted(events.keys(), key=_event_sort_key)
-                if isinstance(events[k], dict) and events[k].get("type") == 301
-            ]
-
-        if battle_events:
-            return [
-                {
-                    "battle_no": b_idx,
-                    "rounds": [
-                        {
-                            "round_no": r_idx,
-                            "enemies": r_enemies if isinstance(r_enemies, list) else [r_enemies],
-                        }
-                        for r_idx, r_enemies in enumerate(
-                            b_ev.get("content", {}).get("enemies", []), start=1
-                        )
-                    ],
-                }
-                for b_idx, b_ev in enumerate(battle_events, start=1)
-            ]
-
-        return [
-            {
-                "battle_no": b_idx,
-                "rounds": [
-                    {"round_no": int(r.get("round_no", idx)), "enemies": r.get("enemies", [])}
-                    for idx, r in enumerate(b.get("rounds", []), start=1)
-                ],
-            }
-            for b_idx, b in enumerate(enemy_info.get("battles", []), start=1)
-        ]
+        return parse_stage_battles(stage_data, enemy_info)
 
     def _enrich_boss_cards(
         self,
@@ -556,45 +454,13 @@ class DokkanDBClient:
         *,
         force_refresh: bool = False,
     ) -> None:
-        sa_fields = (
-            "special_descriptions",
-            "special_descriptions_eza",
-            "special_names",
-            "special_types",
-            "special_increase_rates",
-            "special_ids",
-            "specials_rows",
+        enrich_boss_cards(
+            all_card_ids,
+            cards_map,
+            lambda cid, refresh: self.get_card(cid, region=region, force_refresh=refresh),
+            region=region,
+            force_refresh=force_refresh,
         )
-        for cid in all_card_ids:
-            card = cards_map.get(cid)
-            if not card or (
-                not force_refresh
-                and (card.get("category_names") or card.get("categories"))
-                and card.get("special_descriptions")
-                and card.get("special_increase_rates")
-            ):
-                continue
-            try:
-                full_card: Any = self.get_card(cid, region=region, force_refresh=force_refresh)
-                if (
-                    isinstance(full_card, dict)
-                    and not full_card.get("special_increase_rates")
-                    and not force_refresh
-                ):
-                    refreshed = self.get_card(cid, region=region, force_refresh=True)
-                    if isinstance(refreshed, dict):
-                        full_card = refreshed
-                if not isinstance(full_card, dict):
-                    continue
-                if not card.get("category_names") and not card.get("categories"):
-                    cats = full_card.get("category_names") or []
-                    card["category_names"] = card["categories"] = cats
-                    card["category_ids"] = full_card.get("category_ids") or []
-                for field in sa_fields:
-                    if not card.get(field):
-                        card[field] = full_card.get(field) or []
-            except _FETCH_ERRORS as e:
-                logger.warning(f"Failed enriching enemy card {cid} (region={region}): {e}")
 
     def get_stage_boss_info(
         self, event_id: int, stage_id: int, region: str = "glb", force_refresh: bool = False
@@ -611,34 +477,15 @@ class DokkanDBClient:
             return None
 
         stage_data = data[0]
-        enemy_info_raw = stage_data.get("enemy_info")
-        if isinstance(enemy_info_raw, str):
-            try:
-                enemy_info = json.loads(enemy_info_raw)
-            except (json.JSONDecodeError, TypeError) as e:
-                logger.debug(f"Failed parsing enemy_info JSON for stage {stage_id}: {e}")
-                return None
-        elif isinstance(enemy_info_raw, dict):
-            enemy_info = enemy_info_raw
-        else:
+        enemy_info = parse_enemy_info_payload(stage_data, stage_id)
+        if enemy_info is None:
             return None
 
         parsed_battles = self._parse_stage_battles(stage_data, enemy_info)
         if not parsed_battles:
             return None
 
-        enemies_flat = [
-            en for b in parsed_battles for r in b.get("rounds", []) for en in r.get("enemies", [])
-        ]
-        all_card_ids = {cid for en in enemies_flat if (cid := int(en.get("card_id") or 0))}
-        all_skill_ids = {
-            int(sid)
-            for en in enemies_flat
-            for sid in en.get("enemy_skill_ids", [])
-            if sid is not None
-        }
-
-        all_ai_types = {ai_t for en in enemies_flat if (ai_t := int(en.get("ai_type") or 0)) > 0}
+        all_card_ids, all_skill_ids, all_ai_types = collect_stage_boss_ids(parsed_battles)
 
         cards_list: list[Any] = self.get_cards_by_ids(list(all_card_ids), region=region)
         cards_map: dict[Any, dict[str, Any]] = {
@@ -649,26 +496,10 @@ class DokkanDBClient:
         skills_list: list[Any] = self.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
         skills_map = {s.get("id"): s for s in skills_list if isinstance(s, dict) and "id" in s}
 
-        ai_map: dict[int, list[dict[str, Any]]] = {}
-        pending_ai_types: set[int] = set(all_ai_types)
-        seen_ai_types: set[int] = set()
-        for _ in range(6):
-            to_fetch = sorted(pending_ai_types - seen_ai_types)
-            if not to_fetch:
-                break
-            seen_ai_types.update(to_fetch)
-            next_types: set[int] = set()
-            for row in self.get_enemy_ai_conditions(to_fetch, region=region):
-                if row.get("ai_type") is None:
-                    continue
-                ai_map.setdefault(int(row["ai_type"]), []).append(row)
-                nxt = row.get("next_ai_type")
-                if nxt is not None:
-                    with contextlib.suppress(TypeError, ValueError):
-                        nxt_id = int(nxt)
-                        if nxt_id > 0 and nxt_id not in seen_ai_types:
-                            next_types.add(nxt_id)
-            pending_ai_types = next_types
+        ai_map = resolve_ai_conditions_map(
+            all_ai_types,
+            lambda ai_types: self.get_enemy_ai_conditions(ai_types, region=region),
+        )
 
         return assemble_stage_boss_summary(
             event_id=event_id,
@@ -686,17 +517,7 @@ class DokkanDBClient:
     ) -> list[dict[str, Any]]:
         """Retrieves all missions and reward conditions associated with an event."""
         detail = self.get_event_details(event_id, region=region, force_refresh=force_refresh)
-        return (
-            [
-                m
-                for cat in detail.get("mission_categories", [])
-                if isinstance(cat, dict)
-                for m in cat.get("missions", [])
-                if isinstance(m, dict)
-            ]
-            if detail
-            else []
-        )
+        return extract_event_missions(detail)
 
     def _fetch_simple_list(
         self, cache_name: str, endpoint: str, region: str, timeout: int, force_refresh: bool
@@ -856,7 +677,7 @@ class DokkanDBClient:
                     )
                     break
                 resp.raise_for_status()
-                result = _unwrap_dict(resp.json(), unwrap_list=unwrap_list)
+                result = unwrap_dict(resp.json(), unwrap_list=unwrap_list)
             except _FETCH_ERRORS as e:
                 log_fn = logger.warning if attempt == 3 else logger.debug
                 log_fn(f"Error fetching {url} from DokkanDB (attempt {attempt + 1}/4): {e}")
@@ -981,14 +802,7 @@ class DokkanDBClient:
         self, query: str, region: str = "glb", limit: int = 20
     ) -> list[dict[str, Any]]:
         """Searches cards by name, subname, or ID from the catalog."""
-        q = query.strip().lower()
-        return [
-            card
-            for card in self.get_cards_catalog(region=region)
-            if q in (card.get("name") or "").lower()
-            or q in (card.get("subname") or "").lower()
-            or q == str(card.get("id") or "")
-        ][:limit]
+        return filter_cards_by_query(self.get_cards_catalog(region=region), query, limit=limit)
 
     def get_challenge_missions(
         self,
@@ -1006,17 +820,8 @@ class DokkanDBClient:
             event_name = str(event_name or "")
 
         if not event_id and event_name:
-            ev_clean = event_name.strip().lower()
             try:
-                event_id = next(
-                    (
-                        ev.get("id")
-                        for ev in self.get_events(region=region)
-                        if (t := (ev.get("name") or "").strip().lower())
-                        and (ev_clean in t or t in ev_clean)
-                    ),
-                    None,
-                )
+                event_id = resolve_event_id_by_name(self.get_events(region=region), event_name)
             except (requests.RequestException, OSError, ValueError, TypeError) as e:
                 logger.warning(f"Failed resolving event_id for {event_name!r} ({region}): {e}")
 
@@ -1032,32 +837,4 @@ class DokkanDBClient:
             timeout=20,
             force_refresh=force_refresh,
         )
-        if not data:
-            return []
-
-        bracket_match = re.search(r"\[(.*?)\]", event_name)
-        edition_keyword = bracket_match.group(1).strip().lower() if bracket_match else ""
-        clean_name = event_name.split("[")[0].replace("RE", "").strip().lower()
-
-        seen_ids: set[int] = set()
-        all_missions = [
-            m
-            for grp in data
-            if isinstance(grp, dict)
-            for m in grp.get("missions", [])
-            if (m_id := m.get("id")) and m_id not in seen_ids and not seen_ids.add(m_id)
-        ]
-
-        matched: list[dict[str, Any]] = []
-        for keyword in (edition_keyword, clean_name):
-            if keyword:
-                matched = [
-                    m
-                    for m in all_missions
-                    if keyword in (m.get("description") or "").lower()
-                    or keyword in (m.get("name") or "").lower()
-                ]
-            if matched:
-                break
-
-        return _filter_missions_by_stage(matched, stage_num)
+        return match_challenge_missions(data, event_name, stage_num)
