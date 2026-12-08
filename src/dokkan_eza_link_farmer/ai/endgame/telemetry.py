@@ -148,7 +148,7 @@ class CulpritAttribution:
     direct_culprit_slot: int | None = None  # 1, 2, 3, or 7
     is_friend_leader: bool = False
     is_ambiguous: bool = False
-    vulnerability_shares: dict[int, float] = field(default_factory=dict)
+    vulnerability_shares: dict[int, float] = field(default_factory=dict[int, float])
     lethal_frame: CombatFrame | None = None
     reason: str = ""
 
@@ -168,9 +168,9 @@ class PostDefeatDecision:
     """Decision produced by EpisodicMemory post-defeat evaluation."""
 
     action: str  # "InstantRetry", "DemoteLeader", "SurgicalReplace"
-    team: list[DokkanCard] = field(default_factory=list)
-    replaced_card_ids: list[int] = field(default_factory=list)
-    new_card_ids: list[int] = field(default_factory=list)
+    team: list[DokkanCard] = field(default_factory=list["DokkanCard"])
+    replaced_card_ids: list[int] = field(default_factory=list[int])
+    new_card_ids: list[int] = field(default_factory=list[int])
     reason: str = ""
     demoted_leader_id: int | None = None
     new_leader_id: int | None = None

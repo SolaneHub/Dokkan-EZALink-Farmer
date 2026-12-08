@@ -28,7 +28,11 @@ from dokkan_eza_link_farmer.ai.card_heuristics import (
 )
 from dokkan_eza_link_farmer.ai.endgame.telemetry import PostDefeatDecision
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.core.system_tools import AppPaths
+from dokkan_eza_link_farmer.core.system_tools import (
+    CURRENT_SCHEMA_VERSION,
+    AppPaths,
+    validate_schema_version,
+)
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.boss_models import BossStage
@@ -50,7 +54,11 @@ class EpisodicMemory:
             Path(cache_path) if cache_path is not None else Path(AppPaths.get_ai_memory_path())
         )
         self.ephemeral = ephemeral
-        self._data: dict[str, Any] = {"schema_version": 3, "updated_at": "", "stages": {}}
+        self._data: dict[str, Any] = {
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "updated_at": "",
+            "stages": {},
+        }
         self.load()
 
     @property
@@ -61,7 +69,7 @@ class EpisodicMemory:
         """Loads schema v3 memory from cache_path if it exists."""
         if not self.cache_path.exists():
             self._data = {
-                "schema_version": 3,
+                "schema_version": CURRENT_SCHEMA_VERSION,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "stages": {},
             }
@@ -69,22 +77,27 @@ class EpisodicMemory:
         try:
             with open(self.cache_path, encoding="utf-8") as f:
                 content = json.load(f)
-                if (
-                    isinstance(content, dict)
-                    and content.get("schema_version") == 3
-                    and "stages" in content
-                ):
-                    self._data = content
-                else:
-                    self._data = {
-                        "schema_version": 3,
-                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                        "stages": {},
-                    }
-        except Exception as e:
+            validated = validate_schema_version(
+                content,
+                expected=CURRENT_SCHEMA_VERSION,
+                source=str(self.cache_path),
+            )
+            if isinstance(validated.get("stages"), dict):
+                self._data = validated
+            else:
+                logger.warning(
+                    "Invalid episodic memory stages payload in %s; resetting to empty state.",
+                    self.cache_path,
+                )
+                self._data = {
+                    "schema_version": CURRENT_SCHEMA_VERSION,
+                    "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "stages": {},
+                }
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             logger.warning("Failed to load episodic memory from %s: %s", self.cache_path, e)
             self._data = {
-                "schema_version": 3,
+                "schema_version": CURRENT_SCHEMA_VERSION,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "stages": {},
             }
@@ -94,7 +107,7 @@ class EpisodicMemory:
         """Atomically saves schema v3 memory cache to JSON file (no-op if ephemeral)."""
         if self.ephemeral:
             return
-        self._data["schema_version"] = 3
+        self._data["schema_version"] = CURRENT_SCHEMA_VERSION
         self._data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         temp_file = None
@@ -434,7 +447,7 @@ class EpisodicMemory:
             is_cov, boost, _ = is_covered_by_leader(card, leader)
             return boost if is_cov else 0.0
 
-        main_lead_cats = (
+        main_lead_cats: set[int] = (
             set(leader.leader_spec.main_category_ids)
             if leader.leader_spec and leader.leader_spec.main_category_ids
             else set()

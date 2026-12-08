@@ -20,16 +20,30 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
 from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
+from dokkan_eza_link_farmer.ai.endgame.retry_policy import (
+    EndgameResult,
+    EndgameRunnerState,
+    EndgameStageOutcome,
+    apply_post_defeat_decision,
+    build_endgame_result,
+    build_live_team_recommendation,
+    has_mission_restrictions,
+    is_final_boss_phase,
+    needs_box_enrichment,
+    resolve_batches_to_run,
+    resolve_cached_winning_team,
+    resolve_mission_event_context,
+    resolve_preferred_difficulty_key,
+    select_difficulty_fallback_order,
+)
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatFrame,
     CombatRingBuffer,
@@ -38,7 +52,6 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     PostDefeatDecision,
     TurnSnapshot,
 )
-from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
 from dokkan_eza_link_farmer.ai.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -47,71 +60,17 @@ from dokkan_eza_link_farmer.ai.mission_solver import (
 )
 from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
 from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
 from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
 from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
 
 if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.team_models import TeamRecommendation
     from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
     from dokkan_eza_link_farmer.automation.vision import VisionProtocol
     from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 
 logger = logging.getLogger(__name__)
-
-
-class EndgameStageOutcome(StrEnum):
-    """Outcome of a single combat run."""
-
-    VICTORY = "victory"
-    DEFEAT = "defeat"
-    ABORTED = "aborted"
-
-
-class EndgameRunnerState(StrEnum):
-    """Internal state machine states for EndgameRunner."""
-
-    IDLE = "IDLE"
-    STEP_A_INIT = "STEP_A_INIT"
-    STEP_B_FORMATION = "STEP_B_FORMATION"
-    STEP_C_START = "STEP_C_START"
-    STEP_C_OBSERVE = "STEP_C_OBSERVE"
-    STEP_D_OUTCOME = "STEP_D_OUTCOME"
-    COMPLETED = "COMPLETED"
-    MAX_ATTEMPTS_REACHED = "MAX_ATTEMPTS_REACHED"
-    STOPPED = "STOPPED"
-
-
-@dataclass(slots=True)
-class EndgameResult:
-    """Summary result of an autonomous EndgameRunner session."""
-
-    success: bool
-    attempts: int
-    winning_team: list[DokkanCard] = field(default_factory=list)
-    stage: BossStage | None = None
-    decisions: list[PostDefeatDecision] = field(default_factory=list)
-    failure_reports: list[FailureReport] = field(default_factory=list)
-    message: str = ""
-    cleared_batches: int = 0
-    total_batches: int = 0
-    cleared_missions: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "success": self.success,
-            "attempts": self.attempts,
-            "winning_team_ids": [c.id for c in self.winning_team],
-            "stage_id": self.stage.stage_id if self.stage else None,
-            "stage_name": self.stage.stage_name if self.stage else "",
-            "decisions": [d.to_dict() for d in self.decisions],
-            "failure_reports": [r.to_dict() for r in self.failure_reports],
-            "message": self.message,
-            "cleared_batches": self.cleared_batches,
-            "total_batches": self.total_batches,
-            "cleared_missions": self.cleared_missions,
-        }
-
 
 # Type signature for optional injected battle simulator (used in unit/integration testing)
 BattleSimulatorFn = Callable[
@@ -265,16 +224,9 @@ class EndgameRunner:
 
     def load_and_bundle_missions(self, stage: BossStage | None = None) -> list[MissionBatch]:
         """Loads all missions for the target event from DokkanDB and bundles them for the stage."""
-        target_stage = stage or self.boss_stage
-        ev_name = self.target_event.get("name", "") or (
-            target_stage.event_name if target_stage else ""
+        ev_name, ev_id, stage_num = resolve_mission_event_context(
+            self.target_event, stage or self.boss_stage, self.stage_num
         )
-        ev_id = int(
-            self.target_event.get("id") or (target_stage.event_id if target_stage else 0) or 0
-        )
-        stage_num = self.stage_num
-        if stage_num is None and target_stage and target_stage.stage_id:
-            stage_num = ((int(target_stage.stage_id) // 10) % 1000) or 1
         raw_missions = self.dokkandb.get_challenge_missions(
             ev_name, stage_num=stage_num, event_id=ev_id
         )
@@ -305,15 +257,8 @@ class EndgameRunner:
 
         if resolved_path:
             try:
-                content = load_user_box_data(str(resolved_path))
-                items = content.get("cards", [])
-
-                needs_enrichment = any(
-                    isinstance(it, dict)
-                    and (it.get("leader_spec") is None or it.get("category_ids") is None)
-                    for it in items
-                )
-                if needs_enrichment:
+                items = load_user_box_data(str(resolved_path)).get("cards", [])
+                if needs_box_enrichment(items):
                     self.log(
                         f"[Step A] Detected un-enriched cards in {resolved_path}. Running automatic Box Enrichment..."
                     )
@@ -322,15 +267,14 @@ class EndgameRunner:
 
                     syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())
                     loaded_cards = syncer.sync_box_details(
-                        box_file=str(resolved_path),
-                        save_to_file=True,
+                        box_file=str(resolved_path), save_to_file=True
                     )
                 else:
-                    for it in items:
-                        if not isinstance(it, dict):
-                            continue
-                        loaded_cards.append(DokkanCard.from_dict(it))
-
+                    loaded_cards = [
+                        DokkanCard.from_dict(cast("dict[str, Any]", it))
+                        for it in items
+                        if isinstance(it, dict)
+                    ]
                 self.log(
                     f"[Step A] Loaded {len(loaded_cards)} cards from user box: {resolved_path}"
                 )
@@ -363,33 +307,23 @@ class EndgameRunner:
 
         # Check if memory already has a recorded winning team for this stage
         # When dry_run, force_solve or mission constraints are active, ignore cached winning teams
-        has_mission_restrictions = bool(
-            self.mission_batch
-            and (
-                getattr(self.mission_batch, "required_categories", None)
-                or getattr(self.mission_batch, "requires_rainbow", False)
-                or getattr(self.mission_batch, "requires_all_super", False)
-                or getattr(self.mission_batch, "requires_all_extreme", False)
-            )
-        )
+        restricted = has_mission_restrictions(self.mission_batch)
         winning_ids = (
             None
-            if (self.dry_run or self.force_solve or has_mission_restrictions)
+            if (self.dry_run or self.force_solve or restricted)
             else self.memory.get_winning_team(stage.stage_id)
         )
-        if winning_ids and len(winning_ids) >= 6:
-            box_map = {c.id: c for c in self.user_box}
-            if all(cid in box_map for cid in winning_ids[:6]):
-                self.current_team = [box_map[cid] for cid in winning_ids[:6]]
-                self.log(
-                    f"[Step A] Loaded previously successful Winning Team ({[c.name for c in self.current_team]})."
-                )
-                table_str = format_team_summary_table(self.current_team)
-                self.log(f"\n[Step A] Loaded Winning Team Summary Table:\n{table_str}\n")
-                return self.current_team
+        cached_team = resolve_cached_winning_team(self.user_box, winning_ids)
+        if cached_team is not None:
+            self.current_team = cached_team
+            self.log(
+                "[Step A] Loaded previously successful Winning Team: "
+                + ", ".join(f"[{c.id}] {c.name}" for c in self.current_team)
+            )
+            return self.current_team
 
         # Synthesize optimal initial team using TeamBuilder & Constraint Solver
-        if has_mission_restrictions and self.mission_batch is not None:
+        if restricted and self.mission_batch is not None:
             summary_str = getattr(self.mission_batch, "summary", "")
             self.log(f"[Step A] Synthesizing mission-tailored 6-card team ({summary_str})...")
         else:
@@ -402,13 +336,12 @@ class EndgameRunner:
         )
         self.last_recommendation = rec
         self.current_team = list(rec.all_cards)
-        table_str = format_team_summary_table(self.current_team)
         self.log(
             f"[Step A] Generated Team: Leader={self.current_team[0].name} | "
             f"Rotations=({rec.rotation_a.slot1.name} & {rec.rotation_a.slot2.name} / "
-            f"{rec.rotation_b.slot1.name} & {rec.rotation_b.slot2.name})"
+            f"{rec.rotation_b.slot1.name} & {rec.rotation_b.slot2.name}) | "
+            f"Roster=[{', '.join(f'{c.id}:{c.name}' for c in self.current_team)}]"
         )
-        self.log(f"\n[Step A] Synthesized Team Summary Table:\n{table_str}\n")
         if rec.tactical_analysis:
             self.log(f"[Step A] Tactical Guide:\n{rec.tactical_analysis}\n")
         return self.current_team
@@ -474,8 +407,6 @@ class EndgameRunner:
                 if outcome_str == "victory"
                 else EndgameStageOutcome.DEFEAT
             )
-
-            # Record turn snapshot and frames into tracker
             if snapshot:
                 self.telemetry_tracker.last_snapshot = snapshot
                 self.telemetry_tracker.current_turn = snapshot.turn_number
@@ -484,27 +415,17 @@ class EndgameRunner:
                 self.telemetry_tracker.ring_buffer.clear()
                 for fr in frames:
                     self.telemetry_tracker.record_frame(fr)
-
             return outcome, snapshot, frames or []
 
         # 2. Dry-Run / Simulated Hardware Mode (when ADB is not connected)
         is_connected = False
         if self.adb:
-            try:
+            with contextlib.suppress(Exception):
                 is_connected = bool(self.adb.is_connected())
-            except Exception:
-                is_connected = False
 
         if self.dry_run or not is_connected or not self.vision or not self.detector:
             self.log(f"[Step C] Simulating live combat in Dry-Run mode (attempt {attempt_num})...")
-            self.log("  1. Selecting Friend Leader (checking button_friend_refresh.png)...")
-            self.log("  2. Tapping button_start.png...")
-            self.log("  3. Verifying Auto-Battle is ON (btn_auto_battle_on.png)...")
-            self.log("  4. Running observation telemetry ring buffer...")
-
-            # In dry run, simulate clear on first attempt unless max_attempts > 1
             last_phase = stage.phases[-1] if stage.phases else BossPhase()
-            rot = self.current_team[:3]
             snap = self.telemetry_tracker.start_turn(
                 turn_number=3,
                 boss_phase_index=len(stage.phases) or 1,
@@ -512,11 +433,10 @@ class EndgameRunner:
                 boss_element_name=last_phase.element_name,
                 boss_hp_percent=0.0,
                 player_hp_percent=100.0,
-                active_rotation=rot,
+                active_rotation=self.current_team[:3],
             )
             return EndgameStageOutcome.VICTORY, snap, []
 
-        # 3. Live Hardware Execution Loop via ADB & Vision
         return self._run_live_combat_loop(attempt_num, stage)
 
     def _get_task_helper(self) -> BaseTask:
@@ -592,12 +512,7 @@ class EndgameRunner:
 
     def _resolve_preferred_difficulty_key(self) -> str:
         """Resolves normalized template suffix (e.g. 'super3', 'z_hard', 'hard')."""
-        pref_diff = (self.preferred_difficulty or "").lower().strip().replace("-", "_")
-        if not pref_diff and self.difficulty is not None:
-            from dokkan_eza_link_farmer.ai.boss_models import DIFFICULTY_NAMES
-
-            pref_diff = DIFFICULTY_NAMES.get(self.difficulty, "").lower().replace("-", "_")
-        return pref_diff
+        return resolve_preferred_difficulty_key(self.preferred_difficulty, self.difficulty)
 
     def select_difficulty_on_stage_select(
         self, screen: Any, w: int, h: int, meta: dict[str, Any]
@@ -605,25 +520,12 @@ class EndgameRunner:
         """Selects the requested difficulty template (or highest fallback) on STAGE_SELECT."""
         if self.adb is None or self.vision is None:
             return
-        pref_diff = self._resolve_preferred_difficulty_key()
-        if pref_diff:
-            pref_key = f"diff_{pref_diff}"
-            template_match = meta.get(pref_key) or self.vision.find_template(screen, pref_key)
+        for key in select_difficulty_fallback_order(self._resolve_preferred_difficulty_key()):
+            template_match = meta.get(key) or self.vision.find_template(screen, key)
             if template_match:
                 self.adb.tap(template_match[0], template_match[1], delay_after=1.5)
                 return
-
-        diff_super2 = meta.get("diff_super2") or self.vision.find_template(screen, "diff_super2")
-        diff_super = meta.get("diff_super") or self.vision.find_template(screen, "diff_super")
-        diff_z_hard = meta.get("diff_z_hard") or self.vision.find_template(screen, "diff_z_hard")
-        if diff_super2 and pref_diff in ("", "super2", "super3"):
-            self.adb.tap(diff_super2[0], diff_super2[1], delay_after=1.5)
-        elif diff_super:
-            self.adb.tap(diff_super[0], diff_super[1], delay_after=1.5)
-        elif diff_z_hard:
-            self.adb.tap(diff_z_hard[0], diff_z_hard[1], delay_after=1.5)
-        else:
-            self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=1.5)
+        self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=1.5)
 
     def _handle_smart_battle_turn(
         self,
@@ -686,27 +588,25 @@ class EndgameRunner:
             w = meta.get("screen_width", 1080)
             h = meta.get("screen_height", 1920)
 
+            if victory_seen and state in (
+                GameState.HOME_SCREEN,
+                GameState.MODE_SELECT,
+                GameState.EVENT_SELECT,
+                GameState.STAGE_SELECT,
+            ):
+                return True
+
             if state == GameState.HOME_SCREEN:
-                if victory_seen:
-                    return True
                 self.log("Home screen detected. Tapping Start...")
-                if "start_button" in meta:
-                    self.adb.tap(*meta["start_button"], delay_after=2.0)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.64), delay_after=2.0)
+                pt = meta.get("start_button", (int(w * 0.50), int(h * 0.64)))
+                self.adb.tap(pt[0], pt[1], delay_after=2.0)
 
             elif state == GameState.MODE_SELECT:
-                if victory_seen:
-                    return True
                 self.log("Mode select screen detected. Tapping Event button...")
-                if "event_button" in meta:
-                    self.adb.tap(*meta["event_button"], delay_after=2.0)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.32), delay_after=2.0)
+                pt = meta.get("event_button", (int(w * 0.50), int(h * 0.32)))
+                self.adb.tap(pt[0], pt[1], delay_after=2.0)
 
             elif state == GameState.EVENT_SELECT:
-                if victory_seen:
-                    return True
                 self.log("Event screen detected. Switching to Challenge tab...")
                 self.adb.tap(int(w * 0.50), int(h * 0.19), delay_after=2.0)
                 if not self.navigate_to_challenge_banner(w, h):
@@ -714,8 +614,6 @@ class EndgameRunner:
                     self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=2.5)
 
             elif state == GameState.STAGE_SELECT:
-                if victory_seen:
-                    return True
                 self.select_difficulty_on_stage_select(screen, w, h, meta)
 
             elif state == GameState.FRIEND_SELECT:
@@ -775,52 +673,7 @@ class EndgameRunner:
         return victory_seen
 
     def _build_live_team_recommendation(self) -> TeamRecommendation | None:
-        if not self.current_team:
-            return None
-        if isinstance(self.last_recommendation, TeamRecommendation) and [
-            c.id for c in self.last_recommendation.all_cards
-        ] == [c.id for c in self.current_team]:
-            return self.last_recommendation
-
-        rot_a = (
-            RotationPair(
-                slot1=self.current_team[0],
-                slot2=self.current_team[1],
-                shared_links=[],
-                shared_ki_links=[],
-                synergy_score=0.0,
-            )
-            if len(self.current_team) >= 2
-            else RotationPair(
-                slot1=self.current_team[0],
-                slot2=self.current_team[0],
-                shared_links=[],
-                shared_ki_links=[],
-                synergy_score=0.0,
-            )
-        )
-        rot_b = (
-            RotationPair(
-                slot1=self.current_team[2],
-                slot2=self.current_team[3],
-                shared_links=[],
-                shared_ki_links=[],
-                synergy_score=0.0,
-            )
-            if len(self.current_team) >= 4
-            else rot_a
-        )
-        floaters = self.current_team[4:6] if len(self.current_team) >= 6 else []
-        friend_lead = floaters[0] if floaters else self.current_team[0]
-        return TeamRecommendation(
-            leader=self.current_team[0],
-            friend_leader=friend_lead,
-            rotation_a=rot_a,
-            rotation_b=rot_b,
-            floaters=floaters,
-            all_cards=list(self.current_team),
-            tactical_analysis="Live endgame attempt",
-        )
+        return build_live_team_recommendation(self.current_team, self.last_recommendation)
 
     def _run_live_combat_loop(
         self,
@@ -887,16 +740,15 @@ class EndgameRunner:
                 self.log(
                     f"[Step D] Registered Winning Team in ai_memory.json: {[c.name for c in self.current_team]}"
                 )
-            table_str = format_team_summary_table(self.current_team)
-            self.log(f"\n🏆 Final Winning Team Summary Table:\n{table_str}\n")
+            self.log(
+                "🏆 Final Winning Team: "
+                + ", ".join(f"[{c.id}] {c.name}" for c in self.current_team)
+            )
             return True
 
         if outcome == EndgameStageOutcome.DEFEAT:
             self.log("\n💀 [Step D] Defeat detected. Evaluating Episodic Decision Tree...")
-            is_final = False
-            if stage.phases:
-                cur_phase_idx = self.telemetry_tracker.current_phase_index
-                is_final = cur_phase_idx >= len(stage.phases)
+            is_final = is_final_boss_phase(stage, self.telemetry_tracker.current_phase_index)
 
             _attrib, report, decision = self.telemetry_tracker.handle_defeat(
                 stage_id=stage.stage_id,
@@ -910,40 +762,17 @@ class EndgameRunner:
 
             self.failure_reports_history.append(report)
             self.decisions_history.append(decision)
-
             self.log(
                 f"[Step D] Failure Classification: {report.classification} | Reason: {report.reason}"
             )
             self.log(f"[Step D] Decision Tree Action: {decision.action} -> {decision.reason}")
 
-            # Apply Decision Tree Team Modification
-            if (
-                decision.action
-                in ("SurgicalReplace", "SurgicalSwap", "DemoteLeader", "LeaderSwitch")
-                and decision.team
-            ):
-                # Check for single culprit slot replacement
-                culprit_slot = getattr(decision, "culprit_slot", None)
-                if culprit_slot is None and len(decision.replaced_card_ids) == 1:
-                    replaced_id = decision.replaced_card_ids[0]
-                    for idx, c in enumerate(self.current_team):
-                        if c.id == replaced_id:
-                            culprit_slot = idx + 1
-                            break
-                self.pending_target_slot = culprit_slot
-
-                self.current_team = list(decision.team)
-                self.log(
-                    f"[Step D] Adapted Team for next attempt: {[c.name for c in self.current_team]} (target_slot={self.pending_target_slot})"
-                )
-                table_str = format_team_summary_table(self.current_team)
-                self.log(f"\n[Step D] Adapted Team Summary Table for next attempt:\n{table_str}\n")
-            elif decision.action in ("InstantRetry", "instant_retry"):
-                self.pending_target_slot = None
-                self.log(
-                    "[Step D] Tactical RNG / Friend Leader defeat: Retrying with unchanged team."
-                )
-
+            adaptation = apply_post_defeat_decision(self.current_team, decision)
+            self.pending_target_slot = adaptation.pending_target_slot
+            if adaptation.team_changed:
+                self.current_team = adaptation.adapted_team
+            if adaptation.log_message:
+                self.log(adaptation.log_message)
             return False
 
         # Aborted or stopped
@@ -1014,15 +843,14 @@ class EndgameRunner:
         self.decisions_history.clear()
         self.failure_reports_history.clear()
 
-        if self.mission_batches:
-            batches_to_run: list[MissionBatch | None] = list(self.mission_batches)
-        elif self.mission_batch is not None:
-            batches_to_run = [self.mission_batch]
-        elif self.auto_bundle_missions:
-            bundled = self.load_and_bundle_missions(target_stage)
-            batches_to_run = list(bundled) if bundled else [MissionBatch(missions=[])]
-        else:
-            batches_to_run = [None]
+        bundled = self.load_and_bundle_missions(target_stage) if self.auto_bundle_missions else None
+        batches_to_run: list[MissionBatch | None] = resolve_batches_to_run(
+            mission_batches=self.mission_batches,
+            mission_batch=self.mission_batch,
+            auto_bundle_missions=self.auto_bundle_missions,
+            bundled=bundled,
+            empty_batch_factory=lambda: MissionBatch(missions=[]),
+        )
 
         total_batches = len(batches_to_run)
         self.log(
@@ -1063,49 +891,25 @@ class EndgameRunner:
         all_cleared = cleared_batches == total_batches and not self.is_stopped()
         if all_cleared:
             self.current_state = EndgameRunnerState.COMPLETED
-            if total_batches > 1:
-                msg = (
-                    f"Cleared all {cleared_batches}/{total_batches} mission batches "
-                    f"({self.total_cleared_missions} missions) in {self.current_attempt} attempt(s)!"
-                )
-            else:
-                msg = (
-                    f"Stage {target_stage.stage_name} cleared in {self.current_attempt} attempt(s)!"
-                )
-            self.log(f"\n🏆 SUCCESS: {msg}")
-            return EndgameResult(
-                success=True,
-                attempts=self.current_attempt,
-                winning_team=last_winning_team or self.current_team,
-                stage=target_stage,
-                decisions=self.decisions_history,
-                failure_reports=self.failure_reports_history,
-                message=msg,
-                cleared_batches=cleared_batches,
-                total_batches=total_batches,
-                cleared_missions=self.total_cleared_missions,
-            )
-
-        if not self.is_stopped():
+        elif not self.is_stopped():
             self.current_state = EndgameRunnerState.MAX_ATTEMPTS_REACHED
-        msg = (
-            f"Failed to clear stage after {self.current_attempt} attempts."
-            if total_batches == 1
-            else f"Cleared {cleared_batches}/{total_batches} batches after {self.current_attempt} attempts."
-        )
-        self.log(f"\n❌ LIMIT REACHED: {msg}")
-        return EndgameResult(
-            success=False,
+
+        result = build_endgame_result(
+            success=all_cleared,
             attempts=self.current_attempt,
-            winning_team=last_winning_team,
+            winning_team=(last_winning_team or self.current_team)
+            if all_cleared
+            else last_winning_team,
             stage=target_stage,
             decisions=self.decisions_history,
             failure_reports=self.failure_reports_history,
-            message=msg,
             cleared_batches=cleared_batches,
             total_batches=total_batches,
             cleared_missions=self.total_cleared_missions,
         )
+        prefix = "\n🏆 SUCCESS: " if all_cleared else "\n❌ LIMIT REACHED: "
+        self.log(f"{prefix}{result.message}")
+        return result
 
 
 __all__ = [
