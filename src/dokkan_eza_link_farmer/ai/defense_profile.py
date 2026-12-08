@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -34,7 +34,7 @@ class TeamConditionalBuff:
 
     condition_type: str = "class_count"
     req_class: str | None = None
-    req_categories: list[str] = field(default_factory=list)
+    req_categories: list[str] = field(default_factory=list[str])
     name_substr: str | None = None
     min_allies: int = 1
     all_allies: bool = False
@@ -77,6 +77,7 @@ class TeamConditionalBuff:
             return data
         if not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         return cls(
             condition_type=_safe_str(data.get("condition_type"), "class_count"),
             req_class=data.get("req_class"),

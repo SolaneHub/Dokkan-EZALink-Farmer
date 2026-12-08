@@ -4,14 +4,15 @@ import copy
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.formatters import (
-    format_stage_tactical_briefing,
-    format_team_summary_table,
-    generate_deterministic_tactical_guide,
+from dokkan_eza_link_farmer.ai.passive_parser import (
+    calculate_team_conditional_defense,
+    get_defense_profile,
+    parse_defense_mechanics,
 )
+from dokkan_eza_link_farmer.ai.passive_text_rules import BEFORE_RECEIVING_PATTERNS
 from dokkan_eza_link_farmer.ai.solver import (
     CandidateEvaluation,
     DokkanConstraintSolver,
@@ -97,15 +98,13 @@ class TeamBuilder:
                 synergy_score=rot_b.synergy_score,
             )
 
-        _ = boss_target
-        tactical_guide = generate_deterministic_tactical_guide(
+        _ = (boss_target, language)
+        tactical_guide = self._build_compact_tactical_summary(
             rot_a=rot_a,
             rot_b=rot_b,
             floaters=floaters,
             leader=leader,
             friend=friend,
-            boss_stage=boss_stage,
-            language=language,
         )
 
         return TeamRecommendation(
@@ -245,12 +244,8 @@ class TeamBuilder:
         team_cards: list[DokkanCard] = list(solver_res.team_cards)
         shortlist: list[CandidateEvaluation] = list(solver_res.shortlist)
 
-        boss_target_str = (
-            format_stage_tactical_briefing(boss_stage, language=language) if boss_stage else None
-        )
         team_rec = self.build_team_plan(
             team_cards,
-            boss_target=boss_target_str,
             language=language,
             friend_leader=solver_res.effective_friend_leader,
             candidate_pool=eff_friend_pool,
@@ -262,10 +257,57 @@ class TeamBuilder:
             if getattr(mission_batch, "requires_no_items", False):
                 team_rec.recommended_items = []
 
-        table_str = format_team_summary_table(team_cards)
-        logger.info(f"\n[TeamBuilder] Optimal Team Selection:\n{table_str}\n")
+        compact_team = ", ".join(f"[{c.id}] {c.name}" for c in team_cards)
+        logger.info("[TeamBuilder] Optimal Team Selection: %s", compact_team)
 
         return team_rec, shortlist
+
+    @staticmethod
+    def _build_compact_tactical_summary(
+        rot_a: RotationPair,
+        rot_b: RotationPair,
+        floaters: list[DokkanCard],
+        leader: DokkanCard,
+        friend: DokkanCard,
+    ) -> str:
+        """Builds a language-neutral compact rotation summary for domain models and logs."""
+
+        def _label(card: DokkanCard) -> str:
+            if card is friend or getattr(card, "is_friend_leader", False):
+                return f"{card.name} [Friend Leader]"
+            if card is leader:
+                return f"{card.name} [Leader]"
+            return card.name
+
+        fl_str = ", ".join(_label(f) for f in floaters)
+        return (
+            f"Rotation A: {_label(rot_a.slot1)} + {_label(rot_a.slot2)} | "
+            f"Rotation B: {_label(rot_b.slot1)} + {_label(rot_b.slot2)} | "
+            f"Floaters: {fl_str}"
+        )
+
+    @staticmethod
+    def get_card_defense_profile(card: DokkanCard) -> Any:
+        """Returns the computed defense profile for a card."""
+        return get_defense_profile(card)
+
+    @staticmethod
+    def get_team_conditional_defense(
+        card: DokkanCard, team_cards: list[DokkanCard]
+    ) -> dict[str, Any]:
+        """Returns team-conditional defensive bonuses for a card within the given roster."""
+        return calculate_team_conditional_defense(card, team_cards)
+
+    @staticmethod
+    def get_card_defense_mechanics(card: DokkanCard) -> dict[str, Any]:
+        """Returns parsed defense mechanics for a card."""
+        return parse_defense_mechanics(card)
+
+    @staticmethod
+    def is_before_receiving_dr(card: DokkanCard) -> bool:
+        """Returns True if the card's passive has 'before receiving an attack' DR phrasing."""
+        p_low = (getattr(card, "passive_skill", "") or "").lower()
+        return any(pat in p_low for pat in BEFORE_RECEIVING_PATTERNS)
 
     def build_team(
         self,
@@ -323,11 +365,13 @@ class TeamBuilder:
 
         def _stub_cats(raw: dict[str, Any]) -> set[int]:
             cats: set[int] = set()
-            for c in raw.get("category_ids") or raw.get("categories") or []:
-                if isinstance(c, dict) and c.get("id") is not None:
-                    cats.add(int(c["id"]))
-                elif isinstance(c, (int, str)) and str(c).isdigit():
-                    cats.add(int(c))
+            for raw_c in list(raw.get("category_ids") or raw.get("categories") or []):
+                if isinstance(raw_c, dict):
+                    c_dict = cast("dict[str, Any]", raw_c)
+                    if c_dict.get("id") is not None:
+                        cats.add(int(c_dict["id"]))
+                elif isinstance(raw_c, (int, str)) and str(raw_c).isdigit():
+                    cats.add(int(raw_c))
             return cats
 
         non_excluded = [s for s in all_stubs if (cid := _stub_id(s)) > 0 and cid not in excluded]
@@ -435,7 +479,7 @@ class TeamBuilder:
             {
                 int(lid)
                 for c in cards
-                for lid in (getattr(c, "link_ids", None) or [])
+                for lid in list(getattr(c, "link_ids", None) or [])
                 if int(lid) > 0
             }
         )
@@ -482,13 +526,14 @@ class TeamBuilder:
         for c in card_dicts:
             if not isinstance(c, dict):
                 continue
+            c_dict = cast("dict[str, Any]", c)
             try:
-                cards.append(DokkanCard.from_dict(c))
+                cards.append(DokkanCard.from_dict(c_dict))
             except (ValueError, TypeError, KeyError, AttributeError):
                 try:
-                    cards.append(syncer.build_dokkan_card(c))
+                    cards.append(syncer.build_dokkan_card(c_dict))
                 except (ValueError, TypeError, KeyError, AttributeError) as inner_e:
-                    logger.debug(f"Failed parsing card {c.get('id')}: {inner_e}")
+                    logger.debug(f"Failed parsing card {c_dict.get('id')}: {inner_e}")
 
         if not cards:
             raise ValueError(

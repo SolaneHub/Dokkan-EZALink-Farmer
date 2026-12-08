@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from dokkan_eza_link_farmer.ai._coerce import safe_int, safe_str
 
@@ -96,8 +96,8 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
     name = safe_str(data.get("active_skill_name"), "").strip()
     cond = " ".join(safe_str(data.get("active_skill_condition"), "").split())
     eff = " ".join(safe_str(data.get("active_skill_effect"), "").split())
-    rows = data.get("active_skills_rows") or []
-    cau_rows = data.get("active_skill_causality_rows") or []
+    rows = cast("list[Any]", data.get("active_skills_rows") or [])
+    cau_rows = cast("list[Any]", data.get("active_skill_causality_rows") or [])
 
     if not name and not eff and not rows:
         return None
@@ -110,9 +110,10 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
     requires_no_domain = False
     is_reversible_exchange = "reversible exchange" in cond_low
 
-    for c in cau_rows:
-        if not isinstance(c, dict):
+    for raw_c in cau_rows:
+        if not isinstance(raw_c, dict):
             continue
+        c = cast("dict[str, Any]", raw_c)
         ctype = safe_int(c.get("causality_type"), -1)
         v1 = safe_int(c.get("cau_val1"), 0)
         if ctype in (5, 55) and v1 >= 0:
@@ -142,9 +143,10 @@ def parse_active_skill_structured(data: dict[str, Any]) -> ParsedActiveSkill | N
     transforms_to = 0
     is_giant = "giant form" in eff_low or "giant ape" in eff_low or "rage" in eff_low
 
-    for r in rows:
-        if not isinstance(r, dict):
+    for raw_r in rows:
+        if not isinstance(raw_r, dict):
             continue
+        r = cast("dict[str, Any]", raw_r)
         etype = safe_int(r.get("efficacy_type"), -1)
         calc = safe_int(r.get("calc_option"), -1)
         v1 = safe_int(r.get("eff_val1"), 0)
@@ -259,7 +261,7 @@ def parse_standby_structured(
     name = safe_str(data.get("standby_skill_name"), "").strip()
     cond = " ".join(safe_str(data.get("standby_skill_condition"), "").split())
     eff = " ".join(safe_str(data.get("standby_skill_effect"), "").split())
-    raw_finish_names = data.get("finish_skill_names") or []
+    raw_finish_names = cast("list[Any]", data.get("finish_skill_names") or [])
     finish_names = tuple(str(n).strip() for n in raw_finish_names if n)
 
     if not name and not eff and not finish_names:
@@ -269,7 +271,9 @@ def parse_standby_structured(
     standby_form_id = tids[0] if (name and tids) else 0
     min_turn = _extract_min_turn_from_text(cond, default=3)
     duration = _extract_duration_from_text(eff, default=5)
-    eff_low = f"{eff} {' '.join(str(x) for x in (data.get('finish_skill_effects') or []))}".lower()
+    eff_low = (
+        f"{eff} {' '.join(str(x) for x in cast('list[Any]', data.get('finish_skill_effects') or []))}"
+    ).lower()
 
     return ParsedStandby(
         name=name,

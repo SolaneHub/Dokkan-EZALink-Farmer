@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.core.system_tools import (
     CURRENT_SCHEMA_VERSION,
@@ -39,12 +39,15 @@ class OwnershipStore:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                owned_raw = data.get("owned", [])
-                missing_raw = data.get("missing", [])
+                data_dict = cast("dict[str, Any]", data)
+                owned_raw: Any = data_dict.get("owned", [])
+                missing_raw: Any = data_dict.get("missing", [])
                 if isinstance(owned_raw, list):
-                    self._owned = {int(x) for x in owned_raw if str(x).isdigit()}
+                    self._owned = {int(x) for x in cast("list[Any]", owned_raw) if str(x).isdigit()}
                 if isinstance(missing_raw, list):
-                    self._missing = {int(x) for x in missing_raw if str(x).isdigit()}
+                    self._missing = {
+                        int(x) for x in cast("list[Any]", missing_raw) if str(x).isdigit()
+                    }
                 # Enforce mutual exclusion on load
                 self._missing -= self._owned
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:

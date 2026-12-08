@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.card_heuristics import (
     evaluate_kit_power,
@@ -75,17 +75,31 @@ class StageContext:
 class SolveEvalCache:
     """Per-solve cache keyed by Python object identity `id(card)` to skip duplicate work."""
 
-    base_name_by_id: dict[int, str] = field(default_factory=dict)
-    links_set_by_id: dict[int, set[str]] = field(default_factory=dict)
-    kit_power_by_id: dict[int, float] = field(default_factory=dict)
-    s1_base_by_id: dict[int, bool] = field(default_factory=dict)
-    gimmicks_by_id: dict[int, tuple[float, list[str], list[str]]] = field(default_factory=dict)
-    enemy_cond_by_id: dict[int, tuple[bool, list[int]]] = field(default_factory=dict)
-    sot_def_by_key: dict[tuple[int, float], int] = field(default_factory=dict)
-    phase_sim_by_key: dict[tuple[int, float], tuple[Any, ...]] = field(default_factory=dict)
-    lead_boost_by_pair: dict[tuple[int, int], float] = field(default_factory=dict)
-    base_eval_by_lead: dict[tuple[int, float, str], Any] = field(default_factory=dict)
-    base_eval_by_pair: dict[tuple[int, int, float], Any] = field(default_factory=dict)
+    base_name_by_id: dict[int, str] = field(default_factory=dict[int, str])
+    links_set_by_id: dict[int, set[str]] = field(default_factory=dict[int, set[str]])
+    kit_power_by_id: dict[int, float] = field(default_factory=dict[int, float])
+    s1_base_by_id: dict[int, bool] = field(default_factory=dict[int, bool])
+    gimmicks_by_id: dict[int, tuple[float, list[str], list[str]]] = field(
+        default_factory=dict[int, tuple[float, list[str], list[str]]]
+    )
+    enemy_cond_by_id: dict[int, tuple[bool, list[int]]] = field(
+        default_factory=dict[int, tuple[bool, list[int]]]
+    )
+    sot_def_by_key: dict[tuple[int, float], int] = field(
+        default_factory=dict[tuple[int, float], int]
+    )
+    phase_sim_by_key: dict[tuple[int, float], tuple[Any, ...]] = field(
+        default_factory=dict[tuple[int, float], tuple[Any, ...]]
+    )
+    lead_boost_by_pair: dict[tuple[int, int], float] = field(
+        default_factory=dict[tuple[int, int], float]
+    )
+    base_eval_by_lead: dict[tuple[int, float, str], Any] = field(
+        default_factory=dict[tuple[int, float, str], Any]
+    )
+    base_eval_by_pair: dict[tuple[int, int, float], Any] = field(
+        default_factory=dict[tuple[int, int, float], Any]
+    )
 
     def base_name(self, card: DokkanCard) -> str:
         cid = id(card)
@@ -159,7 +173,7 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
             int(p_base_sa / 3) if max_stage_sa >= 1_800_000 else 0
         )
         p_norm = getattr(p, "peak_atk", 0) or p_base_norm
-        bosses = getattr(p, "bosses", None) or []
+        bosses: list[Any] = list(getattr(p, "bosses", None) or [])
         is_multi_enemy = bool(getattr(p, "is_multi_enemy", False) and bosses)
         enemies: list[tuple[str, int, str]] = []
         if is_multi_enemy:
@@ -234,7 +248,7 @@ def get_phase_matchup_and_class(
     if not u_cls:
         u_cls = "extreme" if unit_elem >= 20 else ("super" if 10 <= unit_elem < 20 else "")
 
-    bosses = getattr(phase, "bosses", None) or []
+    bosses: list[Any] = list(getattr(phase, "bosses", None) or [])
     if getattr(phase, "is_multi_enemy", False) and bosses:
         worst_pair: tuple[int, bool] | None = None
         for b in bosses:
@@ -667,15 +681,17 @@ def select_mission_and_flex_subs(
     picked_ids: set[int] = set()
     for req_cnt, cat_name in req_cats:
         cl = cat_name.strip().lower()
-        have = int(any(c.strip().lower() == cl for c in (leader.categories or [])))
+        have = int(any(c.strip().lower() == cl for c in cast("list[str]", leader.categories or [])))
         have += sum(
-            1 for o, _ in picked if any(c.strip().lower() == cl for c in (o.categories or []))
+            1
+            for o, _ in picked
+            if any(c.strip().lower() == cl for c in cast("list[str]", o.categories or []))
         )
         for pair in all_sub_evs:
             if have >= req_cnt or len(picked) >= 5:
                 break
             if pair[0].id not in picked_ids and any(
-                c.strip().lower() == cl for c in (pair[0].categories or [])
+                c.strip().lower() == cl for c in cast("list[str]", pair[0].categories or [])
             ):
                 picked.append(pair)
                 picked_ids.add(pair[0].id)

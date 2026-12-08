@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_card_from_dokkandb
@@ -133,18 +133,19 @@ class DokkanSyncer:
             try:
                 with open(self.catalog_cache_file, encoding="utf-8") as f:
                     data = json.load(f)
-                if isinstance(data, list) and len(data) >= 800:
-                    cached_rarities = {c.get("rarity") for c in data if isinstance(c, dict)}
+                if isinstance(data, list) and len(cast("list[Any]", data)) >= 800:
+                    data_dicts = [
+                        cast("dict[str, Any]", c)
+                        for c in cast("list[Any]", data)
+                        if isinstance(c, dict)
+                    ]
+                    cached_rarities: set[Any] = {c.get("rarity") for c in data_dicts}
                     if 3 in allowed_rarities and 3 not in cached_rarities:
                         logger.info(
                             f"Catalog cache missing SSRs (has {cached_rarities}); re-downloading chunks..."
                         )
                     else:
-                        filtered = [
-                            c
-                            for c in data
-                            if isinstance(c, dict) and c.get("rarity") in allowed_rarities
-                        ]
+                        filtered = [c for c in data_dicts if c.get("rarity") in allowed_rarities]
                         if filtered:
                             logger.info(
                                 f"Loaded {len(filtered)} cards from catalog cache (rarities: {allowed_rarities})."
@@ -162,7 +163,7 @@ class DokkanSyncer:
             raw_obj: Any = raw_card
             if not isinstance(raw_obj, dict):
                 continue
-            card: dict[str, Any] = raw_obj
+            card: dict[str, Any] = cast("dict[str, Any]", raw_obj)
             cid = card.get("id")
             rarity = card.get("rarity")
             if rarity in (allowed_rarities | {3, 4, 5}) and cid and int(cid) not in seen_all_ids:
@@ -356,13 +357,14 @@ class DokkanSyncer:
 
         async def _run_async_sync() -> list[DokkanCard]:
             semaphore = asyncio.Semaphore(concurrency)
-            tasks = []
+            tasks: list[Any] = []
             metadata_map: dict[int, dict[str, Any]] = {}
 
             for item in card_entries:
                 if isinstance(item, dict) and "id" in item:
-                    cid = int(item["id"])
-                    metadata_map[cid] = item
+                    item_dict = cast("dict[str, Any]", item)
+                    cid = int(item_dict["id"])
+                    metadata_map[cid] = item_dict
                 else:
                     continue
 
@@ -372,11 +374,12 @@ class DokkanSyncer:
                     )
                 )
 
-            details_results = await asyncio.gather(*tasks, return_exceptions=True)
+            details_results: list[Any] = await asyncio.gather(*tasks, return_exceptions=True)
             dokkan_cards: list[DokkanCard] = []
 
             for (_cid, meta), res in zip(metadata_map.items(), details_results, strict=False):
                 if isinstance(res, dict) and "id" in res:
+                    res_dict = cast("dict[str, Any]", res)
                     is_rainbow = bool(meta.get("is_rainbow", False))
                     is_eza = meta.get("is_eza")
                     is_seza = meta.get("is_seza")
@@ -385,7 +388,7 @@ class DokkanSyncer:
                     grid_slot = int(meta.get("grid_slot", 0))
 
                     d_card = self.build_dokkan_card(
-                        card_data=res,
+                        card_data=res_dict,
                         is_rainbow=is_rainbow,
                         is_eza=is_eza,
                         is_seza=is_seza,
@@ -433,12 +436,14 @@ class DokkanSyncer:
                     raw_data = json.load(f)
 
                 meta_map: dict[int, dict[str, Any]] = {}
-                entries = raw_data.get("cards", []) if isinstance(raw_data, dict) else []
+                raw_dict = cast("dict[str, Any]", raw_data) if isinstance(raw_data, dict) else {}
+                entries = cast("list[Any]", raw_dict.get("cards", []))
                 for it in entries:
                     if isinstance(it, dict) and "id" in it:
-                        meta_map[int(it["id"])] = it
+                        it_dict = cast("dict[str, Any]", it)
+                        meta_map[int(it_dict["id"])] = it_dict
 
-                enriched_entries = []
+                enriched_entries: list[dict[str, Any]] = []
                 for c in cards:
                     c_dict = c.to_dict()
                     orig = meta_map.get(c.id, {})
@@ -447,7 +452,7 @@ class DokkanSyncer:
                             c_dict[k] = orig[k]
                     enriched_entries.append(c_dict)
 
-                base_payload = dict(raw_data) if isinstance(raw_data, dict) else {}
+                base_payload: dict[str, Any] = dict(raw_dict)
                 base_payload["schema_version"] = CURRENT_SCHEMA_VERSION
                 base_payload["cards"] = enriched_entries
                 base_payload["unique_cards"] = len(enriched_entries)
@@ -480,7 +485,11 @@ def load_user_box_card_ids() -> list[int]:
             cards = data.get("cards")
             if not isinstance(cards, list):
                 return []
-            ids = [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
+            ids = [
+                int(cast("dict[str, Any]", item)["id"])
+                for item in cast("list[Any]", cards)
+                if isinstance(item, dict) and "id" in item
+            ]
             if ids:
                 return ids
         except (OSError, ValueError, TypeError) as e:
@@ -510,8 +519,8 @@ def find_best_linking_partners(
     card_cats = set(card.get("category_ids") or [])
 
     links_meta: list[Any] = client.get_links(region=region)
-    link_name_map = {
-        link_item["id"]: link_item["name"]
+    link_name_map: dict[Any, Any] = {
+        cast("dict[str, Any]", link_item)["id"]: cast("dict[str, Any]", link_item)["name"]
         for link_item in links_meta
         if isinstance(link_item, dict) and "id" in link_item and "name" in link_item
     }
@@ -576,18 +585,18 @@ def enrich_card_data(
         enriched["element"] = card_data.get("element")
 
     links_meta: list[Any] = client.get_links(region=region)
-    link_name_map = {
-        link_item["id"]: link_item["name"]
+    link_name_map: dict[Any, Any] = {
+        cast("dict[str, Any]", link_item)["id"]: cast("dict[str, Any]", link_item)["name"]
         for link_item in links_meta
         if isinstance(link_item, dict) and "id" in link_item and "name" in link_item
     }
-    raw_link_ids = card_data.get("link_ids") or []
+    raw_link_ids: list[Any] = list(card_data.get("link_ids") or [])
     enriched["link_ids"] = [lid for lid in raw_link_ids if lid is not None]
     enriched["links"] = [link_name_map.get(lid, f"Link_{lid}") for lid in enriched["link_ids"]]
 
-    cat_names = card_data.get("category_names") or []
+    cat_names: list[Any] = list(card_data.get("category_names") or [])
     enriched["categories"] = [c for c in cat_names if c]
-    raw_cat_ids = card_data.get("category_ids") or []
+    raw_cat_ids: list[Any] = list(card_data.get("category_ids") or [])
     enriched["category_ids"] = [c for c in raw_cat_ids if c is not None]
 
     leader = card_data.get("eza_leader_skill") or card_data.get("leader_skill")
@@ -600,11 +609,11 @@ def enrich_card_data(
     if passive:
         enriched["passive_skill"] = passive
 
-    sa_descs = (
+    sa_descs: Any = (
         card_data.get("special_descriptions_eza") or card_data.get("special_descriptions") or []
     )
     if isinstance(sa_descs, list):
-        sa_text = " | ".join(str(s) for s in sa_descs if s)
+        sa_text = " | ".join(str(s) for s in cast("list[Any]", sa_descs) if s)
         if sa_text:
             enriched["super_attack"] = sa_text
 
@@ -612,8 +621,9 @@ def enrich_card_data(
         trans_list: list[dict[str, Any]] = []
         trans_data = card_data.get("transformation_data")
         if isinstance(trans_data, list) and trans_data:
-            for idx, trans in enumerate(trans_data, start=1):
-                if isinstance(trans, dict):
+            for idx, raw_trans in enumerate(cast("list[Any]", trans_data), start=1):
+                if isinstance(raw_trans, dict):
+                    trans = cast("dict[str, Any]", raw_trans)
                     trans_list.append(
                         {
                             "form_id": int(trans.get("id") or 0),
@@ -626,19 +636,23 @@ def enrich_card_data(
                                 if trans.get(f"link_skill_name_{i}")
                             ],
                             "link_ids": [
-                                int(lid) for lid in (trans.get("link_ids") or []) if lid is not None
+                                int(lid)
+                                for lid in cast("list[Any]", trans.get("link_ids") or [])
+                                if lid is not None
                             ],
                             "passive_skill_text": trans.get("passive_skill_description") or "",
                             "super_attack_text": " | ".join(
-                                str(s) for s in (trans.get("special_descriptions") or []) if s
+                                str(s)
+                                for s in cast("list[Any]", trans.get("special_descriptions") or [])
+                                if s
                             ),
                             "min_turn": int(trans.get("min_turn", idx + 2)),
                         }
                     )
         elif card_data.get("transformation_names") or card_data.get("transformation_ids"):
-            t_names = card_data.get("transformation_names") or []
-            t_ids = card_data.get("transformation_ids") or []
-            t_elems = card_data.get("transformation_elements") or []
+            t_names: list[Any] = list(card_data.get("transformation_names") or [])
+            t_ids: list[Any] = list(card_data.get("transformation_ids") or [])
+            t_elems: list[Any] = list(card_data.get("transformation_elements") or [])
             count = max(len(t_names), len(t_ids))
             for idx in range(count):
                 tid = int(t_ids[idx]) if idx < len(t_ids) else 0
@@ -704,13 +718,13 @@ def parse_transformation_ids(raw_tids: Any) -> list[int]:
     if isinstance(raw_tids, str):
         try:
             parsed = json.loads(raw_tids)
-            raw_tids = parsed if isinstance(parsed, list) else []
+            raw_tids = cast("list[Any]", parsed) if isinstance(parsed, list) else []
         except (json.JSONDecodeError, TypeError, ValueError):
             return []
     if not isinstance(raw_tids, list):
         return []
     out: list[int] = []
-    for item in raw_tids:
+    for item in cast("list[Any]", raw_tids):
         try:
             tid = int(item)
             if tid > 0 and tid not in out:

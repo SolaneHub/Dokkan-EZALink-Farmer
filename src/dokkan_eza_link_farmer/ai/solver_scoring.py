@@ -58,9 +58,9 @@ class CandidateEvaluation:
     score: float
     lead_boost_pct: float
     base_slot1_viable: bool
-    counter_points: list[str] = field(default_factory=list)
-    penalty_points: list[str] = field(default_factory=list)
-    shared_links_with_core: list[str] = field(default_factory=list)
+    counter_points: list[str] = field(default_factory=list[str])
+    penalty_points: list[str] = field(default_factory=list[str])
+    shared_links_with_core: list[str] = field(default_factory=list[str])
     estimated_damage_taken: int | None = None
     guard_type: str = "none"  # "passive_guard", "natural_guard", or "none"
     defensive_tier: str = ""
@@ -96,7 +96,9 @@ def compute_combined_lead_boost(
         boost_l_cached = eval_cache.lead_boost_by_pair.get(l_key)
         if boost_l_cached is None:
             c_cats = set(card.category_ids or [])
-            l_main = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+            l_main: set[int] = (
+                set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+            )
             if c_cats & l_main:
                 cov_l, pct_l, _ = is_covered_by_leader(card, leader)
                 boost_l_cached = float(pct_l) if cov_l else 0.0
@@ -111,7 +113,7 @@ def compute_combined_lead_boost(
             boost_f_cached = eval_cache.lead_boost_by_pair.get(f_key)
             if boost_f_cached is None:
                 c_cats = set(card.category_ids or [])
-                f_main = (
+                f_main: set[int] = (
                     set(eff_friend.leader_spec.main_category_ids)
                     if eff_friend.leader_spec
                     else set()
@@ -126,13 +128,15 @@ def compute_combined_lead_boost(
         return boost_l, boost_f, (boost_l + boost_f) / 2.0
 
     c_cats = set(card.category_ids or [])
-    l_main = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+    l_main: set[int] = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
     cov_l, pct_l, _ = is_covered_by_leader(card, leader)
     boost_l = float(pct_l) if (cov_l and (c_cats & l_main)) else 0.0
     if eff_friend is leader:
         boost_f = boost_l
     else:
-        f_main = set(eff_friend.leader_spec.main_category_ids) if eff_friend.leader_spec else set()
+        f_main: set[int] = (
+            set(eff_friend.leader_spec.main_category_ids) if eff_friend.leader_spec else set()
+        )
         cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
         boost_f = float(pct_f) if (cov_f and (c_cats & f_main)) else 0.0
     return boost_l, boost_f, (boost_l + boost_f) / 2.0

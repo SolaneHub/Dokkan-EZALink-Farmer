@@ -78,11 +78,13 @@ class ConstraintSolverResult:
     team_cards: list[DokkanCard]
     shortlist: list[CandidateEvaluation]
     base_slot1_count: int
-    solver_logs: list[str] = field(default_factory=list)
+    solver_logs: list[str] = field(default_factory=list[str])
     mission_batch: Any | None = None
     friend_leader: DokkanCard | None = None
     friend_evaluation: CandidateEvaluation | None = None
-    sub_evaluations: dict[int, CandidateEvaluation] = field(default_factory=dict)
+    sub_evaluations: dict[int, CandidateEvaluation] = field(
+        default_factory=dict[int, CandidateEvaluation]
+    )
 
     @property
     def effective_friend_leader(self) -> DokkanCard:
@@ -373,8 +375,8 @@ class DokkanConstraintSolver:
         ):
             return None
 
-        req_cats = (
-            getattr(mission_batch, "required_categories", None) or []
+        req_cats: list[tuple[int, str]] = (
+            list(getattr(mission_batch, "required_categories", None) or [])
             if mission_batch is not None
             else []
         )
@@ -743,7 +745,7 @@ class DokkanConstraintSolver:
                         f"Warning: Candidate pool lacks sufficient base slot 1 viable units (target: {MIN_SLOT1_REQUIRED})."
                     )
 
-            curr_types = (
+            curr_types: set[int] = (
                 {tc.element % 10 for tc in team_cards}
                 if (mission_batch is not None and getattr(mission_batch, "requires_rainbow", False))
                 else set()

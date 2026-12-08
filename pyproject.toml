@@ -159,3 +159,6 @@ reportUnknownMemberType = false
 reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportUnnecessaryTypeIgnoreComment = true
+executionEnvironments = [
+    { root = "src/dokkan_eza_link_farmer/ai", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
+]

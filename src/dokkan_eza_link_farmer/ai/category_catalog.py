@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
@@ -36,8 +36,13 @@ def get_global_category_map() -> dict[int, str]:
                 with open(cache_file, encoding="utf-8") as f:
                     data = json.load(f)
                     if isinstance(data, list):
-                        for item in data:
-                            if isinstance(item, dict) and "id" in item and "name" in item:
+                        for raw_item in cast("list[Any]", data):
+                            if (
+                                isinstance(raw_item, dict)
+                                and "id" in raw_item
+                                and "name" in raw_item
+                            ):
+                                item = cast("dict[str, Any]", raw_item)
                                 cat_map[int(item["id"])] = str(item["name"])
                 if cat_map:
                     break
@@ -80,16 +85,13 @@ def get_category_id_by_name(cat_name: str, dokkandb: DokkanDBClient | None = Non
         try:
             cats: Any = dokkandb.get_categories()
             if isinstance(cats, list):
-                for item in cats:
-                    if (
-                        isinstance(item, dict)
-                        and "id" in item
-                        and "name" in item
-                        and str(item["name"]).strip().lower() == target_lower
-                    ):
-                        cid = int(item["id"])
-                        global_map[cid] = str(item["name"])
-                        return cid
+                for raw_item in cast("list[Any]", cats):
+                    if isinstance(raw_item, dict) and "id" in raw_item and "name" in raw_item:
+                        item = cast("dict[str, Any]", raw_item)
+                        if str(item["name"]).strip().lower() == target_lower:
+                            cid = int(item["id"])
+                            global_map[cid] = str(item["name"])
+                            return cid
         except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.debug("Failed resolving category id via dokkandb.get_categories: %s", e)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from dokkan_eza_link_farmer.ai._coerce import (
     safe_float as _safe_float,
@@ -41,6 +41,7 @@ class RotationPair:
             return data
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for RotationPair.from_dict, got {type(data)}")
+        data = cast("dict[str, Any]", data)
 
         slot1_raw = data["slot1"]
         slot2_raw = data["slot2"]
@@ -71,10 +72,10 @@ class TeamRecommendation:
     floaters: list[DokkanCard]
     all_cards: list[DokkanCard]
     tactical_analysis: str
-    recommended_items: list[str] = field(default_factory=list)
-    turn_plan: list[str] = field(default_factory=list)
+    recommended_items: list[str] = field(default_factory=list[str])
+    turn_plan: list[str] = field(default_factory=list[str])
     ai_reasoning: str | None = None
-    target_missions: list[Any] = field(default_factory=list)
+    target_missions: list[Any] = field(default_factory=list[Any])
     mission_summary: str | None = None
     boss_stage: Any = None
 
@@ -105,6 +106,7 @@ class TeamRecommendation:
             return data
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for TeamRecommendation.from_dict, got {type(data)}")
+        data = cast("dict[str, Any]", data)
         boss_data = data.get("boss_stage")
         boss_stage = BossStage.from_dict(boss_data) if boss_data else None
         return cls(
@@ -112,8 +114,12 @@ class TeamRecommendation:
             friend_leader=DokkanCard.from_dict(data["friend_leader"]),
             rotation_a=RotationPair.from_dict(data["rotation_a"]),
             rotation_b=RotationPair.from_dict(data["rotation_b"]),
-            floaters=[DokkanCard.from_dict(c) for c in (data.get("floaters") or [])],
-            all_cards=[DokkanCard.from_dict(c) for c in (data.get("all_cards") or [])],
+            floaters=[
+                DokkanCard.from_dict(c) for c in cast("list[Any]", data.get("floaters") or [])
+            ],
+            all_cards=[
+                DokkanCard.from_dict(c) for c in cast("list[Any]", data.get("all_cards") or [])
+            ],
             tactical_analysis=_safe_str(data.get("tactical_analysis"), ""),
             recommended_items=list(data.get("recommended_items") or []),
             turn_plan=list(data.get("turn_plan") or []),

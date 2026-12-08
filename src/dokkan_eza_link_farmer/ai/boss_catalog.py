@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from dokkan_eza_link_farmer.ai.boss_models import BossStage, parse_difficulty_code
@@ -81,8 +81,8 @@ def load_cached_stage(
 
     if not isinstance(raw, dict):
         return None
-
-    cached_at = raw.get("_cached_at")
+    raw_dict = cast("dict[str, Any]", raw)
+    cached_at = raw_dict.get("_cached_at")
     if (
         not allow_stale
         and isinstance(cached_at, (int, float))
@@ -91,7 +91,7 @@ def load_cached_stage(
     ):
         return None
 
-    return BossStage.from_dict(raw)
+    return BossStage.from_dict(raw_dict)
 
 
 def save_cached_stage(
@@ -111,8 +111,10 @@ def save_cached_stage(
             if path.exists():
                 with contextlib.suppress(Exception):
                     prev = json.loads(path.read_text(encoding="utf-8"))
-                    if isinstance(prev, dict) and isinstance(prev.get("aliases"), list):
-                        existing_aliases = [str(a) for a in prev["aliases"]]
+                    if isinstance(prev, dict):
+                        prev_aliases = cast("dict[str, Any]", prev).get("aliases")
+                        if isinstance(prev_aliases, list):
+                            existing_aliases = [str(a) for a in cast("list[Any]", prev_aliases)]
             merged = sorted({*existing_aliases, *(a.strip().lower() for a in aliases if a)})
             payload["aliases"] = merged
         atomic_write_json(path, payload)
@@ -135,16 +137,17 @@ def _load_stages_from_json_file(path: Path) -> dict[str, BossStage]:
         logger.warning("Boss stages catalog file not found at %s", path)
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    stage_list: list[dict[str, Any]] = []
+    stage_list: list[Any] = []
     if isinstance(data, list):
-        stage_list = data
+        stage_list = cast("list[Any]", data)
     elif isinstance(data, dict):
-        stage_list = data.get("stages", [])
+        stage_list = list(cast("dict[str, Any]", data).get("stages", []))
 
     catalog: dict[str, BossStage] = {}
-    for item in stage_list:
-        if not isinstance(item, dict):
+    for raw_item in stage_list:
+        if not isinstance(raw_item, dict):
             continue
+        item = cast("dict[str, Any]", raw_item)
         stage = BossStage.from_dict(item)
         slug = str(item.get("slug") or f"stage_{stage.stage_id}").strip().lower()
         catalog[slug] = stage
@@ -173,13 +176,14 @@ def load_boss_catalog(
             continue
         if not isinstance(raw, dict):
             continue
-        stage = BossStage.from_dict(raw)
+        raw_dict = cast("dict[str, Any]", raw)
+        stage = BossStage.from_dict(raw_dict)
         if not stage.stage_id:
             continue
         catalog[str(stage.stage_id)] = stage
         if stage.stage_name:
             catalog[stage.stage_name.strip().lower()] = stage
-        for alias in raw.get("aliases") or []:
+        for alias in cast("list[Any]", raw_dict.get("aliases") or []):
             if isinstance(alias, str) and alias.strip():
                 catalog[alias.strip().lower()] = stage
         for alias_key, (_ev_id, target_st_id) in LEGACY_STAGE_ALIASES.items():
@@ -257,15 +261,14 @@ def _fetch_and_cache_stage(
 
     det = client.get_event_details(ev_id)
     st_name = fallback_stage_name or f"Stage {st_id}"
+    det_dict = cast("dict[str, Any]", det) if isinstance(det, dict) else None
     ev_name = (
-        (det.get("name") if isinstance(det, dict) else None)
-        or fallback_event_name
-        or f"Event {ev_id}"
+        (det_dict.get("name") if det_dict else None) or fallback_event_name or f"Event {ev_id}"
     )
     diff = fallback_difficulty
-    if isinstance(det, dict) and det.get("quests"):
-        for q in det["quests"]:
-            for s in q.get("stages", []):
+    if det_dict and det_dict.get("quests"):
+        for q in cast("list[dict[str, Any]]", det_dict["quests"]):
+            for s in cast("list[dict[str, Any]]", q.get("stages", [])):
                 if s.get("stage_id") == st_id:
                     st_name = q.get("quest_name") or st_name
                     diff = int(s.get("difficulty") or diff)
@@ -352,8 +355,11 @@ def _resolve_event_stage_pair(
         try:
             det = client.get_event_details(event_id)
             if isinstance(det, dict):
-                fallback_event_name = str(det.get("name") or "")
-                quests: list[dict[str, Any]] = det.get("quests") or []
+                det_dict = cast("dict[str, Any]", det)
+                fallback_event_name = str(det_dict.get("name") or "")
+                quests: list[dict[str, Any]] = cast(
+                    "list[dict[str, Any]]", det_dict.get("quests") or []
+                )
                 matched_quest = next(
                     (q for q in quests if q.get("quest_id") == stage_or_num),
                     None,
@@ -548,8 +554,9 @@ def get_boss_stage(
                     return stage
 
             det = client.get_event_details(st_num)
-            if isinstance(det, dict) and det.get("quests"):
-                first_q = det["quests"][0]
+            if isinstance(det, dict) and cast("dict[str, Any]", det).get("quests"):
+                det_dict = cast("dict[str, Any]", det)
+                first_q = cast("dict[str, Any]", det_dict["quests"][0])
                 chosen_s = _select_stage_from_quest(first_q, difficulty)
                 if chosen_s and chosen_s.get("stage_id"):
                     st_id = int(chosen_s["stage_id"])
@@ -558,7 +565,7 @@ def get_boss_stage(
                         st_num,
                         st_id,
                         fallback_stage_name=first_q.get("quest_name") or "Stage 1",
-                        fallback_event_name=det.get("name") or f"Event {st_num}",
+                        fallback_event_name=det_dict.get("name") or f"Event {st_num}",
                         fallback_difficulty=int(chosen_s.get("difficulty") or 4),
                         cache_dir=cache_dir,
                         persist=persist_cache,
@@ -584,10 +591,13 @@ def get_boss_stage(
                 ):
                     continue
                 det = client.get_event_details(ev_id)
-                if not isinstance(det, dict) or not det.get("quests"):
+                if not isinstance(det, dict):
                     continue
-                matched_quest = None
-                for q in det["quests"]:
+                det_dict = cast("dict[str, Any]", det)
+                if not det_dict.get("quests"):
+                    continue
+                matched_quest: dict[str, Any] | None = None
+                for q in cast("list[dict[str, Any]]", det_dict["quests"]):
                     qname = (q.get("quest_name") or "").lower()
                     if key in qname or (event_matched and matched_quest is None):
                         matched_quest = q
