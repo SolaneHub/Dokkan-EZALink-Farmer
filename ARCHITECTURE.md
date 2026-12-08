@@ -20,11 +20,11 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 | Layer | Responsibility | Key Modules | Must NOT Depend On |
 | :--- | :--- | :--- | :--- |
-| **`ui/`** | Interactive CLI menus, Rich panels, wizards | `ui/cli.py`, `ui/wizards.py`, `ui/wizards_farming.py`, `ui/wizards_challenge.py`, `ui/panels.py` | `integrations/`, ADB, `vision`, `game_state`, `cv2` |
+| **`ui/`** | Interactive CLI menus, Rich panels, wizards | `ui/cli.py`, `ui/wizards.py`, `ui/wizards_farming.py`, `ui/wizards_challenge.py`, `ui/panels.py` | `integrations/`, ADB, `vision`, `game_state`, `cv2`, internal `ai/` parsers |
 | **`core/`** | Lifecycle, task dispatch, config/paths, i18n, updater | `core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py` | `ui/`, `cv2` |
-| **`ai/`** | Deterministic team solving, damage/defense sim, mechanics parsing, endgame retry | `ai/solver.py`, `ai/team_builder.py`, `ai/team_models.py`, `ai/damage_engine.py`, `ai/solver_damage_sim.py`, `ai/card_mechanics_parser.py`, `ai/defense_profile.py`, `ai/endgame/runner.py`, `ai/endgame/memory.py` | `core.i18n`, HTTP clients (`requests`/`httpx`/`urllib`); `automation/` or `adb_client` (except `ai/endgame/`) |
-| **`automation/`** | Screen state machine, template matching, OCR, box scanner, tasks | `automation/game_state.py`, `automation/vision.py`, `automation/screen_finders.py`, `automation/scanner/`, `automation/tasks/` | `ai/` (except whitelisted DTOs/parsers: `card_models.py`, `art_variants.py`, `dokkandb_parser.py`, `syncer.py`) |
-| **`integrations/`** | External I/O: ADB shell/screencap, DokkanDB/DokkanInfo API & cache | `integrations/adb_client.py`, `integrations/dokkandb_client.py`, `integrations/dokkandb_stage_parser.py`, `integrations/dokkaninfo_fallback.py`, `integrations/dokkandb_cache.py` | `ui/`, `automation/`, `ai/`, `core.updater`, `user_box.json` (only `core.system_tools` allowed) |
+| **`ai/`** | Deterministic team solving, rotation/damage sim, mechanics parsing, endgame retry | `ai/solver.py`, `ai/rotation_optimizer.py`, `ai/team_builder.py`, `ai/team_models.py`, `ai/damage_engine.py`, `ai/card_mechanics_parser.py`, `ai/defense_profile.py`, `ai/endgame/runner.py`, `ai/endgame/retry_policy.py`, `ai/endgame/memory.py` | `core.i18n`, HTTP clients (`requests`/`httpx`/`urllib`); `automation/` or `adb_client` (except `ai/endgame/`) |
+| **`automation/`** | Screen state machine, template matching, OCR, box scanner, tasks | `automation/game_state.py`, `automation/vision.py`, `automation/screen_finders.py`, `automation/scanner/`, `automation/tasks/`, `automation/tasks/link_team_swap.py` | `ai/` (except whitelisted DTOs/parsers: `card_models.py`, `art_variants.py`, `dokkandb_parser.py`, `syncer.py`) |
+| **`integrations/`** | External I/O: ADB shell/screencap, DokkanDB/DokkanInfo API & cache | `integrations/adb_client.py`, `integrations/dokkandb_client.py`, `integrations/dokkandb_catalog_fetch.py`, `integrations/dokkandb_stage_parser.py`, `integrations/dokkaninfo_fallback.py`, `integrations/dokkandb_cache.py` | `ui/`, `automation/`, `ai/`, `core.updater`, `user_box.json` (only `core.system_tools` allowed) |
 
 ## Critical Flows & Persistence
 
@@ -44,14 +44,15 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 ## Current Tradeoffs & Tensions
 
-- **Residual god-modules (`_LEGACY_LOC_CEILINGS`)**: Remaining >1,000-LOC debt is reduced to four modules (`ai/endgame/runner.py`, `automation/tasks/link_level_farm.py`, `integrations/dokkandb_client.py`, `ai/synergy.py`), guarded in `tests/ci/test_architectural_invariants.py`.
-- **UI template & coordinate fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and resolution-specific templates (`assets/templates/glb`); game UI updates require template refreshes.
+- **Double-DTO (`Parsed*` ↔ `card_models`)**: `skill_parser.py` / `card_mechanics_parser.py` produce `Parsed*` structs mapped into `card_models.py` (`DokkanCard`) as explicit legacy debt.
+- **UI template & coordinate fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and resolution-specific templates (`assets/templates/glb`); `Vision.frame_context(screen)` and `get_shared_ocr()` keep per-tick latency bounded, but game UI updates still require template refreshes.
 - **Scoped `BLE001` at I/O & automation boundaries**: Broad `except Exception` (`BLE001`) is restricted in `pyproject.toml` to I/O, automation, UI, and lifecycle boundaries (`automation/`, `integrations/`, `ai/endgame/`, `ui/`, `core/bot_engine.py`, `core/updater.py`, `__main__.py`) so transient emulator/network glitches recover via `auto_restart_app` without masking bugs in pure `ai/` logic.
 - **EndgameRunner coupling**: `ai/endgame/runner.py` bridges `ai/` and `automation/` directly, requiring `VisionProtocol` / ADB fakes for testing.
 
 ## Invariant Rules & Testing
 
-- **AST & Hygiene Gates (`tests/ci/test_architectural_invariants.py`)**: Enforces all 5-layer boundaries, the 1,000-LOC cap (`_LEGACY_LOC_CEILINGS`), and zero `cv2` exceptions in `automation/tasks/`.
+- **AST & Hygiene Gates (`tests/ci/test_architectural_invariants.py`)**: Enforces all 5-layer boundaries (including banning `ui/` imports of internal `ai/` parsers), a strict 1,000-LOC cap across all of `src/` (`_LEGACY_LOC_CEILINGS` removed), and zero `cv2` exceptions in `automation/tasks/`.
+- **Persistence & Mechanics Gates**: `test_persistence_contracts.py` validates `schema_version: 3` atomic writes; `audit_dokkandb_mechanics.py` runs in the `soak` tier.
 - **Keep `tasks/` stateless across ticks**: Derive the next action from the current `GameState` so `auto_restart_app` recovers cleanly.
 - **Harness-First Testing (`tests/harness/`)**: Observable contracts are verified via `FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, and `scenario_runner`.
-- **4-Tier Verification Matrix (`tools/run_matrix.py`)**: `fast` (`< 20s`: ruff, pyright, AST invariants & version parity, fast unit tests), `pr` (`< 25s`: + solver benchmark & packaging smoke), `release` (`< 60s`: + `-m ci` & `slow` E2E), `soak` (slow E2E & fuzz/soak). Non-benchmark steps run in parallel; CPU-sensitive benchmarks (`bench_solver.py`) execute sequentially in isolation.
+- **4-Tier Verification Matrix (`tools/run_matrix.py`)**: `fast` (`< 20s`: ruff, pyright, AST invariants & version parity, fast unit tests), `pr` (`< 25s`: + solver benchmark & packaging smoke), `release` (`< 60s`: + `-m ci` & `slow` E2E), `soak` (slow E2E, mechanics audit, fuzz/soak). Non-benchmark steps run in parallel; CPU-sensitive benchmarks (`bench_solver.py`) execute sequentially in isolation.

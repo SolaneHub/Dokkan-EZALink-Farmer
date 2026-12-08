@@ -148,6 +148,11 @@ _SOAK_STEPS: list[MatrixStep] = [
         ),
         env_overrides=_THREAD_GUARDS,
     ),
+    MatrixStep(
+        "DokkanDB Mechanics Audit",
+        resolve_tool_command("python", "tools/audit_dokkandb_mechanics.py", "--strict"),
+        env_overrides=_THREAD_GUARDS,
+    ),
 ]
 
 

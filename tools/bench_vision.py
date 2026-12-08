@@ -5,7 +5,7 @@ Measures median per-frame latency of ``StateDetector.detect(frame)`` wrapped in
 1. Critical interrupt state (``STAMINA_EMPTY``).
 2. Standard gameplay states (``RESULTS_SCREEN`` and ``BATTLE_SCREEN``).
 
-Zero network or ADB I/O. Total runtime is kept strictly under 2 seconds.
+Zero network or ADB I/O. Total runtime is kept strictly under 4 seconds.
 Exits with code 0 if all latency & accuracy targets are met, 1 otherwise.
 """
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_CRITICAL_MS = 1200.0 if _IS_CI else 350.0
-TARGET_STANDARD_MS = 1500.0 if _IS_CI else 750.0
+TARGET_STANDARD_MS = 600.0 if _IS_CI else 250.0
 
 
 def _measure_detect(
@@ -49,7 +49,7 @@ def _measure_detect(
     frame: np.ndarray,
     *,
     warmup: int = 1,
-    iterations: int = 1,
+    iterations: int = 5,
 ) -> tuple[float, float, float, GameState]:
     """Measures median/min/max latency in milliseconds for StateDetector.detect(frame)."""
     detected = GameState.UNKNOWN
