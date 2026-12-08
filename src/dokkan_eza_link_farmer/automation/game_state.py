@@ -51,13 +51,13 @@ class StateDetector:
     _DEFAULT_ORDER: tuple[GameState, ...] = (
         GameState.FILTER_MODAL,
         GameState.RESULTS_SCREEN,
+        GameState.BATTLE_SCREEN,
         GameState.TEAM_CONFIRM,
         GameState.TEAM_EDIT,
         GameState.CHARACTER_BOX,
         GameState.STAGE_SELECT,
         GameState.QUEST_SELECT,
         GameState.FRIEND_SELECT,
-        GameState.BATTLE_SCREEN,
         GameState.MAP_SCREEN,
         GameState.EZA_SELECT,
         GameState.Z_BATTLE_LIST,
@@ -74,30 +74,34 @@ class StateDetector:
     def _populate_common_popup_buttons(
         self, screen: np.ndarray, meta: dict[str, Any], *, cache: dict[str, Any]
     ) -> None:
-        """Lazily populates OK / Cancel / Close / Attempt Again / Back Green buttons into meta."""
+        """Lazily populates OK / Cancel / Close / Attempt Again buttons into meta."""
         if cache.get("_popups_loaded"):
             return
         cache["_popups_loaded"] = True
 
-        ok_match = screen_finders.find_ok_button(self.vision, screen)
-        cache["ok_match"] = ok_match
+        if "ok_match" not in cache:
+            cache["ok_match"] = screen_finders.find_ok_button(self.vision, screen)
+        ok_match = cache["ok_match"]
         if ok_match:
             meta["ok_button"] = (ok_match[0], ok_match[1])
 
-        attempt_again_match = screen_finders.find_attempt_again_button(
-            self.vision, screen, ok_match=ok_match
-        )
-        cache["attempt_again_match"] = attempt_again_match
+        if "attempt_again_match" not in cache:
+            cache["attempt_again_match"] = screen_finders.find_attempt_again_button(
+                self.vision, screen, ok_match=ok_match
+            )
+        attempt_again_match = cache["attempt_again_match"]
         if attempt_again_match:
             meta["attempt_again_button"] = attempt_again_match
 
-        cancel_match = self.vision.find_template(screen, "button_cancel")
-        cache["cancel_match"] = cancel_match
+        if "cancel_match" not in cache:
+            cache["cancel_match"] = self.vision.find_template(screen, "button_cancel")
+        cancel_match = cache["cancel_match"]
         if cancel_match:
             meta["cancel_button"] = (cancel_match[0], cancel_match[1])
 
-        close_match = self.vision.find_template(screen, "button_close")
-        cache["close_match"] = close_match
+        if "close_match" not in cache:
+            cache["close_match"] = self.vision.find_template(screen, "button_close")
+        close_match = cache["close_match"]
         if close_match:
             meta["close_button"] = (close_match[0], close_match[1])
             if "ok_button" not in meta:
@@ -166,13 +170,26 @@ class StateDetector:
             return False
 
         if state == GameState.RESULTS_SCREEN:
-            self._populate_common_popup_buttons(screen, meta, cache=cache)
+            if "ok_match" not in cache:
+                cache["ok_match"] = screen_finders.find_ok_button(self.vision, screen)
+            ok_match = cache["ok_match"]
+            if "attempt_again_match" not in cache:
+                cache["attempt_again_match"] = screen_finders.find_attempt_again_button(
+                    self.vision, screen, ok_match=ok_match
+                )
+            if "close_match" not in cache:
+                cache["close_match"] = self.vision.find_template(screen, "button_close")
             results_match = (
-                self.vision.find_template(screen, "header_clear")
-                or self.vision.find_template(screen, "header_rewards")
-                or cache.get("attempt_again_match") is not None
+                ok_match is not None
+                or cache["attempt_again_match"] is not None
+                or cache["close_match"] is not None
+                or self.vision.find_template(screen, "header_clear") is not None
+                or self.vision.find_template(screen, "header_rewards") is not None
             )
-            return bool(results_match or cache.get("ok_match") or cache.get("close_match"))
+            if results_match:
+                self._populate_common_popup_buttons(screen, meta, cache=cache)
+                return True
+            return False
 
         if state == GameState.TEAM_CONFIRM:
             start_match = self.vision.find_template(screen, "button_start")

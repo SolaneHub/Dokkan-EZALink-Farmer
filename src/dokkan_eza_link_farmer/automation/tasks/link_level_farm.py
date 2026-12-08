@@ -5,6 +5,7 @@ import numpy as np
 
 from dokkan_eza_link_farmer.automation import screen_finders as sf
 from dokkan_eza_link_farmer.automation.game_state import GameState
+from dokkan_eza_link_farmer.automation.tasks import link_team_swap
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.vision import VisionProtocol
 from dokkan_eza_link_farmer.core.i18n import t
@@ -365,42 +366,7 @@ class LinkLevelFarmTask(BaseTask):
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
     ) -> bool:
         """Opens the Character Box Filter / Sort modal from Team Formation screen via the yellow button in bottom right."""
-        curr = self.adb.screencap()
-        st, cur_meta = self.detector.detect(curr)
-        meta = cur_meta or meta or {}
-
-        # If on TEAM_CONFIRM, navigate to TEAM_EDIT first
-        if st == GameState.TEAM_CONFIRM:
-            if "team_formation_button" in meta:
-                self.adb.tap(*meta["team_formation_button"], delay_after=2.5)
-            elif "edit_team_button" in meta:
-                self.adb.tap(*meta["edit_team_button"], delay_after=2.5)
-            else:
-                self.adb.tap(int(screen_w * 0.80), int(screen_h * 0.49), delay_after=2.5)
-            curr = self.adb.screencap()
-            st, cur_meta = self.detector.detect(curr)
-            meta = cur_meta or meta
-
-        self.log(t("tasks.link.opening_box_filter"))
-        yellow_btn = sf.find_yellow_sort_button(self.vision, curr)
-        if yellow_btn:
-            fx, fy = yellow_btn
-        elif "tag_sort_released" in meta:
-            fx, fy = meta["tag_sort_released"]
-        else:
-            fx = int(screen_w * 0.80)
-            fy = int(screen_h * 0.958)
-        self.adb.tap(fx, fy, delay_after=2.0)
-
-        # Verify filter modal is open
-        screen = self.adb.screencap()
-        st, _ = self.detector.detect(screen)
-        if st == GameState.FILTER_MODAL or sf.is_filter_dialog_open(self.vision, screen):
-            return True
-        # Retry tap once if needed
-        self.adb.tap(fx, fy, delay_after=2.0)
-        screen = self.adb.screencap()
-        return sf.is_filter_dialog_open(self.vision, screen)
+        return link_team_swap.open_box_filter(self, screen_w, screen_h, meta)
 
     def set_box_link_filter(
         self,
@@ -408,319 +374,27 @@ class LinkLevelFarmTask(BaseTask):
         screen_w: int | None = None,
         screen_h: int | None = None,
     ) -> bool:
-        """
-        Configures the Display Order and Link Skill Level filter in the Filter / Sort modal:
-        1. Ensures Filter Modal is opened via the yellow sort button in bottom right.
-        2. Verifies 'Released' is selected under Display Order (taps it if not).
-        3. Swipes up to scroll down to the 'Link Skill Level' section.
-        4. Verifies 'Level Up Possible' is active (and 'All at Max Level' is deactivated).
-        5. Taps OK to save and close the modal.
-        """
-        curr_screen = self.adb.screencap()
-        h, w = curr_screen.shape[:2]
-        if screen_w is None:
-            screen_w = int(w)
-        if screen_h is None:
-            screen_h = int(h)
-
-        # 1. Ensure Filter Modal is open
-        if not sf.is_filter_dialog_open(self.vision, curr_screen):
-            opened = self.open_box_filter(screen_w, screen_h)
-            if not opened:
-                return False
-            curr_screen = self.adb.screencap()
-
-        # 2. Check Display Order 'Released' at top of dialog
-        if not sf.is_filter_released_selected(self.vision, curr_screen):
-            self.log(t("tasks.link.setting_display_order_released"))
-            rel_x = int(screen_w * 0.46)
-            rel_y = int(screen_h * 0.40)
-            self.adb.tap(rel_x, rel_y, delay_after=0.8)
-            curr_screen = self.adb.screencap()
-        else:
-            self.log(t("tasks.link.released_already_selected"))
-
-        # 2b. Configure Card Rarity filter if UR/LR flags are requested
-        if self.filter_ur or self.filter_lr:
-            ur_str = "ON" if self.filter_ur else "OFF"
-            lr_str = "ON" if self.filter_lr else "OFF"
-            self.log(t("tasks.link.setting_rarity_filter", ur=ur_str, lr=lr_str))
-
-            # UR toggle
-            ur_is_sel = sf.is_filter_ur_selected(self.vision, curr_screen)
-            if (self.filter_ur and not ur_is_sel) or (not self.filter_ur and ur_is_sel):
-                ur_x, ur_y = sf.get_filter_ur_coords(self.vision, curr_screen)
-                self.adb.tap(ur_x, ur_y, delay_after=0.6)
-                curr_screen = self.adb.screencap()
-
-            # LR toggle
-            lr_is_sel = sf.is_filter_lr_selected(self.vision, curr_screen)
-            if (self.filter_lr and not lr_is_sel) or (not self.filter_lr and lr_is_sel):
-                lr_x, lr_y = sf.get_filter_lr_coords(self.vision, curr_screen)
-                self.adb.tap(lr_x, lr_y, delay_after=0.6)
-                curr_screen = self.adb.screencap()
-
-        # 3. Scroll down to Link Skill Level section
-        self.log(t("tasks.link.scrolling_to_link_filter"))
-        self.adb.swipe(
-            int(screen_w * 0.50),
-            int(screen_h * 0.68),
-            int(screen_w * 0.50),
-            int(screen_h * 0.22),
-            duration_ms=300,
-        )
-        self.wait_check(1.0)
-
-        # Ensure Link Skill Level section is visible
-        scrolled_screen = self.adb.screencap()
-        status = sf.get_link_level_filter_status(self.vision, scrolled_screen)
-        if not status.get("has_link_section", False):
-            self.adb.swipe(
-                int(screen_w * 0.50),
-                int(screen_h * 0.68),
-                int(screen_w * 0.50),
-                int(screen_h * 0.30),
-                duration_ms=250,
-            )
-            self.wait_check(1.0)
-            scrolled_screen = self.adb.screencap()
-            status = sf.get_link_level_filter_status(self.vision, scrolled_screen)
-
-        lu_sel = status["level_up_possible"]["selected"]
-        max_sel = status["all_at_max"]["selected"]
-        lu_coords = status["level_up_possible"]["coords"]
-        max_coords = status["all_at_max"]["coords"]
-
-        # 4. Toggle buttons to match target mode
-        if mode == "level_up_possible":
-            self.log(t("tasks.link.setting_filter_level_up"))
-            if not lu_sel:
-                self.adb.tap(lu_coords[0], lu_coords[1], delay_after=0.6)
-            if max_sel:
-                self.adb.tap(max_coords[0], max_coords[1], delay_after=0.6)
-        elif mode == "all_max":
-            self.log(t("tasks.link.setting_filter_all_max"))
-            if not max_sel:
-                self.adb.tap(max_coords[0], max_coords[1], delay_after=0.6)
-            if lu_sel:
-                self.adb.tap(lu_coords[0], lu_coords[1], delay_after=0.6)
-
-        # 5. Confirm with OK button
-        ok_coords = status["ok_button"] or (int(screen_w * 0.50), int(screen_h * 0.93))
-        self.adb.tap(ok_coords[0], ok_coords[1], delay_after=2.0)
-        self.log(t("tasks.link.filter_applied"))
-        self.box_filter_initialized = True
-        return True
+        """Configures Display Order and Link Skill Level filter in the Filter / Sort modal."""
+        return link_team_swap.set_box_link_filter(self, mode, screen_w, screen_h)
 
     def check_team_links_via_filter(self, screen_w: int, screen_h: int) -> dict[int, bool]:
-        """
-        Determines link max status for the entire team (slots 1 to 6) using ONLY
-        Dokkan's 'Level Up Possible' filter (never 'All at Max Level'):
-        - Ensures 'Level Up Possible' filter is active once (reused on subsequent runs).
-        - Checks whether all 6 team slot numbers (1..6) appear in the filtered box.
-        - Any slot number missing from the list has reached MAX Lv. 10 on all links.
-        Returns dict mapping slot_number (1..6) -> is_maxed (True/False).
-        """
-        self.log(t("tasks.link.checking_team_max_status"))
-        if not self.box_filter_initialized or self.ensure_filter_every_run:
-            self.set_box_link_filter("level_up_possible", screen_w, screen_h)
-            self.wait_check(1.0)
-
-        # Inspect which team slot badges (1..6) are visible in the 'Level Up Possible' box
-        box_screen = self.adb.screencap()
-        visible_slots = sf.get_team_slots_in_box(self.vision, box_screen)
-
-        status: dict[int, bool] = {}
-        for slot in range(1, 7):
-            is_max = slot not in visible_slots
-            status[slot] = is_max
-            if is_max:
-                self.log(t("tasks.link.slot_links_maxed", slot=slot))
-            else:
-                self.log(t("tasks.link.slot_links_unmaxed", slot=slot))
-
-        return status
+        """Determines link max status for slots 1..6 using Dokkan's 'Level Up Possible' filter."""
+        return link_team_swap.check_team_links_via_filter(self, screen_w, screen_h)
 
     def rebuild_team_from_box(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
     ) -> bool:
-        """
-        Implements pre-stage team management before starting the stage:
-        1. Opens Team Formation from the pre-battle screen (TEAM_CONFIRM).
-        2. Taps yellow Display Order & Filter button in bottom-right ("Released").
-        3. Verifies 'Released' Display Order is selected.
-        4. Scrolls down to 'Link Skill Level' and ensures 'Level Up Possible' is active.
-        5. Confirms with OK.
-        6. Taps 'Remove All' on the team deck to clear all characters.
-        7. Inserts all 6 cards starting from top-to-bottom and left-to-right (Row 1 Cols 1..5, Row 2 Col 1).
-        8. Confirms the new team formation and returns to TEAM_CONFIRM.
-        """
-        curr_screen = self.adb.screencap()
-        st, cur_meta = self.detector.detect(curr_screen)
-        meta = cur_meta or meta or {}
-
-        # 1. If on TEAM_CONFIRM, navigate to TEAM_EDIT first
-        if st == GameState.TEAM_CONFIRM:
-            self.log(t("tasks.link.rebuilding_team_start"))
-            if "team_formation_button" in meta:
-                self.adb.tap(*meta["team_formation_button"], delay_after=2.5)
-            elif "edit_team_button" in meta:
-                self.adb.tap(*meta["edit_team_button"], delay_after=2.5)
-            else:
-                self.adb.tap(int(screen_w * 0.80), int(screen_h * 0.49), delay_after=2.5)
-            curr_screen = self.adb.screencap()
-            st, cur_meta = self.detector.detect(curr_screen)
-            meta = cur_meta or meta
-
-        # 2. Check and set filter ONLY on the very first run (or if explicitly configured to ensure filter every run)
-        if not self.box_filter_initialized or self.ensure_filter_every_run:
-            rarity_desc = (
-                "UR + LR"
-                if (self.filter_ur and self.filter_lr)
-                else ("UR" if self.filter_ur else ("LR" if self.filter_lr else "All"))
-            )
-            self.log(t("tasks.link.filter_first_run_init", rarities=rarity_desc))
-            self.set_box_link_filter("level_up_possible", screen_w, screen_h)
-            curr_screen = self.adb.screencap()
-            st, cur_meta = self.detector.detect(curr_screen)
-            meta = cur_meta or meta
-        else:
-            self.log(t("tasks.link.filter_reused"))
-
-        # 3. Tap 'Remove All' button on the team deck
-        self.log(t("tasks.link.team_remove_all"))
-        deck_rm = meta.get("button_deck_remove_all") or sf.find_deck_remove_all(
-            self.vision, curr_screen
-        )
-        rx, ry = deck_rm or (int(screen_w * 0.91), int(screen_h * 0.80))
-        self.adb.tap(rx, ry, delay_after=0.8)
-
-        # Check for popup confirmation OK
-        popup_screen = self.adb.screencap()
-        ok_match = sf.find_ok_button(self.vision, popup_screen)
-        if ok_match:
-            self.adb.tap(ok_match[0], ok_match[1], delay_after=0.8)
-        self.wait_check(0.8)
-
-        # 4. Insert 6 cards from the top, top-to-bottom and left-to-right
-        self.log(t("tasks.link.team_inserting_cards"))
-        curr_box = self.adb.screencap()
-        candidate_coords = sf.get_top_box_card_coords(curr_box, count=10)
-        for idx in range(min(6, len(candidate_coords))):
-            cx, cy = candidate_coords[idx]
-            self.log(t("tasks.link.team_card_inserted", idx=idx + 1, x=cx, y=cy))
-            self.adb.tap(cx, cy, delay_after=0.45)
-
-        # Check if all 6 slots were populated
-        fresh = self.adb.screencap()
-        slots_filled = sf.get_team_slots_in_box(self.vision, fresh)
-        if len(slots_filled) < 6:
-            for cand in candidate_coords[6:]:
-                if len(slots_filled) >= 6:
-                    break
-                self.adb.tap(cand[0], cand[1], delay_after=0.45)
-                fresh = self.adb.screencap()
-                slots_filled = sf.get_team_slots_in_box(self.vision, fresh)
-
-        # 5. Confirm team formation
-        confirm_match = self.vision.find_template(fresh, "button_confirm_formation")
-        if confirm_match:
-            cx, cy = confirm_match[0], confirm_match[1]
-        elif "button_confirm_formation" in meta:
-            cx, cy = meta["button_confirm_formation"]
-        else:
-            cx, cy = (
-                int(screen_w * self.box_confirm_coords[0]),
-                int(screen_h * self.box_confirm_coords[1]),
-            )
-
-        self.log(t("tasks.link.confirm_char_select"))
-        self.adb.tap(cx, cy, delay_after=2.5)
-
-        # Verify return to TEAM_CONFIRM
-        chk = self.adb.screencap()
-        chk_st, _ = self.detector.detect(chk)
-        if chk_st == GameState.TEAM_EDIT:
-            self.log(t("tasks.link.confirm_team"))
-            c_match = self.vision.find_template(chk, "button_confirm_formation")
-            if c_match:
-                self.adb.tap(c_match[0], c_match[1], delay_after=2.5)
-            else:
-                self.adb.tap(int(screen_w * 0.88), int(screen_h * 0.88), delay_after=2.5)
-
-        self.log(t("tasks.link.team_rebuild_complete"))
-        self._team_prepared_for_run = True
-        return True
+        """Rebuilds the pre-stage team from the top of the filtered box."""
+        rebuilt = link_team_swap.rebuild_team_from_box(self, screen_w, screen_h, meta)
+        if rebuilt:
+            self._team_prepared_for_run = True
+        return rebuilt
 
     def check_and_swap_team_via_filter(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
     ) -> bool:
-        """
-        Authoritative team link verification and automatic swap routine:
-        1. Navigates to TEAM_EDIT from TEAM_CONFIRM if needed.
-        2. Filters box by 'All at Max Level' to identify maxed team members.
-        3. Filters box back to 'Level Up Possible' (guaranteeing unmaxed candidates).
-        4. Swaps any maxed units (not in protected_slots) with unmaxed cards.
-        5. Confirms team formation and returns cleanly to TEAM_CONFIRM.
-        Returns True if any unit was swapped, False otherwise.
-        """
-        if not self.auto_swap:
-            return False
-
-        curr_screen = self.adb.screencap()
-        st, cur_meta = self.detector.detect(curr_screen)
-        meta = cur_meta or meta or {}
-
-        # 1. Ensure we are in TEAM_EDIT
-        if st == GameState.TEAM_CONFIRM:
-            if "team_formation_button" in meta:
-                self.adb.tap(*meta["team_formation_button"], delay_after=2.5)
-            elif "edit_team_button" in meta:
-                self.adb.tap(*meta["edit_team_button"], delay_after=2.5)
-            else:
-                self.adb.tap(int(screen_w * 0.80), int(screen_h * 0.49), delay_after=2.5)
-            curr_screen = self.adb.screencap()
-            st, cur_meta = self.detector.detect(curr_screen)
-            meta = cur_meta or meta
-
-        # 2. Check if all 6 team slot numbers are present in 'Level Up Possible' box
-        team_status = self.check_team_links_via_filter(screen_w, screen_h)
-        maxed_slots = [
-            slot
-            for slot, is_max in team_status.items()
-            if is_max and slot not in self.protected_slots
-        ]
-
-        # 3. If any slot number is missing (maxed to Lv. 10), reset team and pick 6 fresh cards
-        if maxed_slots:
-            self.log(t("tasks.link.unit_maxed_swap", slot=maxed_slots[0]))
-            self.rebuild_team_from_box(screen_w, screen_h, meta)
-            return True
-
-        # 4. All 6 numbers present -> confirm/return cleanly to TEAM_CONFIRM
-        fresh_screen = self.adb.screencap()
-        confirm_match = self.vision.find_template(fresh_screen, "button_confirm_formation")
-        if confirm_match:
-            cx, cy = confirm_match[0], confirm_match[1]
-        elif "button_confirm_formation" in meta:
-            cx, cy = meta["button_confirm_formation"]
-        else:
-            cx, cy = (
-                int(screen_w * self.box_confirm_coords[0]),
-                int(screen_h * self.box_confirm_coords[1]),
-            )
-
-        self.log(t("tasks.link.confirm_char_select"))
-        self.adb.tap(cx, cy, delay_after=2.5)
-
-        # Verify return to TEAM_CONFIRM (tap back if still in TEAM_EDIT)
-        chk = self.adb.screencap()
-        chk_st, _ = self.detector.detect(chk)
-        if chk_st == GameState.TEAM_EDIT:
-            self.log(t("tasks.link.confirm_team"))
-            self.adb.tap(int(screen_w * 0.15), int(screen_h * 0.86), delay_after=2.0)
-
-        return False
+        """Verifies team links via the in-game filter and swaps maxed units."""
+        return link_team_swap.check_and_swap_team_via_filter(self, screen_w, screen_h, meta)
 
     def swap_maxed_unit(
         self, slot_idx: int, screen_w: int, screen_h: int, meta: dict[str, Any]

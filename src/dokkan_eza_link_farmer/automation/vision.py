@@ -136,6 +136,10 @@ class Vision:
             self._active_frame_id = prev_id
             self._active_frame_half = prev_half
 
+    def get_cached_half_frame(self, screen: np.ndarray) -> np.ndarray | None:
+        """Returns the cached 0.5x grayscale frame if frame_context is active for screen."""
+        return self._active_frame_half if self._active_frame_id == id(screen) else None
+
     def refresh_template_index(self) -> None:
         """Scans the template directory recursively and maps template names to file paths."""
         self._template_map.clear()
@@ -257,12 +261,12 @@ class Vision:
         "button_ok": (0.35, 0.98),
         "button_attempt_again": (0.60, 0.95),
         "button_cancel": (0.45, 0.85),
-        "button_close": (0.45, 0.85),
+        "button_close": (0.45, 0.95),
         "button_back_green": (0.70, 0.98),
         "button_dont_send": (0.50, 0.85),
         "popup_friend_request": (0.20, 0.50),
         "popup_stamina_empty": (0.18, 0.55),
-        "header_restore_sta": (0.18, 0.45),
+        "header_restore_sta": (0.12, 0.45),
         "header_select_sta_item": (0.20, 0.45),
         "button_use_meat": (0.40, 0.70),
         "button_change_sta_item": (0.35, 0.55),
@@ -291,10 +295,6 @@ class Vision:
         "button_item": (0.75, 1.0),
         "battle_speed_2x": (0.75, 1.0),
         "battle_speed_1x": (0.75, 1.0),
-        "btn_auto_map_off": (0.78, 0.96),
-        "btn_auto_map_on": (0.78, 0.96),
-        "btn_auto_battle_off": (0.78, 0.96),
-        "btn_auto_battle_on": (0.78, 0.96),
         "map_auto_on": (0.78, 0.96),
         "map_auto_off": (0.78, 0.96),
         "button_eza_battle_info": (0.60, 0.95),
@@ -372,7 +372,7 @@ class Vision:
                     self._active_frame_half if self._active_frame_id == id(screen) else None
                 )
                 if cached_half is not None:
-                    if y_offset > 0:
+                    if curr_h < s_h:
                         y1_h = y_offset // 2
                         y2_h = (y_offset + curr_h) // 2
                         img_s = cached_half[y1_h:y2_h, :]
@@ -406,37 +406,6 @@ class Vision:
                                 center_x = sub_x1 + max_loc[0] + t_w // 2
                                 center_y = sub_y1 + y_offset + max_loc[1] + t_h // 2
                                 return (int(center_x), int(center_y), float(max_val))
-                    elif y_offset > 0 and s_h >= 240 and s_w >= 400:
-                        if cached_half is not None:
-                            img_s_full = cached_half
-                        else:
-                            resized_full = cv2.resize(
-                                screen, (s_w // 2, s_h // 2), interpolation=cv2.INTER_LINEAR
-                            )
-                            img_s_full = (
-                                cv2.cvtColor(resized_full, cv2.COLOR_BGR2GRAY)
-                                if resized_full.ndim == 3
-                                else resized_full
-                            )
-                        res_s_full = cv2.matchTemplate(img_s_full, tmpl_s, cv2.TM_CCOEFF_NORMED)
-                        _, max_s_full, _, loc_s_full = cv2.minMaxLoc(res_s_full)
-                        if max_s_full >= thresh - 0.20:
-                            cand_x = loc_s_full[0] * 2
-                            cand_y = loc_s_full[1] * 2
-                            pad = 16
-                            sub_x1 = max(0, cand_x - pad)
-                            sub_y1 = max(0, cand_y - pad)
-                            sub_x2 = min(s_w, cand_x + t_w + pad)
-                            sub_y2 = min(s_h, cand_y + t_h + pad)
-                            patch = screen[sub_y1:sub_y2, sub_x1:sub_x2]
-                            if patch.shape[0] >= t_h and patch.shape[1] >= t_w:
-                                res_p = cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED)
-                                _, max_val, _, max_loc = cv2.minMaxLoc(res_p)
-                                if max_val >= thresh:
-                                    center_x = sub_x1 + max_loc[0] + t_w // 2
-                                    center_y = sub_y1 + max_loc[1] + t_h // 2
-                                    return (int(center_x), int(center_y), float(max_val))
-                        return None
                     else:
                         return None
 
