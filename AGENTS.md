@@ -17,11 +17,11 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 
 1. **Radical Feature Parsimony (YAGNI)**: Reject speculative abstractions, unrequested config knobs, and redundant shims. Keep `pyproject.toml` dependencies minimal and justified.
 2. **5-Layer Architectural Separation (See `ARCHITECTURE.md`)**:
-   - `ui/`: Interactive CLI menus, Rich panels, wizards (`ui/cli.py`, `ui/wizards.py`, `ui/panels.py`, `ui/briefing.py`). Must NOT depend on direct ADB taps or OpenCV/OCR internals.
+   - `ui/`: Interactive CLI menus, Rich panels, wizards (`ui/cli.py`, `ui/wizards/`, `ui/panels.py`, `ui/briefing.py`). Must NOT depend on direct ADB taps or OpenCV/OCR internals.
    - `core/`: Lifecycle, task dispatch, config/paths, i18n, updater (`core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py`, `core/updater.py`).
-   - `ai/`: Deterministic team solving, passive/skill parsing, endgame retry (`ai/solver.py`, `ai/team_builder.py`, `ai/endgame/runner.py`). Keep `ai/solver.py` and `ai/team_builder.py` 100% pure — never import `ADBClient` or `Vision` into them.
-   - `automation/`: Screen state machine, template matching, OCR, box scanner, stateless-per-tick tasks (`automation/game_state.py`, `automation/vision.py`, `automation/scanner/`, `automation/tasks/`).
-   - `integrations/`: External I/O (`integrations/adb_client.py`, `integrations/dokkandb_client.py`).
+   - `ai/`: Deterministic team solving, passive/skill parsing, endgame retry (`ai/models/`, `ai/parsers/`, `ai/catalogs/`, `ai/combat/`, `ai/solver/`, `ai/endgame/`). Keep all pure `ai/` subpackages 100% pure — never import `ADBClient` or `Vision` outside `ai/endgame/`.
+   - `automation/`: Screen state machine, template matching, OCR, box scanner, stateless-per-tick tasks (`automation/vision/`, `automation/scanner/`, `automation/tasks/`).
+   - `integrations/`: External I/O (`integrations/adb_client.py`, `integrations/dokkandb/`).
 3. **Performance & Resource Protection**:
    - Reuse `Vision.frame_context(screen)` per tick so grayscale conversions and scaled pyramids are cached.
    - Lazily initialize RapidOCR once via `get_shared_ocr()` (`SHARED_OCR_CACHE`).
