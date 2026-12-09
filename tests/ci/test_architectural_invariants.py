@@ -94,10 +94,10 @@ def test_integrations_layer_isolation() -> None:
                 if not mod.startswith(allowed_core):
                     forbidden.append(mod)
         assert not forbidden, f"{py_file.name} violates integrations/ boundary: {forbidden}"
-        if py_file.name == "dokkandb_client.py":
+        if py_file.as_posix().endswith("integrations/dokkandb/client.py"):
             source = py_file.read_text(encoding="utf-8")
             assert "get_user_box_path" not in source, (
-                "dokkandb_client.py must not reference get_user_box_path"
+                "integrations/dokkandb/client.py must not reference get_user_box_path"
             )
 
 
@@ -158,7 +158,7 @@ def test_ui_layer_does_not_import_low_level_internals() -> None:
                 (
                     "dokkan_eza_link_farmer.integrations.adb_client",
                     "dokkan_eza_link_farmer.automation.vision",
-                    "dokkan_eza_link_farmer.automation.game_state",
+                    "dokkan_eza_link_farmer.automation.vision.game_state",
                 )
             )
         ]
@@ -197,10 +197,10 @@ def test_pure_ai_does_not_import_i18n() -> None:
 def test_automation_layer_isolation() -> None:
     """Verify automation/ only imports whitelisted ai/ modules."""
     allowed_ai = (
-        "dokkan_eza_link_farmer.ai.card_models",
-        "dokkan_eza_link_farmer.ai.art_variants",
-        "dokkan_eza_link_farmer.ai.dokkandb_parser",
-        "dokkan_eza_link_farmer.ai.syncer",
+        "dokkan_eza_link_farmer.ai.models.card_models",
+        "dokkan_eza_link_farmer.ai.models.art_variants",
+        "dokkan_eza_link_farmer.ai.parsers.dokkandb_parser",
+        "dokkan_eza_link_farmer.ai.catalogs.syncer",
     )
     automation_dir = SRC_DIR / "automation"
     for py_file in automation_dir.rglob("*.py"):
@@ -264,12 +264,7 @@ def test_settings_yaml_contract() -> None:
 
 
 _DEFAULT_MAX_LOC = 1000
-_LEGACY_LOC_CEILINGS: dict[str, int] = {
-    "ai/endgame/runner.py": 1119,
-    "ai/synergy.py": 1034,
-    "automation/tasks/link_level_farm.py": 1080,
-    "integrations/dokkandb_client.py": 1097,
-}
+_LEGACY_LOC_CEILINGS: dict[str, int] = {}
 
 
 def test_no_unbounded_god_modules() -> None:

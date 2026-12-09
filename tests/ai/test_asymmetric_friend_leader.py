@@ -8,26 +8,26 @@ from typing import Any
 import pytest
 from rich.console import Console
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-from dokkan_eza_link_farmer.ai.solver import (
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
+from dokkan_eza_link_farmer.ai.solver.engine import (
     DokkanConstraintSolver,
     compute_domain_clash_penalty,
 )
-from dokkan_eza_link_farmer.ai.solver_scoring import (
+from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBatch
+from dokkan_eza_link_farmer.ai.solver.scoring import (
     compute_combined_lead_boost,
     evaluate_card,
     has_sufficient_combined_lead,
 )
-from dokkan_eza_link_farmer.ai.synergy import RotationPair
-from dokkan_eza_link_farmer.ai.team_builder import TeamRecommendation
-from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamRecommendation
+from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
 from dokkan_eza_link_farmer.ui.wizards import extract_six_team_cards
 
 
@@ -300,10 +300,10 @@ def test_briefing_renders_asymmetric_friend_boost_and_domain_warning_and_lazy_bo
 
 def test_mutually_exclusive_before_receiving_dr_and_after_receiving_guard_never_stack() -> None:
     """Pre-hit-only DR ('before receiving') and post-hit Guard ('after receiving') never stack."""
-    from dokkan_eza_link_farmer.ai.card_heuristics import get_defense_profile
-    from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
-    from dokkan_eza_link_farmer.ai.solver_scoring import estimate_sot_defense
-    from dokkan_eza_link_farmer.ai.stats_engine import compute_defense_profile
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import get_defense_profile
+    from dokkan_eza_link_farmer.ai.combat.damage_engine import calculate_damage_taken
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_defense_profile
+    from dokkan_eza_link_farmer.ai.solver.scoring import estimate_sot_defense
 
     passive_text = (
         "*Basic effect(s)*\n"
@@ -584,8 +584,8 @@ def test_sub_link_bonus_cannot_promote_fragile_unit_over_safer_sub() -> None:
 
 def test_optimize_rotations_keeps_forever_entrance_tank_stacker_friend_on_main_rotation() -> None:
     """Permanent Entrance Guard+DR stacker Friend is S1-viable and stays on main rotation."""
-    from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_slot1_viable
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
 
     stage = _endgame_stage()
     lead = _make_card(
@@ -664,7 +664,7 @@ def test_briefing_distinguishes_1st_hit_vs_pre_attack_dr_label(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Briefing labels 'before receiving' DR as 1st-hit and 'before attacking' DR as pre-attack."""
-    from dokkan_eza_link_farmer.ai.stats_engine import StructuredDefenseProfile
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import StructuredDefenseProfile
 
     before_recv_card = DokkanCard(
         id=951,
@@ -733,7 +733,7 @@ def test_briefing_distinguishes_1st_hit_vs_pre_attack_dr_label(
         )
 
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.stats_engine.compute_defense_profile", _fake_compute
+        "dokkan_eza_link_farmer.ai.combat.stats_engine.compute_defense_profile", _fake_compute
     )
     rec = TeamRecommendation(
         leader=before_recv_card,
@@ -763,11 +763,11 @@ def test_briefing_distinguishes_1st_hit_vs_pre_attack_dr_label(
 
 def test_weakest_link_scoring_prefers_balanced_team_over_top_heavy_lethal_floaters() -> None:
     """Balanced team cleanly outranks a top-heavy pair carrying lethal floaters, esp. under locks_slots."""
-    from dokkan_eza_link_farmer.ai.solver import (
+    from dokkan_eza_link_farmer.ai.solver.engine import (
         _compress_unit_surplus,
         compute_weakest_link_penalty,
     )
-    from dokkan_eza_link_farmer.ai.solver_scoring import CandidateEvaluation
+    from dokkan_eza_link_farmer.ai.solver.scoring import CandidateEvaluation
 
     dummy = _make_card(990, "Dummy", cats=["Shared Cat"], cat_ids=[10])
 
@@ -814,7 +814,7 @@ def test_weakest_link_scoring_prefers_balanced_team_over_top_heavy_lethal_floate
 
 def test_conditional_forever_entrance_does_not_leak_into_unconditional_defense() -> None:
     """Ally/HP/enemy-gated {passiveImg:once}{passiveImg:forever} Entrance buffs do not leak to unconditional DR/Guard."""
-    from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+    from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
 
     conditional_entrance = (
         '*Activates the Entrance Animation when there is another "Androids" Category ally '
@@ -941,8 +941,11 @@ def test_no_selection_vs_result_or_briefing_score_divergence() -> None:
 
 def test_forever_entrance_guard_dr_with_once_only_basic_dr_is_slot1_and_anchors_slot1() -> None:
     """1034071-like permanent Entrance Guard+30% DR with once-only basic 20% DR is S1=True and anchors Slot 1."""
-    from dokkan_eza_link_farmer.ai.card_heuristics import get_defense_profile, is_slot1_viable
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
+        get_defense_profile,
+        is_slot1_viable,
+    )
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
 
     stage = _endgame_stage()
     gohan_like = DokkanCard(
@@ -1017,7 +1020,7 @@ def test_load_catalog_pool_aborts_early_on_consecutive_403_and_raises_clear_erro
     """load_catalog_pool aborts after 5 consecutive HTTP 403s instead of returning unhydrated stubs."""
     import os
 
-    from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
     from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
     # Verify pytest autouse isolation keeps AppPaths away from real ~/.dokkan-farmer
@@ -1057,8 +1060,10 @@ def test_load_catalog_pool_aborts_early_on_consecutive_403_and_raises_clear_erro
 
 def test_dokkaninfo_fallback_parses_datajson_and_eza_into_dokkancard() -> None:
     """parse_dokkaninfo_datajson converts Dokkan Info :datajson into a full DokkanCard."""
-    from dokkan_eza_link_farmer.ai.card_heuristics import get_defense_profile
-    from dokkan_eza_link_farmer.integrations.dokkaninfo_fallback import parse_dokkaninfo_datajson
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import get_defense_profile
+    from dokkan_eza_link_farmer.integrations.dokkandb.dokkaninfo_fallback import (
+        parse_dokkaninfo_datajson,
+    )
 
     base_data: dict[str, Any] = {
         "rarity": 5,
@@ -1101,7 +1106,7 @@ def test_dokkaninfo_fallback_parses_datajson_and_eza_into_dokkancard() -> None:
 
 def test_stats_engine_returns_empty_profile_when_calculator_passive_missing() -> None:
     """When calculator_passive has no rows, compute_defense_profile returns empty profile for clean fallback."""
-    from dokkan_eza_link_farmer.ai.stats_engine import compute_defense_profile
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_defense_profile
 
     class _NoCalcClient:
         def get_card(
@@ -1203,7 +1208,7 @@ def test_self_orb_changer_credits_orb_conditional_dr_in_simulation() -> None:
 
 def test_whenever_guard_activated_buildup_dr_is_not_credited_pre_hit() -> None:
     """'Whenever guard is activated: {passiveImg:forever}DR 16% (up to 48%)' is on-hit buildup, not pre-hit DR."""
-    from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+    from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
 
     passive = (
         "*Basic effect(s)*\n"
@@ -1221,7 +1226,7 @@ def test_whenever_guard_activated_buildup_dr_is_not_credited_pre_hit() -> None:
 
 def test_multi_enemy_guard_is_not_unconditional_pre_hit_guard() -> None:
     """'When facing 2 or more enemies: Guards all attacks' is enemy-conditional, not unconditional Guard."""
-    from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+    from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
 
     passive = (
         "*Basic effect(s)*\n"
@@ -1244,7 +1249,7 @@ def test_partial_category_mission_uses_flex_slots_and_non_strict_catalog_pool(
     from types import SimpleNamespace
     from typing import cast
 
-    from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 
     stage = _endgame_stage()
     lead = _make_card(

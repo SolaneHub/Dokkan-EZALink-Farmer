@@ -27,22 +27,10 @@ from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tests.harness.scenario_runner import FakeVision
 
-from dokkan_eza_link_farmer.ai.boss_catalog import (
+from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import (
     get_boss_stage,
     list_boss_stages,
     resolve_stage_input,
-)
-from dokkan_eza_link_farmer.ai.boss_models import (
-    BossEnemy,
-    BossPhase,
-    BossStage,
-)
-from dokkan_eza_link_farmer.ai.card_models import (
-    CardForm,
-    DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-    SATags,
 )
 from dokkan_eza_link_farmer.ai.endgame import (
     CombatRingBuffer,
@@ -61,7 +49,19 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     is_debug_telemetry_enabled,
     set_debug_telemetry,
 )
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.models.boss_models import (
+    BossEnemy,
+    BossPhase,
+    BossStage,
+)
+from dokkan_eza_link_farmer.ai.models.card_models import (
+    CardForm,
+    DokkanCard,
+    LeaderSkillSpec,
+    PassiveTags,
+    SATags,
+)
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 from dokkan_eza_link_farmer.automation.tasks import (
     box_scanner,
     eza_farm,
@@ -1593,7 +1593,7 @@ class TestSubsystemIsolation:
         """Verifies multi-MissionBatch execution and Challenge banner navigation in EndgameRunner."""
         import numpy as np
 
-        from dokkan_eza_link_farmer.ai.mission_solver import ChallengeMission, MissionBatch
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import ChallengeMission, MissionBatch
 
         _cards, stage, box_path, memory_path = test_box_and_stage
         m1 = ChallengeMission(id=1, name="Pure Saiyans", description="6 Pure Saiyans")
@@ -1912,7 +1912,7 @@ class TestDeterministicModeAndTacticalNotes:
     def test_default_teambuilder_and_endgame_make_zero_ollama_http_calls(
         self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
     ) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 
         _cards, stage, box_path, memory_path = test_box_and_stage
 
@@ -1961,8 +1961,10 @@ class TestDeterministicModeAndTacticalNotes:
             assert "Piano Tattico Deterministico" in runner.last_recommendation.tactical_analysis
 
     def test_deterministic_tactical_notes_include_gimmicks_timers_and_matchup(self) -> None:
-        from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
-        from dokkan_eza_link_farmer.ai.synergy import RotationPair
+        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
+        from dokkan_eza_link_farmer.ai.solver.formatters import (
+            generate_deterministic_tactical_guide,
+        )
 
         lead = DokkanCard(
             id=1,

@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 
 class FakeDokkanDBClient(DokkanDBClient):

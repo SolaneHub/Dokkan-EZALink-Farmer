@@ -4,9 +4,9 @@ and Qwen AI advisor integration.
 
 from __future__ import annotations
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.solver import (
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.solver.engine import (
     DokkanConstraintSolver,
 )
 
@@ -292,7 +292,7 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
         assert ev.guard_type == "none"
 
     def test_rotation_optimizer_penalizes_floating_slot1_guard_unit(self) -> None:
-        from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+        from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
 
         # 6 cards: 2 God tanks, 2 slot 2 partners, 1 normal support, 1 slot-1 guard unit
         tank1 = DokkanCard(
@@ -336,7 +336,9 @@ class TestSlot1RestrictedDefenseAndSupremeKai:
         rot_a, rot_b, floaters = optimize_rotations_for_team(team)
 
         # Check that tactical guide triggers warning if a slot 1 locked card is floated
-        from dokkan_eza_link_farmer.ai.formatters import generate_deterministic_tactical_guide
+        from dokkan_eza_link_farmer.ai.solver.formatters import (
+            generate_deterministic_tactical_guide,
+        )
 
         guide = generate_deterministic_tactical_guide(
             rot_a, rot_b, floaters, leader=tank1, friend=tank2

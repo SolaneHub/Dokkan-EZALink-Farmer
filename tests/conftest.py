@@ -141,9 +141,13 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
 
-    vision_mod = sys.modules.get("dokkan_eza_link_farmer.automation.vision")
-    if vision_mod is not None:
-        ocr_cache = getattr(vision_mod, "SHARED_OCR_CACHE", None)
-        if isinstance(ocr_cache, dict):
-            ocr_cache.clear()
+    for mod_name in (
+        "dokkan_eza_link_farmer.automation.vision",
+        "dokkan_eza_link_farmer.automation.vision.engine",
+    ):
+        vision_mod = sys.modules.get(mod_name)
+        if vision_mod is not None:
+            ocr_cache = getattr(vision_mod, "SHARED_OCR_CACHE", None)
+            if isinstance(ocr_cache, dict):
+                ocr_cache.clear()
     gc.collect()

@@ -32,8 +32,11 @@ from tests.harness.fake_vision_frames import (  # noqa: E402
     create_synthetic_stamina_empty_frame,
 )
 
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector  # noqa: E402
 from dokkan_eza_link_farmer.automation.vision import Vision  # noqa: E402
+from dokkan_eza_link_farmer.automation.vision.game_state import (  # noqa: E402
+    GameState,
+    StateDetector,
+)
 
 if TYPE_CHECKING:
     import numpy as np

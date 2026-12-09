@@ -10,10 +10,10 @@ if TYPE_CHECKING:
 import pytest
 from rich.console import Console
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.scanner.box_storage import load_user_box_data
-from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
 
 
 def test_load_user_box_data_accepts_schema_v3(tmp_path: Path) -> None:

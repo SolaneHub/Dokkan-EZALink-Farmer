@@ -16,7 +16,6 @@ from tests.harness.fake_vision_frames import (
 )
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
     AGED_MEAT_STA_VALUES,
     AgedMeatPlanner,
@@ -26,6 +25,7 @@ from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
 from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 
 
@@ -438,7 +438,7 @@ class TestAutoControlHardening:
         gray3 = cv2.cvtColor(cv2.cvtColor(on_tmpl, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
         desat_on = cv2.addWeighted(on_tmpl, 0.55, gray3, 0.45, 0)
 
-        from dokkan_eza_link_farmer.automation import screen_finders
+        from dokkan_eza_link_farmer.automation.vision import screen_finders
 
         canvas_on = np.zeros((2400, 1080, 3), dtype=np.uint8)
         canvas_on[2078 : 2078 + on_tmpl.shape[0], 620 : 620 + on_tmpl.shape[1]] = desat_on
@@ -487,15 +487,15 @@ class TestAutoControlHardening:
         # First check: sets 'level_up_possible' once (never 'all_at_max'), all 6 slots visible -> none maxed
         with (
             patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_dialog_open",
+                "dokkan_eza_link_farmer.automation.vision.screen_finders.is_filter_dialog_open",
                 return_value=True,
             ),
             patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.is_filter_released_selected",
+                "dokkan_eza_link_farmer.automation.vision.screen_finders.is_filter_released_selected",
                 return_value=True,
             ),
             patch(
-                "dokkan_eza_link_farmer.automation.screen_finders.get_link_level_filter_status",
+                "dokkan_eza_link_farmer.automation.vision.screen_finders.get_link_level_filter_status",
                 return_value=filter_status,
             ),
             VirtualClock(),
@@ -1002,7 +1002,7 @@ class TestHomogeneousAgedMeatRefill:
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
 
         with patch(
-            "dokkan_eza_link_farmer.automation.screen_finders.has_auto_controls",
+            "dokkan_eza_link_farmer.automation.vision.screen_finders.has_auto_controls",
             return_value=True,
         ):
             task.handle_battle(1080, 2400, {}, screen=screen)
@@ -1050,7 +1050,7 @@ class TestHomogeneousAgedMeatRefill:
         from dokkan_eza_link_farmer.automation import stamina_meat
         from dokkan_eza_link_farmer.automation import vision as vision_mod
         from dokkan_eza_link_farmer.automation.tasks import box_scanner
-        from dokkan_eza_link_farmer.integrations import dokkandb_client
+        from dokkan_eza_link_farmer.integrations.dokkandb import client as dokkandb_client
 
         assert box_scanner.get_shared_ocr is vision_mod.get_shared_ocr
         assert box_scanner.SHARED_OCR_CACHE is vision_mod.SHARED_OCR_CACHE

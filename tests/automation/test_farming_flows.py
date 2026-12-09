@@ -14,11 +14,11 @@ import time
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.synergy import select_best_friend_leader
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
+from dokkan_eza_link_farmer.ai.combat.rotations import select_best_friend_leader
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
 from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
 

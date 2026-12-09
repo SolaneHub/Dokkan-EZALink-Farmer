@@ -21,22 +21,20 @@ from typing import Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.boss_models import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_covered_by_leader
+from dokkan_eza_link_farmer.ai.models.boss_models import (
     BossEnemy,
     BossPhase,
     BossStage,
 )
-from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
-from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
-from dokkan_eza_link_farmer.ai.solver import (
+from dokkan_eza_link_farmer.ai.solver.engine import (
     ELEMENT_ADVANTAGE,
     ELEMENT_DISADVANTAGE,
     SAME_NAME_BASE_PENALTY,
@@ -44,6 +42,8 @@ from dokkan_eza_link_farmer.ai.solver import (
     DokkanConstraintSolver,
     get_base_form_name,
 )
+from dokkan_eza_link_farmer.ai.solver.formatters import format_team_summary_table
+from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBatch
 
 
 class TestTypeMatrix:
@@ -1427,7 +1427,7 @@ class TestFullSolverIntegration:
         assert res.leader.id == 8004
 
     def test_tiered_leader_mission_category_priority_within_tier(self) -> None:
-        from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBatch
 
         solver = DokkanConstraintSolver()
         # Both leaders in Tier 2 (200%)
@@ -1473,7 +1473,7 @@ class TestFullSolverIntegration:
         assert res.leader.id == 8006
 
     def test_tiered_leader_mission_main_vs_extra_vs_personal_fallback(self) -> None:
-        from dokkan_eza_link_farmer.ai.mission_solver import MissionBatch
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBatch
 
         solver = DokkanConstraintSolver()
         # Lead 1: Covers "Realm of Gods" (ID 22) in main_category_ids
@@ -1582,7 +1582,7 @@ class TestFullSolverIntegration:
         from unittest.mock import patch
 
         with patch(
-            "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+            "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
             return_value=None,
         ):
             res = solver.solve([card_1030431, rival_lead, *subs], boss_stage=boss)
@@ -1590,7 +1590,7 @@ class TestFullSolverIntegration:
         assert res.leader.id == 99999
 
     def test_parse_category_leader_payloads(self) -> None:
-        from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_category_leader
+        from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import parse_category_leader
 
         # 1. Efficacy 82 with 220% boost and extra 30% boost, ki 5
         item_220 = {

@@ -6,19 +6,19 @@ from typing import Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.damage_engine import (
+from dokkan_eza_link_farmer.ai.combat.damage_engine import (
     calculate_damage_range,
     calculate_damage_taken,
     calculate_max_tankable_atk,
 )
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.stats_engine import (
+from dokkan_eza_link_farmer.ai.combat.stats_engine import (
     StructuredDefenseProfile,
     compute_defense_profile,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_stage_parser import assemble_stage_boss_summary
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+from dokkan_eza_link_farmer.integrations.dokkandb.stage_parser import assemble_stage_boss_summary
 
 
 class _StubStatsClient:
@@ -421,7 +421,7 @@ def test_enemy_def_debuff_and_solver_post_sa_damage(monkeypatch: pytest.MonkeyPa
         return fake_prof
 
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+        "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
         _fake_prof,
     )
 

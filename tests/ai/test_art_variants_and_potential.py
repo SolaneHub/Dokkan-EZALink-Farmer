@@ -4,15 +4,15 @@ from typing import Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.art_variants import (
+from dokkan_eza_link_farmer.ai.models.art_variants import (
     are_same_card_identity,
     discover_art_variants_from_catalog,
     get_canonical_card_id,
     is_art_variant,
 )
-from dokkan_eza_link_farmer.ai.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
     DetailEvaluator,
     detect_current_card_detail_page,
@@ -180,7 +180,7 @@ def test_solver_excludes_variant_and_base_on_same_team() -> None:
     )
 
     # 1. Leader (gives 200% to 'Fused Fighters' - category ID 1)
-    from dokkan_eza_link_farmer.ai.card_models import LeaderSkillSpec
+    from dokkan_eza_link_farmer.ai.models.card_models import LeaderSkillSpec
 
     lead_spec = LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0)
     leader = DokkanCard(
@@ -379,7 +379,7 @@ def test_extract_potential_and_rainbow_screen_3() -> None:
 
 
 def test_canonical_potential_percentages_and_snapping() -> None:
-    from dokkan_eza_link_farmer.ai.card_models import (
+    from dokkan_eza_link_farmer.ai.models.card_models import (
         CANONICAL_POTENTIAL_PERCENTAGES,
         snap_potential_percentage,
     )
@@ -437,7 +437,7 @@ def test_card_model_potential_quantization_and_heuristics() -> None:
     assert restored.is_rainbow is False
 
     # Heuristic scoring rewards higher potential%
-    from dokkan_eza_link_farmer.ai.card_heuristics import evaluate_kit_power
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import evaluate_kit_power
 
     score_55, b_55 = evaluate_kit_power(c3)
     score_69, b_69 = evaluate_kit_power(c1)

@@ -3,36 +3,35 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
-from dokkan_eza_link_farmer.ai.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.card_heuristics import (
+from dokkan_eza_link_farmer.ai.catalogs.support_catalog import (
+    get_recommended_support_items,
+    get_recommended_support_memory,
+)
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     evaluate_kit_power,
     get_tactical_form_timeline,
     is_covered_by_leader,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.combat.rotations import (
+    optimize_rotations_for_team,
+    select_best_friend_leader,
+)
+from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy, rate_sub_unit
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.mission_solver import (
+from dokkan_eza_link_farmer.ai.solver.mission_solver import (
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.support_catalog import (
-    get_recommended_support_items,
-    get_recommended_support_memory,
-)
-from dokkan_eza_link_farmer.ai.synergy import (
-    calculate_link_synergy,
-    optimize_rotations_for_team,
-    rate_sub_unit,
-    select_best_friend_leader,
-)
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -319,7 +318,7 @@ class TestDokkanAI:
             assert "Defenders of Justice" in card["category_names"]
 
     def test_mission_parser_and_bundler(self) -> None:
-        from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler, MissionParser
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBundler, MissionParser
 
         m1_data = {
             "id": 1,
@@ -393,7 +392,7 @@ class TestDokkanAI:
         assert batches[0].required_categories[0][1] == "Pure Saiyans"
 
     def test_build_best_team_for_batch_and_retry_permutation(self) -> None:
-        from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
+        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 
         tb = TeamBuilder()
 
@@ -996,8 +995,8 @@ class TestDokkanAI:
 
         from rich.table import Table
 
-        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-        from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
+        from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
         from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
         engine = MagicMock()

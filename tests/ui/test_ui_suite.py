@@ -12,12 +12,12 @@ from rich.prompt import Prompt
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.mission_solver import MissionParser
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
-from dokkan_eza_link_farmer.automation.game_state import GameState
-from dokkan_eza_link_farmer.ui import briefing, panels, wizards
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionParser
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState
+from dokkan_eza_link_farmer.ui import briefing, panels, team_presentation, wizards
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 
 if TYPE_CHECKING:
@@ -414,7 +414,7 @@ class TestUIBriefing:
             ai_reasoning="High synergy build.",
         )
         console, buf = _create_test_console()
-        briefing.render_team_presentation(rec, console=console)
+        team_presentation.render_team_presentation(rec, console=console)
         out = buf.getvalue()
         assert "A · 1" in out
         assert "B · 1" in out
@@ -503,7 +503,9 @@ class TestUIBriefing:
             score = 8.5
             reasoning = "Good sub"
 
-        briefing.render_team_presentation(MockRec(), console=console, shortlist=[MockCand()])
+        team_presentation.render_team_presentation(
+            MockRec(), console=console, shortlist=[MockCand()]
+        )
         out = buf.getvalue()
         assert "A · 2" in out
         assert "BENCH (TOP 5)" in out
@@ -774,7 +776,7 @@ class TestUITerminalCLI:
     def test_handle_enrich_box_delegation_and_resilience(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
 
         engine = FakeBotEngine()
         cli = TerminalCLI(engine)
@@ -812,10 +814,10 @@ class TestUITerminalCLI:
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
-        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
 
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
             lambda: str(tmp_path),
         )
 
@@ -1131,10 +1133,14 @@ class TestUITerminalCLI:
     def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
+        from dokkan_eza_link_farmer.ai.models.card_models import (
+            CardForm,
+            LeaderSkillSpec,
+            PassiveTags,
+        )
 
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
             lambda: str(tmp_path),
         )
         console, buf = _create_test_console()
@@ -1239,7 +1245,11 @@ class TestUITerminalCLI:
         assert "Prepared for Battle" in out
 
     def test_render_team_summary_table_rich_6_plus_1_columns(self) -> None:
-        from dokkan_eza_link_farmer.ai.card_models import CardForm, LeaderSkillSpec, PassiveTags
+        from dokkan_eza_link_farmer.ai.models.card_models import (
+            CardForm,
+            LeaderSkillSpec,
+            PassiveTags,
+        )
         from dokkan_eza_link_farmer.ui.formatters import render_team_summary_table_rich
 
         lead = DokkanCard(
@@ -1303,7 +1313,7 @@ class TestUITerminalCLI:
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.boss_catalog.AppPaths.get_base_dir",
+            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
             lambda: str(tmp_path),
         )
         engine = FakeBotEngine()
@@ -1428,7 +1438,7 @@ def test_ai_build_team_for_stage_bis_and_lazy_modes(
     engine.team_builder.catalog_calls.clear()
     rendered.clear()
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
+        "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
         lambda: str(tmp_path),
     )
     monkeypatch.setattr(
@@ -1521,7 +1531,7 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
     engine.team_builder.result = (rec, [])
 
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
+        "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
         lambda: str(tmp_path),
     )
     console, _buf = _create_test_console()
@@ -1553,10 +1563,10 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
 
 def test_briefing_mirrored_domain_leader_always_warns_even_when_friend_is_none() -> None:
     """Mirrored Domain leaders (friend_leader=None or same ID) always print the Domain warning."""
-    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-    from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
-    from dokkan_eza_link_farmer.ui.briefing import render_team_presentation
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+    from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
 
     domain_lead = DokkanCard(
         id=99051,

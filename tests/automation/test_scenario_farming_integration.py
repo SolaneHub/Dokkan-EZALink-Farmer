@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from tests.harness.scenario_runner import AutomatedScenarioRunner
 
-from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.eza_farm import EZAFarmTask
 from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState
 
 
 class TestScenarioFarmingIntegration:

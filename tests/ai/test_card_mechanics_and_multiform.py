@@ -7,22 +7,22 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pytest
 
-from dokkan_eza_link_farmer.ai.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
+from dokkan_eza_link_farmer.ai.combat.stats_engine import (
+    StructuredCardMechanics,
+    StructuredDefenseProfile,
+    compute_multi_form_profiles,
+    hydrate_defense_profiles,
+)
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import CardForm, DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     infer_form_kind_and_turn,
     parse_active_skill_structured,
     parse_domain_structured,
     parse_standby_structured,
     score_structured_mechanics,
 )
-from dokkan_eza_link_farmer.ai.card_models import CardForm, DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.stats_engine import (
-    StructuredCardMechanics,
-    StructuredDefenseProfile,
-    compute_multi_form_profiles,
-    hydrate_defense_profiles,
-)
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 
 
 class _MultiFormStubClient:
@@ -362,11 +362,11 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
         return {1099991: base_prof, 4099991: trans_prof}
 
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile", _fake_struct
+        "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile", _fake_struct
     )
-    monkeypatch.setattr("dokkan_eza_link_farmer.ai.solver_scoring._try_card_mechanics", _fake_mech)
+    monkeypatch.setattr("dokkan_eza_link_farmer.ai.solver.scoring._try_card_mechanics", _fake_mech)
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.solver_scoring._try_multi_form_profiles", _fake_multi
+        "dokkan_eza_link_farmer.ai.solver.scoring._try_multi_form_profiles", _fake_multi
     )
 
     card = DokkanCard(

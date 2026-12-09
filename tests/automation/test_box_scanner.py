@@ -26,8 +26,7 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.automation.game_state import GameState
+from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
 from dokkan_eza_link_farmer.automation.scanner.card_registry import register_card
 from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
     CatalogMatcher,
@@ -35,6 +34,7 @@ from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
 )
 from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import detect_rainbow_star
 from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState
 
 
 def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
@@ -369,7 +369,7 @@ class TestDokkanSyncerInMemory:
 
     def test_syncer_429_retry_and_backoff(self, tmp_path: Path) -> None:
         """Validates that HTTP 429 rate-limiting triggers exponential backoff and retries."""
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
         syncer = DokkanSyncer(
             cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
@@ -388,7 +388,7 @@ class TestDokkanSyncerInMemory:
 
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
                 side_effect=mock_get,
             ),
             VirtualClock(),
@@ -400,7 +400,7 @@ class TestDokkanSyncerInMemory:
 
     def test_syncer_429_exhausted_falls_back_to_cache(self, tmp_path: Path) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
         syncer = DokkanSyncer(
             cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
@@ -414,7 +414,7 @@ class TestDokkanSyncerInMemory:
 
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
                 side_effect=mock_get_429,
             ),
             VirtualClock(),
@@ -430,7 +430,7 @@ class TestDokkanSyncerInMemory:
         """Validates corrupted JSON caches log diagnostics and fall back cleanly."""
         import requests
 
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
         catalog_cache = tmp_path / "dokkandb_cards_catalog_glb.json"
         catalog_cache.write_text("{corrupted", encoding="utf-8")
@@ -443,7 +443,7 @@ class TestDokkanSyncerInMemory:
         client = DokkanDBClient(cache_dir=str(tmp_path))
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb_client.requests.get",
+                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
                 side_effect=_offline_get,
             ),
             caplog.at_level("WARNING"),

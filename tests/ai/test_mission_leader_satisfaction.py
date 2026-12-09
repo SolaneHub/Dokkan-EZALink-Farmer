@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.mission_solver import ChallengeMission, MissionBatch
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.solver.mission_solver import ChallengeMission, MissionBatch
 
 
 def _make_dummy_card(

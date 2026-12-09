@@ -12,12 +12,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
-from dokkan_eza_link_farmer.ai.boss_models import (
+from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
+from dokkan_eza_link_farmer.ai.models.boss_models import (
     BossStage,
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
-from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
 from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 from dokkan_eza_link_farmer.ui import wizards
 from dokkan_eza_link_farmer.ui.cli import TerminalCLI

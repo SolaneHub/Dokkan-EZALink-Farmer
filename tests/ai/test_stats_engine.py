@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.stats_engine import compute_defense_profile
+from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_defense_profile
 
 
 class _FakeStatsClient:
@@ -286,9 +286,9 @@ def test_int_free_dodge_and_within_turn_dr() -> None:
 def test_structured_profile_overrides_regex_false_positives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-    from dokkan_eza_link_farmer.ai.stats_engine import StructuredDefenseProfile
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import StructuredDefenseProfile
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 
     card = DokkanCard(
         id=999001,
@@ -317,7 +317,7 @@ def test_structured_profile_overrides_regex_false_positives(
         return fake_prof
 
     monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.solver_scoring._try_structured_profile",
+        "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
         _fake_prof,
     )
     res = DokkanConstraintSolver().evaluate_card(card, card, None)

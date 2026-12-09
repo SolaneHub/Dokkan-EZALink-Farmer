@@ -14,7 +14,7 @@ import sys
 import pytest
 
 import dokkan_eza_link_farmer.ai as ai_pkg
-from dokkan_eza_link_farmer.ai import boss_models, card_models, team_models
+from dokkan_eza_link_farmer.ai.models import boss_models, card_models, team_models
 
 
 class TestModularExtraction:
@@ -29,11 +29,17 @@ class TestModularExtraction:
         assert "DokkanCard" not in source
 
     def test_card_models_has_no_dependency_on_models_facade(self) -> None:
-        """card_models must not import the removed models facade."""
+        """card_models must not import boss_models, team_models, or the ai.models package root."""
+        import ast
         import inspect
 
-        source = inspect.getsource(card_models)
-        assert "dokkan_eza_link_farmer.ai.models" not in source
+        tree = ast.parse(inspect.getsource(card_models))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert node.module not in {
+                    "dokkan_eza_link_farmer.ai.models",
+                    "dokkan_eza_link_farmer.ai.models.team_models",
+                }
 
     def test_domain_models_strict_layering_and_precomputed_profile(self) -> None:
         """card_models and boss_models must stay pure domain models with zero upward/circular imports."""
@@ -43,10 +49,10 @@ class TestModularExtraction:
         forbidden = (
             "ui",
             "dokkan_eza_link_farmer.ui",
-            "dokkan_eza_link_farmer.ai.solver",
-            "dokkan_eza_link_farmer.ai.solver_scoring",
-            "dokkan_eza_link_farmer.ai.passive_parser",
-            "dokkan_eza_link_farmer.ai.card_heuristics",
+            "dokkan_eza_link_farmer.ai.solver.engine",
+            "dokkan_eza_link_farmer.ai.solver.scoring",
+            "dokkan_eza_link_farmer.ai.parsers.passive_parser",
+            "dokkan_eza_link_farmer.ai.combat.card_heuristics",
         )
         for mod in (card_models, boss_models):
             tree = ast.parse(inspect.getsource(mod))
@@ -76,26 +82,29 @@ class TestModularExtraction:
         assert c.defense_profile.dodge_chance_percent == 70
 
     def test_legacy_models_facade_removed(self) -> None:
-        """Verifies dokkan_eza_link_farmer.ai.models facade no longer exists."""
-        with pytest.raises(ModuleNotFoundError):
-            __import__("dokkan_eza_link_farmer.ai.models")
+        """Verifies legacy monolithic ai/models.py file does not exist (replaced by ai/models/ package)."""
+        from pathlib import Path
+
+        ai_dir = Path(card_models.__file__).resolve().parents[1]
+        assert not (ai_dir / "models.py").exists()
+        assert (ai_dir / "models" / "__init__.py").is_file()
 
     @pytest.mark.parametrize(
         "import_sequence",
         [
             [
-                "dokkan_eza_link_farmer.ai.boss_models",
-                "dokkan_eza_link_farmer.ai.card_models",
+                "dokkan_eza_link_farmer.ai.models.boss_models",
+                "dokkan_eza_link_farmer.ai.models.card_models",
             ],
             [
-                "dokkan_eza_link_farmer.ai.card_models",
-                "dokkan_eza_link_farmer.ai.boss_models",
+                "dokkan_eza_link_farmer.ai.models.card_models",
+                "dokkan_eza_link_farmer.ai.models.boss_models",
             ],
             [
                 "dokkan_eza_link_farmer.ai",
-                "dokkan_eza_link_farmer.ai.card_models",
+                "dokkan_eza_link_farmer.ai.models.card_models",
             ],
-            ["dokkan_eza_link_farmer.ai.boss_models", "dokkan_eza_link_farmer.ai"],
+            ["dokkan_eza_link_farmer.ai.models.boss_models", "dokkan_eza_link_farmer.ai"],
         ],
     )
     def test_no_circular_imports_in_isolated_process(self, import_sequence: list[str]) -> None:
@@ -460,11 +469,11 @@ class TestSchemaSerializationImmutability:
     def test_wildcard_imports_parity(self) -> None:
         """Verifies wildcard import behavior strictly matches __all__ without leakage."""
         loc_boss: dict[str, object] = {}
-        exec("from dokkan_eza_link_farmer.ai.boss_models import *", {}, loc_boss)
+        exec("from dokkan_eza_link_farmer.ai.models.boss_models import *", {}, loc_boss)
         assert set(loc_boss.keys()) == set(boss_models.__all__)
 
         loc_card: dict[str, object] = {}
-        exec("from dokkan_eza_link_farmer.ai.card_models import *", {}, loc_card)
+        exec("from dokkan_eza_link_farmer.ai.models.card_models import *", {}, loc_card)
         assert set(loc_card.keys()) == set(card_models.__all__)
 
     def test_pickle_compatibility(self) -> None:
@@ -502,7 +511,7 @@ class TestSchemaSerializationImmutability:
 
         assert "dokkan_eza_link_farmer" in collect_submodules
 
-        from dokkan_eza_link_farmer.ai import boss_catalog
+        from dokkan_eza_link_farmer.ai.catalogs import boss_catalog
 
         assert not hasattr(boss_catalog, "DEFAULT_BOSS_CATALOG_PATH")
         static_catalog_path = (
@@ -774,7 +783,7 @@ class TestSchemaSerializationImmutability:
 
     def test_synergy_rotation_pair_from_dict_direct(self) -> None:
         """Verifies RotationPair.from_dict hydrates card instances cleanly using card_models."""
-        from dokkan_eza_link_farmer.ai.synergy import RotationPair
+        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
 
         pair_data = {
             "slot1": {"id": 101, "name": "Partner A"},

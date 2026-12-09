@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 
 from rich.console import Console
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.ownership_store import OwnershipStore
+from dokkan_eza_link_farmer.ai.catalogs.ownership_store import OwnershipStore
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 from dokkan_eza_link_farmer.ui.wizards import ai_build_team_for_stage
 
 if TYPE_CHECKING:
@@ -102,7 +102,7 @@ def test_lazy_box_iterative_exclusion_without_user_box(tmp_path: Path) -> None:
 
     with (
         patch(
-            "dokkan_eza_link_farmer.ai.ownership_store.AppPaths.get_base_dir",
+            "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
             return_value=str(tmp_path),
         ),
         patch(
@@ -150,7 +150,7 @@ def test_lazy_box_iterative_exclusion_without_user_box(tmp_path: Path) -> None:
 
 
 def test_get_playable_catalog_real_compact_schema(tmp_path: Path) -> None:
-    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
     sample_catalog = [
         {
@@ -185,8 +185,8 @@ def test_get_playable_catalog_real_compact_schema(tmp_path: Path) -> None:
 
 
 def test_load_catalog_pool_prefilters_and_hydrates_only_matching_stubs(tmp_path: Path) -> None:
-    from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
     stubs = [
         {

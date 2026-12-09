@@ -11,22 +11,21 @@ from unittest.mock import patch
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.combat.rotations import (
+    evaluate_rotation_pair,
+    optimize_rotations_for_team,
+)
+from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy, check_type_matchup
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.synergy import (
-    calculate_link_synergy,
-    check_type_matchup,
-    evaluate_rotation_pair,
-    optimize_rotations_for_team,
-)
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder, build_team
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder, build_team
 
 
 @pytest.fixture
@@ -160,7 +159,7 @@ class TestSynergyEdgeCases:
         assert ki == []
 
         # Same name unit link score with leader is 0.0
-        from dokkan_eza_link_farmer.ai.synergy import rate_sub_unit
+        from dokkan_eza_link_farmer.ai.combat.synergy import rate_sub_unit
 
         lead = sample_cards[0]
         sub_same_name = DokkanCard(
@@ -220,7 +219,7 @@ class TestSynergyAndAdvisorAdversarialHardening:
             return (200.0, {}) if c.id == 502 else (50.0, {})
 
         with patch(
-            "dokkan_eza_link_farmer.ai.synergy.evaluate_kit_power",
+            "dokkan_eza_link_farmer.ai.combat.rotations.evaluate_kit_power",
             side_effect=_mock_kit_power,
         ):
             # Symmetrical test: order of arguments should NOT change who is Slot 1

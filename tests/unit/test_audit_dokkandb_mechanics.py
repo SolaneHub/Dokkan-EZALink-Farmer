@@ -7,14 +7,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import get_defense_profile
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import get_defense_profile
+from dokkan_eza_link_farmer.ai.combat.stats_engine import StructuredDefenseProfile
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.stats_engine import StructuredDefenseProfile
-from dokkan_eza_link_farmer.integrations.dokkandb_cache import DokkanDBCache
+from dokkan_eza_link_farmer.integrations.dokkandb.cache import DokkanDBCache
 
 _AUDIT_PATH = Path(__file__).resolve().parents[2] / "tools" / "audit_dokkandb_mechanics.py"
 _SPEC = importlib.util.spec_from_file_location("audit_dokkandb_mechanics", _AUDIT_PATH)

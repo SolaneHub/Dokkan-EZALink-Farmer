@@ -26,14 +26,14 @@ from tests.harness.fake_vision_frames import (
 )
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
 from dokkan_eza_link_farmer.ai.endgame.runner import (
     EndgameResult,
     EndgameRunner,
     EndgameRunnerState,
 )
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 
 if TYPE_CHECKING:
     from pathlib import Path

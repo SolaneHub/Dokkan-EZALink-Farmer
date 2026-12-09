@@ -107,7 +107,7 @@ class TestFakeDokkanDBHarness:
         assert "Guards" in card_1001.get("passive_skill_description", "")
 
     def test_search_and_linking_partners(self, fake_dokkandb: FakeDokkanDBClient) -> None:
-        from dokkan_eza_link_farmer.ai.syncer import find_best_linking_partners
+        from dokkan_eza_link_farmer.ai.catalogs.syncer import find_best_linking_partners
 
         goku_cards = fake_dokkandb.search_cards("Goku")
         assert len(goku_cards) > 0
@@ -138,7 +138,7 @@ class TestFakeDokkanDBHarness:
         assert len(resp_cat_lead.json()) > 0
 
     def test_category_leaders_in_memory(self, fake_dokkandb: FakeDokkanDBClient) -> None:
-        from dokkan_eza_link_farmer.ai.dokkandb_parser import build_category_leaders_map
+        from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import build_category_leaders_map
 
         leaders = fake_dokkandb.get_category_leaders(1)
         assert len(leaders) > 0
@@ -336,7 +336,7 @@ class TestAppPaths:
         from tests.harness.scenario_runner import FakeVision
 
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
-        from dokkan_eza_link_farmer.automation.game_state import StateDetector
+        from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         fake_vision = FakeVision()
@@ -394,7 +394,7 @@ class TestAppPaths:
         from tests.harness.scenario_runner import FakeVision
 
         from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
-        from dokkan_eza_link_farmer.automation.game_state import StateDetector
+        from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
         monkeypatch.setattr(requests, "get", fake_dokkandb_requests_get)

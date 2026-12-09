@@ -1,13 +1,13 @@
 import pytest
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.syncer import parse_passive_tags
-from dokkan_eza_link_farmer.ai.synergy import (
+from dokkan_eza_link_farmer.ai.catalogs.syncer import parse_passive_tags
+from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
+from dokkan_eza_link_farmer.ai.combat.synergy import (
     calculate_slot1_anchor_weight,
     calculate_slot2_partner_weight,
-    optimize_rotations_for_team,
 )
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 
 
 @pytest.fixture

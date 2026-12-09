@@ -23,18 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_heuristics import get_defense_profile
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.category_catalog import get_category_id_by_name
-from dokkan_eza_link_farmer.ai.passive_text_rules import (
-    is_ally_targeted_defense_line,
-    join_continuation_lines,
-    split_sections_lower,
-)
-from dokkan_eza_link_farmer.ai.solver_gimmicks import build_stage_context
-from dokkan_eza_link_farmer.ai.solver_scoring import evaluate_card
-from dokkan_eza_link_farmer.ai.stats_engine import (
+from dokkan_eza_link_farmer.ai.catalogs.category_catalog import get_category_id_by_name
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import get_defense_profile
+from dokkan_eza_link_farmer.ai.combat.stats_engine import (
     PHASE_1_TIMINGS,
     PHASE_2_TIMINGS,
     StructuredDefenseProfile,
@@ -44,13 +35,22 @@ from dokkan_eza_link_farmer.ai.stats_engine import (
     _select_active_variant,  # pyright: ignore[reportPrivateUsage]
     compute_defense_profile,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_cache import DokkanDBCache
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
+    is_ally_targeted_defense_line,
+    join_continuation_lines,
+    split_sections_lower,
+)
+from dokkan_eza_link_farmer.ai.solver.gimmicks import build_stage_context
+from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+from dokkan_eza_link_farmer.integrations.dokkandb.cache import DokkanDBCache
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_eza_link_farmer.ai.defense_profile import DefenseProfile
+    from dokkan_eza_link_farmer.ai.combat.defense_profile import DefenseProfile
 
 logger = logging.getLogger(__name__)
 
