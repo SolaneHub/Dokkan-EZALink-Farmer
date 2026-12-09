@@ -20,11 +20,6 @@ from dokkan_eza_link_farmer.ai.solver.engine import (
     CandidateEvaluation,
     DokkanConstraintSolver,
 )
-from dokkan_eza_link_farmer.ai.solver.formatters import (
-    format_stage_tactical_briefing,
-    format_team_summary_table,
-    generate_deterministic_tactical_guide,
-)
 from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
@@ -111,15 +106,11 @@ class TeamBuilder:
                 synergy_score=rot_b.synergy_score,
             )
 
-        _ = boss_target
-        tactical_guide = generate_deterministic_tactical_guide(
-            rot_a=rot_a,
-            rot_b=rot_b,
-            floaters=floaters,
-            leader=leader,
-            friend=friend,
-            boss_stage=boss_stage,
-            language=language,
+        _ = (boss_target, language)
+        tactical_summary = (
+            f"Rotation A: {rot_a.slot1.name} + {rot_a.slot2.name} | "
+            f"Rotation B: {rot_b.slot1.name} + {rot_b.slot2.name} | "
+            f"Floaters: {', '.join(f.name for f in floaters)}"
         )
 
         return TeamRecommendation(
@@ -129,7 +120,7 @@ class TeamBuilder:
             rotation_b=rot_b,
             floaters=floaters,
             all_cards=cards[:6],
-            tactical_analysis=tactical_guide,
+            tactical_analysis=tactical_summary,
             recommended_items=["Whis", "Ghost Usher", "Princess Snake"],
             ai_reasoning=None,
             boss_stage=boss_stage,
@@ -259,9 +250,7 @@ class TeamBuilder:
         team_cards: list[DokkanCard] = list(solver_res.team_cards)
         shortlist: list[CandidateEvaluation] = list(solver_res.shortlist)
 
-        boss_target_str = (
-            format_stage_tactical_briefing(boss_stage, language=language) if boss_stage else None
-        )
+        boss_target_str = boss_stage.stage_name if boss_stage else None
         team_rec = self.build_team_plan(
             team_cards,
             boss_target=boss_target_str,
@@ -276,8 +265,12 @@ class TeamBuilder:
             if getattr(mission_batch, "requires_no_items", False):
                 team_rec.recommended_items = []
 
-        table_str = format_team_summary_table(team_cards)
-        logger.info(f"\n[TeamBuilder] Optimal Team Selection:\n{table_str}\n")
+        logger.info(
+            "[TeamBuilder] Optimal Team Selection: leader=%s (%s) | team_ids=%s",
+            team_cards[0].name,
+            team_cards[0].id,
+            [c.id for c in team_cards],
+        )
 
         return team_rec, shortlist
 

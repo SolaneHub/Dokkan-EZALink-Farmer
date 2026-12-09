@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from rich.table import Table
 from rich.text import Text
 
 from dokkan_eza_link_farmer.core.i18n import get_language
+from dokkan_eza_link_farmer.ui.report_formatters import (
+    _resolve_category_name,
+    build_rotation_role_map,
+    format_stage_tactical_briefing,
+    format_team_summary_table,
+    generate_deterministic_tactical_guide,
+)
 
 
 def element_color(element: int, element_name: str = "") -> str:
@@ -156,8 +164,8 @@ def render_team_summary_table_rich(
                     lbl_f = f"Floater #{f_idx}"
                     rot_role_by_obj[id(fl)] = lbl_f
                     rot_role_by_key[_slot_key(fl, bool(fl is friend_leader))] = lbl_f
-        except (AttributeError, TypeError, ValueError, KeyError):
-            pass
+        except (AttributeError, TypeError, ValueError, KeyError) as exc:
+            logging.getLogger(__name__).debug("Skipping rotation role mapping: %s", exc)
 
     slots_entries: list[tuple[Any, bool]] = [(c, False) for c in team_cards]
     if friend_leader is not None:
@@ -456,6 +464,8 @@ def format_kit_badges(card: Any, all_team: list[Any]) -> str:
 
 
 __all__ = [
+    "_resolve_category_name",
+    "build_rotation_role_map",
     "dokkan_colored_name",
     "element_color",
     "format_card_meta_line",
@@ -463,7 +473,10 @@ __all__ = [
     "format_damage_short",
     "format_kit_badges",
     "format_short_type",
+    "format_stage_tactical_briefing",
+    "format_team_summary_table",
     "format_unit_cell",
+    "generate_deterministic_tactical_guide",
     "render_team_summary_table_rich",
     "rich_formatted_name",
 ]

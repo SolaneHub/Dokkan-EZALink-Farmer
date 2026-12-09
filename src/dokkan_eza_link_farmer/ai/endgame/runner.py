@@ -40,7 +40,6 @@ from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
 from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.solver.formatters import format_team_summary_table
 from dokkan_eza_link_farmer.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
@@ -387,8 +386,6 @@ class EndgameRunner:
                 self.log(
                     f"[Step A] Loaded previously successful Winning Team ({[c.name for c in self.current_team]})."
                 )
-                table_str = format_team_summary_table(self.current_team)
-                self.log(f"\n[Step A] Loaded Winning Team Summary Table:\n{table_str}\n")
                 return self.current_team
 
         # Synthesize optimal initial team using TeamBuilder & Constraint Solver
@@ -405,15 +402,13 @@ class EndgameRunner:
         )
         self.last_recommendation = rec
         self.current_team = list(rec.all_cards)
-        table_str = format_team_summary_table(self.current_team)
         self.log(
             f"[Step A] Generated Team: Leader={self.current_team[0].name} | "
             f"Rotations=({rec.rotation_a.slot1.name} & {rec.rotation_a.slot2.name} / "
             f"{rec.rotation_b.slot1.name} & {rec.rotation_b.slot2.name})"
         )
-        self.log(f"\n[Step A] Synthesized Team Summary Table:\n{table_str}\n")
         if rec.tactical_analysis:
-            self.log(f"[Step A] Tactical Guide:\n{rec.tactical_analysis}\n")
+            self.log(f"[Step A] Tactical Summary: {rec.tactical_analysis}")
         return self.current_team
 
     # =========================================================================
@@ -700,8 +695,7 @@ class EndgameRunner:
                 self.log(
                     f"[Step D] Registered Winning Team in ai_memory.json: {[c.name for c in self.current_team]}"
                 )
-            table_str = format_team_summary_table(self.current_team)
-            self.log(f"\n🏆 Final Winning Team Summary Table:\n{table_str}\n")
+            self.log(f"[Step D] Final Winning Team IDs: {[c.id for c in self.current_team]}")
             return True
 
         if outcome == EndgameStageOutcome.DEFEAT:
@@ -749,8 +743,6 @@ class EndgameRunner:
                 self.log(
                     f"[Step D] Adapted Team for next attempt: {[c.name for c in self.current_team]} (target_slot={self.pending_target_slot})"
                 )
-                table_str = format_team_summary_table(self.current_team)
-                self.log(f"\n[Step D] Adapted Team Summary Table for next attempt:\n{table_str}\n")
             elif decision.action in ("InstantRetry", "instant_retry"):
                 self.pending_target_slot = None
                 self.log(

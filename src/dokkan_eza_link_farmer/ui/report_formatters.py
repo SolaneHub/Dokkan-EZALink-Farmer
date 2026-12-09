@@ -1,15 +1,20 @@
-"""Pure text and Markdown formatting utilities for teams, rotations, and stage intelligence."""
+"""Pure text and Markdown report formatting utilities for teams, rotations, and stage intelligence."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from dokkan_eza_link_farmer.ai.catalogs.category_catalog import resolve_category_name
 from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_covered_by_leader, is_slot1_viable
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
+from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_category_name(cid: int, card: DokkanCard, leader: DokkanCard) -> str:
@@ -38,11 +43,12 @@ def _has_stacking_def(c: DokkanCard) -> bool:
     )
 
 
-def _build_rotation_role_map(
-    team_cards: list[DokkanCard], boss_stage: Any, lang: str
+def build_rotation_role_map(
+    team_cards: list[DokkanCard],
+    boss_stage: Any,
+    lang: str,
 ) -> dict[int, str]:
-    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
-
+    """Maps card IDs to human-readable rotation roles for a 6-card team."""
     role_map: dict[int, str] = {}
     if len(team_cards) != 6:
         return role_map
@@ -86,9 +92,7 @@ def _build_rotation_role_map(
             else:
                 role_map[fl.id] = "Floater (Slot 3)"
     except (AttributeError, TypeError, ValueError) as exc:
-        import logging
-
-        logging.getLogger(__name__).debug("Role map computation failed: %s", exc)
+        logger.debug("Role map computation failed: %s", exc)
     return role_map
 
 
@@ -128,7 +132,7 @@ def _defense_tags_str(c: DokkanCard, team_cards: list[DokkanCard], boss_stage: A
     else:
         guard_lbl = "Guard" if has_guard else "No Guard"
 
-    team_def = calculate_team_conditional_defense(c, team_cards)
+    team_def = TeamBuilder.get_team_conditional_defense(c, team_cards)
     pt = c.base_form.passive_tags if (c.base_form and c.base_form.passive_tags) else None
     base_dr = max(c.damage_reduction_percent, pt.dr_base_percent if pt else 0)
     dr_pct = max(base_dr, team_def.get("dr", base_dr))
@@ -201,7 +205,7 @@ def format_team_summary_table(
         "Ruolo",
         "Tag Difensivi",
     ]
-    rot_roles = _build_rotation_role_map(team_cards, boss_stage, language)
+    rot_roles = build_rotation_role_map(team_cards, boss_stage, language)
     rows: list[list[str]] = []
 
     for idx, c in enumerate(team_cards, start=1):
@@ -354,32 +358,6 @@ def format_stage_tactical_briefing(boss_stage: Any, language: str = "it") -> str
     return "\n".join(lines)
 
 
-def format_card_for_strategy(card: DokkanCard) -> str:
-    """Formats card name and key kit mechanics for tactical strategy analysis."""
-    tags: list[str] = []
-    if card.has_guard:
-        tags.append("Guardia garantita")
-    dr_pct = getattr(card, "damage_reduction_percent", 0)
-    if dr_pct > 0:
-        tags.append(f"Riduzione danno {dr_pct}%")
-    elif getattr(card, "has_damage_reduction", False):
-        tags.append("Riduzione danno")
-    for attr, label in (
-        ("has_stacking_def", "Stacking DEF"),
-        ("has_target_taunt", "Taunt/Bersaglio"),
-        ("has_dodge", "Schivata"),
-        ("has_active_skill", "Active Skill"),
-        ("has_standby", "Standby"),
-        ("has_revive", "Revive"),
-        ("has_support", "Supporto alleati"),
-        ("has_orb_changing", "Cambia-orbi"),
-    ):
-        if getattr(card, attr, False):
-            tags.append(label)
-    kit_desc = f" [Kit: {', '.join(tags)}]" if tags else ""
-    return f"{card.full_name}{kit_desc}"
-
-
 def generate_deterministic_tactical_guide(
     rot_a: Any,
     rot_b: Any,
@@ -390,8 +368,6 @@ def generate_deterministic_tactical_guide(
     language: str = "it",
 ) -> str:
     """Generates the clean algorithmic tactical guide adhering to standard rotation structure."""
-    from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
-
     is_it = language == "it"
 
     def _nb(c: DokkanCard) -> str:
@@ -495,7 +471,7 @@ def generate_deterministic_tactical_guide(
             if is_it
             else "### 🛑 Critical Pre-Attack Defense Alert (0% DR Post-Attack)"
         )
-        rows: list[str] = []
+        rows = []
         for u in pre_atk:
             ki_req = getattr(u, "pre_attack_dr_ki_req", None)
             ki_txt = (f" con {ki_req}+ Ki" if is_it else f" with {ki_req}+ Ki") if ki_req else ""
@@ -538,7 +514,6 @@ def generate_deterministic_tactical_guide(
                 else f"- 🔁 **Multi-Battle ({tb} Battles)**: permanent ATK/DEF stacks reset to 0 at the start of each battle."
             )
 
-        cond_rows: list[str] = []
         for u in dedup_units:
             g_l, d_l = getattr(u, "guard_turns_limit", None), getattr(u, "dr_turns_limit", None)
             g_exp = bool(g_l and 0 < int(g_l) <= 7 and not getattr(u, "is_guard_permanent", False))
@@ -554,7 +529,6 @@ def generate_deterministic_tactical_guide(
                 )
 
         floater_ids = {getattr(fl, "id", id(fl)) for fl in floaters}
-        cond_rows: list[str] = []
         for u in dedup_units:
             is_fl = getattr(u, "id", id(u)) in floater_ids
             if not is_fl and (
@@ -643,7 +617,7 @@ def generate_deterministic_tactical_guide(
 
 __all__ = [
     "_resolve_category_name",
-    "format_card_for_strategy",
+    "build_rotation_role_map",
     "format_stage_tactical_briefing",
     "format_team_summary_table",
     "generate_deterministic_tactical_guide",
