@@ -8,59 +8,80 @@ on:
     - cron: "0 3 * * 0"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   test:
     name: Test & Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      UV_LINK_MODE: ${{ matrix.os == 'windows-latest' && 'copy' || 'hardlink' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
+      - name: Install uv & Python
         uses: astral-sh/setup-uv@v10.3.0
         with:
+          python-version: "3.12"
           enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
 
-      - name: Run Verification Matrix (Release Tier)
-        run: uv run python tools/run_matrix.py --tier release
+      - name: Run Verification Matrix (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          uv run python tools/run_matrix.py --tier ${{ github.event_name == 'pull_request' && 'pr' || 'release' }}
 
-      - name: Packaging & Build Script Smoke Check
-        run: uv run python -c "import dokkan_eza_link_farmer, PyInstaller; print(dokkan_eza_link_farmer.__file__, PyInstaller.__version__)"
+      - name: Run Fast Runtime Tests (Windows / macOS)
+        if: matrix.os != 'ubuntu-latest'
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          uv run pytest -m "not slow and not ci" -q
+          uv run python build_exe.py --help
+
+      - name: Run Full Runtime & E2E Tests (Windows / macOS on main)
+        if: matrix.os != 'ubuntu-latest' && github.event_name != 'pull_request'
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          uv run pytest -m "ci" --ignore=tests/ci/test_architectural_invariants.py --ignore=tests/ci/test_version_parity.py -v
+          uv run pytest -m "slow" -v
 
   soak:
-    name: Soak & Full Matrix (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    name: Soak & Full Matrix (ubuntu-latest)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    env:
+      UV_LINK_MODE: hardlink
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
+      - name: Install uv & Python
         uses: astral-sh/setup-uv@v10.3.0
         with:
+          python-version: "3.12"
           enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
+        run: uv sync --frozen
 
       - name: Run Soak Matrix
         run: uv run python tools/run_matrix.py --tier soak

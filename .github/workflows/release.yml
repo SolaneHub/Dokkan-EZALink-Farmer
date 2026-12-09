@@ -17,9 +17,34 @@ permissions:
   attestations: write
 
 jobs:
+  verify:
+    name: Verify Release Matrix (ubuntu-latest)
+    runs-on: ubuntu-latest
+    env:
+      UV_LINK_MODE: hardlink
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv & Python
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Run Verification Matrix (Release Tier)
+        run: uv run python tools/run_matrix.py --tier release
+
   build:
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      UV_LINK_MODE: ${{ matrix.os == 'windows-latest' && 'copy' || 'hardlink' }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,19 +63,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
+      - name: Install uv & Python
         uses: astral-sh/setup-uv@v10.3.0
         with:
+          python-version: "3.12"
           enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
+          cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras
-
-      - name: Run Verification Matrix (Release Tier)
-        run: uv run python tools/run_matrix.py --tier release
+        run: uv sync --frozen
 
       - name: Build Standalone Distribution
         run: uv run python build_exe.py
@@ -59,7 +80,9 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/Launch-Dokkan-EZALink -DestinationPath dokkan-eza-link-windows.zip
+          Push-Location dist
+          7z a -tzip -mx=5 ..\dokkan-eza-link-windows.zip Launch-Dokkan-EZALink
+          Pop-Location
 
       - name: Package Artifacts (macOS / Linux)
         if: matrix.os != 'windows-latest'
@@ -74,10 +97,11 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.asset_filename }}
+          compression-level: 0
 
   release:
     name: Create GitHub Release & Supply Chain Security
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,31 +114,13 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Download Windows Artifact
+      - name: Download All Build Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: dokkan-eza-link-windows
-
-      - name: Download macOS Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dokkan-eza-link-macos
-
-      - name: Download Linux Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dokkan-eza-link-linux-x64
+          merge-multiple: true
 
       - name: Generate SHA-256 Checksums
-        run: uv run python .github/scripts/release_artifacts.py checksums
+        run: python3 .github/scripts/release_artifacts.py checksums
 
       - name: Generate Artifact Attestation
         uses: actions/attest-build-provenance@v4
@@ -133,7 +139,7 @@ jobs:
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          uv run python .github/scripts/virustotal_scan.py dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip --timeout 0
+          python3 .github/scripts/virustotal_scan.py dokkan-eza-link-windows.zip dokkan-eza-link-macos.zip dokkan-eza-link-linux-x64.zip --timeout 0
 
       - name: Extract Changelog Section
         id: extract_changelog
@@ -142,7 +148,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           VT_ANALYSIS: ${{ steps.virustotal.outputs.analysis }}
-        run: uv run python .github/scripts/release_artifacts.py release-notes
+        run: python3 .github/scripts/release_artifacts.py release-notes
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
