@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
     ParsedStandby,
@@ -281,7 +281,7 @@ class StructuredCardMechanics:
 
 def _get_shared_stats_client() -> DokkanDBStatsProtocol:
     if not _SHARED_STATS_CLIENT:
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
         _SHARED_STATS_CLIENT.append(DokkanDBClient())
     return _SHARED_STATS_CLIENT[0]
@@ -509,8 +509,8 @@ def compute_defense_profile(
     post_attack_dr_base = pre_hit_dr
     passive_text = _extract_active_passive_text(card)
     if passive_text and pre_hit_dr > link_dr_pct:
-        from dokkan_eza_link_farmer.ai.passive_text_rules import BEFORE_RECEIVING_PATTERNS
-        from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+        from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
+        from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
 
         passive_low = passive_text.lower()
         has_before_recv = any(p in passive_low for p in BEFORE_RECEIVING_PATTERNS)

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from dokkan_eza_link_farmer.ai._coerce import safe_int, safe_str
+from dokkan_eza_link_farmer.ai.parsers._coerce import safe_int, safe_str
 
 _TURN_ORDINAL_RE = re.compile(
     r"starting\s+from\s+the\s+(\d+)(?:st|nd|rd|th)\s+turn",

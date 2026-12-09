@@ -5,16 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     evaluate_kit_power,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
-from dokkan_eza_link_farmer.ai.passive_parser import get_defense_profile
+from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DefenseProfile, DokkanCard
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DefenseProfile, DokkanCard
 
 
 def get_base_form_name(card: DokkanCard) -> str:

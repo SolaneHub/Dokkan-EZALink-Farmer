@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.models.card_models import (
     DefenseProfile,
     LeaderSkillSpec,
     PassiveTags,
@@ -13,7 +13,7 @@ from dokkan_eza_link_farmer.ai.card_models import (
     build_defense_profile,
     team_buffs_from_parsed,
 )
-from dokkan_eza_link_farmer.ai.passive_text_rules import (
+from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
     BEFORE_RECEIVING_PATTERNS,
     BUILDUP_ACTION_PATTERNS,
     DOMAIN_CONDITIONAL_PATTERNS,
@@ -23,7 +23,7 @@ from dokkan_eza_link_farmer.ai.passive_text_rules import (
     is_ally_targeted_defense_line,
     parse_dodge_percentage_from_text,
 )
-from dokkan_eza_link_farmer.ai.skill_parser import (
+from dokkan_eza_link_farmer.ai.parsers.skill_parser import (
     ParsedLeaderSpec,
     ParsedPassiveSnapshot,
     ParsedSATags,

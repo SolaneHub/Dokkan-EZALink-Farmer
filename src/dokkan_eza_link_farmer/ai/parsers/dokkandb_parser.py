@@ -7,8 +7,14 @@ import json
 import os
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai._coerce import safe_int, safe_str
-from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
+from dokkan_eza_link_farmer.ai.models.card_models import (
+    CardForm,
+    SATags,
+    build_defense_profile,
+    snap_potential_percentage,
+)
+from dokkan_eza_link_farmer.ai.parsers._coerce import safe_int, safe_str
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
     ParsedStandby,
@@ -17,29 +23,23 @@ from dokkan_eza_link_farmer.ai.card_mechanics_parser import (
     parse_domain_structured,
     parse_standby_structured,
 )
-from dokkan_eza_link_farmer.ai.card_models import (
-    CardForm,
-    SATags,
-    build_defense_profile,
-    snap_potential_percentage,
-)
-from dokkan_eza_link_farmer.ai.passive_parser import (
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     leader_spec_from_parsed,
     passive_tags_from_snapshot,
     sa_tags_from_parsed,
 )
-from dokkan_eza_link_farmer.ai.skill_parser import (
+from dokkan_eza_link_farmer.ai.parsers.skill_parser import (
     parse_leader_spec_data,
     parse_passive_snapshot,
     parse_sa_tags_data,
 )
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
-from dokkan_eza_link_farmer.integrations.dokkandb_client import SUPABASE_CHAR_THUMB_URL_TEMPLATE
+from dokkan_eza_link_farmer.integrations.dokkandb.client import SUPABASE_CHAR_THUMB_URL_TEMPLATE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
 
 def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:

@@ -15,37 +15,37 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import (
+from dokkan_eza_link_farmer.ai.catalogs.category_catalog import (
+    get_category_id_by_name,
+    resolve_category_name,
+)
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     evaluate_leader_spec_coverage,
     is_covered_by_leader,
     is_slot1_viable,
     resolve_phase_timed_defenses,
 )
-from dokkan_eza_link_farmer.ai.category_catalog import (
-    get_category_id_by_name,
-    resolve_category_name,
-)
-from dokkan_eza_link_farmer.ai.damage_engine import (
+from dokkan_eza_link_farmer.ai.combat.damage_engine import (
     ELEMENT_ADVANTAGE,
     ELEMENT_DISADVANTAGE,
     calculate_damage_taken,
     check_type_matchup,
 )
-from dokkan_eza_link_farmer.ai.passive_parser import parse_leader_spec
-from dokkan_eza_link_farmer.ai.solver_gimmicks import (
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import parse_leader_spec
+from dokkan_eza_link_farmer.ai.solver.gimmicks import (
     _compress_unit_surplus,
     compute_domain_clash_penalty,
     compute_weakest_link_penalty,
     select_mission_and_flex_subs,
 )
-from dokkan_eza_link_farmer.ai.solver_pool import (
+from dokkan_eza_link_farmer.ai.solver.pool import (
     apply_mission_pre_filters,
     compute_leader_type_bonus,
     compute_rotation_synergy_bonus,
     deduplicate_pool,
     enrich_leader_specs,
 )
-from dokkan_eza_link_farmer.ai.solver_scoring import (
+from dokkan_eza_link_farmer.ai.solver.scoring import (
     MIN_LEADER_BOOST_PCT,
     MIN_SLOT1_REQUIRED,
     SAME_NAME_BASE_PENALTY,
@@ -61,13 +61,13 @@ from dokkan_eza_link_farmer.ai.solver_scoring import (
     get_phase_matchup_and_class,
     has_sufficient_combined_lead,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
 
 @dataclass(slots=True)

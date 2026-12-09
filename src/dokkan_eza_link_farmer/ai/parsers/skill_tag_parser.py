@@ -6,7 +6,7 @@ import contextlib
 import re
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.passive_text_rules import (
+from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
     ANY_TAG_RE,
     AOE_RE,
     EVADE_RATE_RE,

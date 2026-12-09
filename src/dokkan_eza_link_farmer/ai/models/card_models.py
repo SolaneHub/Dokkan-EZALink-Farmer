@@ -5,33 +5,33 @@ from __future__ import annotations
 from dataclasses import InitVar, dataclass, field
 from typing import Any
 
-from dokkan_eza_link_farmer.ai._coerce import (
-    safe_bool as _safe_bool,
-)
-from dokkan_eza_link_farmer.ai._coerce import (
-    safe_float as _safe_float,
-)
-from dokkan_eza_link_farmer.ai._coerce import (
-    safe_int as _safe_int,
-)
-from dokkan_eza_link_farmer.ai._coerce import (
-    safe_str as _safe_str,
-)
-from dokkan_eza_link_farmer.ai.art_variants import (
-    get_canonical_card_id,
-    is_art_variant,
-)
-from dokkan_eza_link_farmer.ai.boss_models import (
-    TYPE_NAMES,
-    infer_boss_categories_from_name,
-)
-from dokkan_eza_link_farmer.ai.defense_profile import (
+from dokkan_eza_link_farmer.ai.combat.defense_profile import (
     DefenseProfile,
     TeamConditionalBuff,
     build_defense_profile,
     team_buffs_from_parsed,
 )
-from dokkan_eza_link_farmer.ai.skill_parser import (
+from dokkan_eza_link_farmer.ai.models.art_variants import (
+    get_canonical_card_id,
+    is_art_variant,
+)
+from dokkan_eza_link_farmer.ai.models.boss_models import (
+    TYPE_NAMES,
+    infer_boss_categories_from_name,
+)
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
+    safe_float as _safe_float,
+)
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
+    safe_int as _safe_int,
+)
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
+    safe_str as _safe_str,
+)
+from dokkan_eza_link_farmer.ai.parsers.skill_parser import (
     ParsedPassiveSnapshot,
     parse_dodge_percentage_from_text,
     parse_passive_snapshot,
@@ -931,7 +931,7 @@ class DokkanCard:
         is_eza: bool | None = None,
         is_seza: bool | None = None,
     ) -> DokkanCard:
-        from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_card_from_dokkandb
+        from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
 
         return parse_card_from_dokkandb(
             cls=cls,

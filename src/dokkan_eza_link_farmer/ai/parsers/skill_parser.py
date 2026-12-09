@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from dokkan_eza_link_farmer.ai.passive_text_rules import (
+from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
     ACTIVE_TOKENS,
     ADD_CRIT_TOKENS,
     ALLY_CONDITIONAL_PATTERNS,
@@ -50,7 +50,7 @@ from dokkan_eza_link_farmer.ai.passive_text_rules import (
     parse_dodge_percentage_from_text,
     split_sections_lower,
 )
-from dokkan_eza_link_farmer.ai.skill_tag_parser import (
+from dokkan_eza_link_farmer.ai.parsers.skill_tag_parser import (
     parse_leader_spec_data,
     parse_sa_tags_data,
     parse_team_conditional_buff_data,

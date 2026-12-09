@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
-from dokkan_eza_link_farmer.ai.category_catalog import resolve_category_name
-from dokkan_eza_link_farmer.ai.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.catalogs.category_catalog import resolve_category_name
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_covered_by_leader, is_slot1_viable
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import calculate_team_conditional_defense
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
 
 def _resolve_category_name(cid: int, card: DokkanCard, leader: DokkanCard) -> str:
@@ -41,7 +41,7 @@ def _has_stacking_def(c: DokkanCard) -> bool:
 def _build_rotation_role_map(
     team_cards: list[DokkanCard], boss_stage: Any, lang: str
 ) -> dict[int, str]:
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
 
     role_map: dict[int, str] = {}
     if len(team_cards) != 6:
@@ -390,7 +390,7 @@ def generate_deterministic_tactical_guide(
     language: str = "it",
 ) -> str:
     """Generates the clean algorithmic tactical guide adhering to standard rotation structure."""
-    from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
+    from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
 
     is_it = language == "it"
 

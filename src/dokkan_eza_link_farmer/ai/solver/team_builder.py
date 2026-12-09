@@ -6,30 +6,29 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.formatters import (
+from dokkan_eza_link_farmer.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
+from dokkan_eza_link_farmer.ai.combat.rotations import (
+    optimize_rotations_for_team,
+    select_best_friend_leader,
+)
+from dokkan_eza_link_farmer.ai.combat.synergy import rate_leader_for_batch, rate_sub_unit
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.engine import (
+    CandidateEvaluation,
+    DokkanConstraintSolver,
+)
+from dokkan_eza_link_farmer.ai.solver.formatters import (
     format_stage_tactical_briefing,
     format_team_summary_table,
     generate_deterministic_tactical_guide,
 )
-from dokkan_eza_link_farmer.ai.solver import (
-    CandidateEvaluation,
-    DokkanConstraintSolver,
-)
-from dokkan_eza_link_farmer.ai.synergy import (
-    optimize_rotations_for_team,
-    rate_leader_for_batch,
-    rate_sub_unit,
-    select_best_friend_leader,
-)
-from dokkan_eza_link_farmer.ai.tactical_dictionary import SLOT_2_3_LOCKED_IDS
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
     from dokkan_eza_link_farmer.ai.endgame.telemetry import FailureReport
-    from dokkan_eza_link_farmer.ai.solver import ConstraintSolverResult
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.solver.engine import ConstraintSolverResult
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +128,7 @@ class TeamBuilder:
         boss_target: str | None = None,
         language: str = "it",
     ) -> TeamRecommendation:
-        from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBundler
 
         eligible = MissionBundler.filter_cards_for_batch(batch, candidate_pool)
         if len(eligible) < 6:
@@ -453,7 +452,7 @@ class TeamBuilder:
         dokkandb: DokkanDBClient | None = None,
     ) -> list[DokkanCard]:
         del dokkandb
-        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
         from dokkan_eza_link_farmer.core.system_tools import (
             AppPaths,
             validate_schema_version,

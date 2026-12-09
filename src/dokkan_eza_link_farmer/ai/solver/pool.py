@@ -6,14 +6,14 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import get_effective_potential_percent
-from dokkan_eza_link_farmer.ai.card_models import LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.category_catalog import get_category_id_by_name
-from dokkan_eza_link_farmer.ai.passive_parser import parse_leader_spec
+from dokkan_eza_link_farmer.ai.catalogs.category_catalog import get_category_id_by_name
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import get_effective_potential_percent
+from dokkan_eza_link_farmer.ai.models.card_models import LeaderSkillSpec
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import parse_leader_spec
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,9 @@ def enrich_leader_specs(
             if cat_id is None:
                 continue
             try:
-                from dokkan_eza_link_farmer.ai.dokkandb_parser import build_category_leaders_map
+                from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import (
+                    build_category_leaders_map,
+                )
 
                 raw_leaders = dokkandb.get_category_leaders(cat_id)
                 category_leaders_by_cat[cat_id] = build_category_leaders_map(raw_leaders, cat_id)
@@ -189,7 +191,7 @@ def compute_rotation_synergy_bonus(
     eval_cache: Any,
 ) -> float:
     """Computes rotation link/Ki synergy bonus for a 7-card roster using precomputed evaluations."""
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
 
     pre_evs = {id(c): ev for c, ev in zip(roster_7, roster_evs, strict=True)}
     rots = optimize_rotations_for_team(
@@ -215,7 +217,7 @@ def compute_rotation_synergy_bonus(
 
 def compute_leader_type_bonus(card: DokkanCard, ctx: Any) -> float:
     """Computes phase-weighted type advantage/disadvantage bonus for a candidate leader."""
-    from dokkan_eza_link_farmer.ai.damage_engine import check_type_matchup
+    from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
 
     if ctx is None or not ctx.phases:
         return 0.0

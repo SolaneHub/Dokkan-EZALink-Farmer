@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import resolve_phase_timed_defenses
-from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
-from dokkan_eza_link_farmer.ai.defense_profile import resolve_exchange_unlock_turn
-from dokkan_eza_link_farmer.ai.solver_gimmicks import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import resolve_phase_timed_defenses
+from dokkan_eza_link_farmer.ai.combat.damage_engine import calculate_damage_taken
+from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_eza_link_farmer.ai.solver.gimmicks import (
     StageContext,
     apply_self_orb_changer_credit,
     get_phase_matchup_and_class,
@@ -16,11 +16,11 @@ from dokkan_eza_link_farmer.ai.solver_gimmicks import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_eza_link_farmer.ai.card_models import DefenseProfile, DokkanCard
-    from dokkan_eza_link_farmer.ai.stats_engine import (
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import (
         StructuredCardMechanics,
         StructuredDefenseProfile,
     )
+    from dokkan_eza_link_farmer.ai.models.card_models import DefenseProfile, DokkanCard
 
 
 def simulate_damage_across_phases(
@@ -231,7 +231,9 @@ def simulate_damage_across_phases(
                     and not best_trans.passive_tags.has_guard
                     and best_trans.passive_skill_text
                 ):
-                    from dokkan_eza_link_farmer.ai.skill_parser import parse_passive_snapshot
+                    from dokkan_eza_link_farmer.ai.parsers.skill_parser import (
+                        parse_passive_snapshot,
+                    )
 
                     b_snap = parse_passive_snapshot(best_trans.passive_skill_text)
                     b_guard = b_guard or bool(b_snap.has_guard)

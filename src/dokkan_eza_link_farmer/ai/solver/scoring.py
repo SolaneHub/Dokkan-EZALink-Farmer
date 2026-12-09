@@ -6,23 +6,33 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     evaluate_kit_power,
     get_effective_potential_percent,
     is_covered_by_leader,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.card_mechanics_parser import score_structured_mechanics
-from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken, check_type_matchup
-from dokkan_eza_link_farmer.ai.defense_profile import resolve_exchange_unlock_turn
-from dokkan_eza_link_farmer.ai.passive_parser import (
+from dokkan_eza_link_farmer.ai.combat.damage_engine import (
+    calculate_damage_taken,
+    check_type_matchup,
+)
+from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_eza_link_farmer.ai.combat.stats_engine import (
+    StructuredCardMechanics,
+    StructuredDefenseProfile,
+    compute_card_mechanics,
+    compute_defense_profile,
+    compute_multi_form_profiles,
+)
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import score_structured_mechanics
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
 )
-from dokkan_eza_link_farmer.ai.solver_damage_sim import (
+from dokkan_eza_link_farmer.ai.solver.damage_sim import (
     simulate_damage_across_phases as _simulate_damage_across_phases,
 )
-from dokkan_eza_link_farmer.ai.solver_gimmicks import (
+from dokkan_eza_link_farmer.ai.solver.gimmicks import (
     PhaseSnapshot,
     SolveEvalCache,
     StageContext,
@@ -33,17 +43,10 @@ from dokkan_eza_link_farmer.ai.solver_gimmicks import (
     get_phase_matchup_and_class,
     resolve_enemy_cond,
 )
-from dokkan_eza_link_farmer.ai.stats_engine import (
-    StructuredCardMechanics,
-    StructuredDefenseProfile,
-    compute_card_mechanics,
-    compute_defense_profile,
-    compute_multi_form_profiles,
-)
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DefenseProfile, DokkanCard
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DefenseProfile, DokkanCard
 
 SAME_NAME_BASE_PENALTY: float = 25.0
 MIN_SLOT1_REQUIRED: int = 2

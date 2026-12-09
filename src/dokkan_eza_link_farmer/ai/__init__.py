@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dokkan_eza_link_farmer.ai.boss_catalog import (
+from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import (
     DEFAULT_STAGE_CACHE_TTL_SECONDS,
     LEGACY_STAGE_ALIASES,
     get_boss_stage,
@@ -9,7 +9,15 @@ from dokkan_eza_link_farmer.ai.boss_catalog import (
     load_boss_catalog,
     resolve_stage_input,
 )
-from dokkan_eza_link_farmer.ai.boss_models import (
+from dokkan_eza_link_farmer.ai.catalogs.syncer import (
+    DokkanSyncer,
+    parse_leader_spec,
+    parse_passive_tags,
+    parse_sa_tags,
+)
+from dokkan_eza_link_farmer.ai.combat.damage_engine import calculate_damage_taken
+from dokkan_eza_link_farmer.ai.endgame.telemetry import FailureReport
+from dokkan_eza_link_farmer.ai.models.boss_models import (
     TYPE_NAMES,
     BossEnemy,
     BossMechanic,
@@ -18,7 +26,7 @@ from dokkan_eza_link_farmer.ai.boss_models import (
     ChallengeStageInfo,
     infer_boss_categories_from_name,
 )
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
@@ -26,27 +34,19 @@ from dokkan_eza_link_farmer.ai.card_models import (
     SATags,
     parse_dodge_percentage_from_text,
 )
-from dokkan_eza_link_farmer.ai.damage_engine import calculate_damage_taken
-from dokkan_eza_link_farmer.ai.endgame.telemetry import FailureReport
-from dokkan_eza_link_farmer.ai.mission_solver import (
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.engine import (
+    CandidateEvaluation,
+    ConstraintSolverResult,
+    DokkanConstraintSolver,
+)
+from dokkan_eza_link_farmer.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.solver import (
-    CandidateEvaluation,
-    ConstraintSolverResult,
-    DokkanConstraintSolver,
-)
-from dokkan_eza_link_farmer.ai.syncer import (
-    DokkanSyncer,
-    parse_leader_spec,
-    parse_passive_tags,
-    parse_sa_tags,
-)
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 
 __all__ = [
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",

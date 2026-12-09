@@ -8,21 +8,21 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
-from dokkan_eza_link_farmer.ai._coerce import (
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_bool as _safe_bool,
 )
-from dokkan_eza_link_farmer.ai._coerce import (
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_int as _safe_int,
 )
-from dokkan_eza_link_farmer.ai._coerce import (
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_str as _safe_str,
 )
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.card_models import CardForm
-    from dokkan_eza_link_farmer.ai.skill_parser import (
+    from dokkan_eza_link_farmer.ai.models.card_models import CardForm
+    from dokkan_eza_link_farmer.ai.parsers.skill_parser import (
         ParsedPassiveSnapshot,
         ParsedTeamBuff,
     )

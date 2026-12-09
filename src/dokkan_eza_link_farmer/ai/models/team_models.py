@@ -5,14 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from dokkan_eza_link_farmer.ai._coerce import (
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_float as _safe_float,
 )
-from dokkan_eza_link_farmer.ai._coerce import (
+from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_str as _safe_str,
 )
-from dokkan_eza_link_farmer.ai.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
 
 
 @dataclass(slots=True)

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 logger = logging.getLogger(__name__)
 

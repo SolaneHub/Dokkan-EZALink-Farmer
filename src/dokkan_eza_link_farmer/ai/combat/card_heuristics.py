@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.boss_models import TYPE_NAMES
-from dokkan_eza_link_farmer.ai.card_models import DefenseProfile
-from dokkan_eza_link_farmer.ai.passive_parser import (
+from dokkan_eza_link_farmer.ai.models.boss_models import TYPE_NAMES
+from dokkan_eza_link_farmer.ai.models.card_models import DefenseProfile
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
 )

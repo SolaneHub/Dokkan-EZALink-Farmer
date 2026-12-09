@@ -21,19 +21,19 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.card_heuristics import (
+from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     evaluate_kit_power,
     is_covered_by_leader,
     is_slot1_viable,
 )
 from dokkan_eza_link_farmer.ai.endgame.telemetry import PostDefeatDecision
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
     from dokkan_eza_link_farmer.ai.endgame.telemetry import CulpritAttribution, TurnSnapshot
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
 logger = logging.getLogger(__name__)
 

@@ -25,10 +25,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.boss_catalog import get_boss_stage
-from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.card_heuristics import is_slot1_viable
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import get_boss_stage
+from dokkan_eza_link_farmer.ai.endgame import navigation as _nav
 from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
 from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     CombatFrame,
@@ -38,19 +36,21 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     PostDefeatDecision,
     TurnSnapshot,
 )
-from dokkan_eza_link_farmer.ai.formatters import format_team_summary_table
-from dokkan_eza_link_farmer.ai.mission_solver import (
+from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+from dokkan_eza_link_farmer.ai.solver.formatters import format_team_summary_table
+from dokkan_eza_link_farmer.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.ai.team_models import RotationPair, TeamRecommendation
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.team_formation import apply_team_in_game
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
@@ -317,7 +317,7 @@ class EndgameRunner:
                     self.log(
                         f"[Step A] Detected un-enriched cards in {resolved_path}. Running automatic Box Enrichment..."
                     )
-                    from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+                    from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
                     from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
                     syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())
@@ -519,7 +519,7 @@ class EndgameRunner:
         # 3. Live Hardware Execution Loop via ADB & Vision
         return self._run_live_combat_loop(attempt_num, stage)
 
-    def _get_task_helper(self) -> BaseTask:
+    def get_task_helper(self) -> BaseTask:
         if self.adb is None or self.vision is None:
             raise RuntimeError("Live combat loop requires initialized ADB and Vision.")
         if self._task_helper is None:
@@ -533,97 +533,25 @@ class EndgameRunner:
             )
         return self._task_helper
 
-    def _ensure_banner_template(self, target_event: dict[str, Any]) -> None:
-        if self._target_banner_img is not None or not target_event or not self.dokkandb:
-            return
-        with contextlib.suppress(Exception):
-            banner_path = self.dokkandb.download_banner(target_event)
-            if banner_path:
-                from dokkan_eza_link_farmer.automation.vision import Vision
+    def _get_task_helper(self) -> BaseTask:
+        return self.get_task_helper()
 
-                self._target_banner_img = Vision.load_banner_template(banner_path)
+    def _ensure_banner_template(self, target_event: dict[str, Any]) -> None:
+        _nav.ensure_banner_template(self, target_event)
 
     def navigate_to_challenge_banner(self, w: int, h: int) -> bool:
         """Searches for the target Challenge banner in the Challenge tab by scanning and scrolling."""
-        if self._target_banner_img is None or self.adb is None or self.vision is None:
-            return False
-
-        import numpy as np
-
-        ev_name = self.target_event.get("name") or (
-            self.boss_stage.event_name if self.boss_stage else "Challenge Event"
-        )
-        self.log(f"Searching banner for '{ev_name}' on screen...")
-
-        max_scrolls = 12
-        prev_screen = None
-
-        for attempt in range(max_scrolls):
-            if self.is_stopped():
-                return False
-
-            curr_screen = self.adb.screencap()
-            match = self.vision.find_banner_on_screen(
-                curr_screen, self._target_banner_img, threshold=0.70
-            )
-            if match:
-                _cx, cy, conf = match
-                self.log(f"✓ Found target banner '{ev_name}' (conf: {conf:.2f}) at Y={cy}!")
-                tap_x = int(w * 0.50)
-                tap_y = max(int(h * 0.25), min(int(h * 0.78), cy))
-                self.adb.tap(tap_x, tap_y, delay_after=2.5)
-                self.banner_selected = True
-                return True
-
-            self.log(f"Scrolling down Challenge list (attempt {attempt + 1}/{max_scrolls})...")
-            self.adb.swipe(
-                int(w * 0.50), int(h * 0.65), int(w * 0.50), int(h * 0.35), duration_ms=250
-            )
-            self.wait_check(1.0)
-
-            if prev_screen is not None:
-                diff = float(np.mean(np.abs(prev_screen.astype(float) - curr_screen.astype(float))))
-                if diff < 3.0:
-                    self.log("Reached end of Challenge event list.")
-                    break
-            prev_screen = curr_screen
-
-        return False
+        return _nav.navigate_to_challenge_banner(self, w, h)
 
     def _resolve_preferred_difficulty_key(self) -> str:
         """Resolves normalized template suffix (e.g. 'super3', 'z_hard', 'hard')."""
-        pref_diff = (self.preferred_difficulty or "").lower().strip().replace("-", "_")
-        if not pref_diff and self.difficulty is not None:
-            from dokkan_eza_link_farmer.ai.boss_models import DIFFICULTY_NAMES
-
-            pref_diff = DIFFICULTY_NAMES.get(self.difficulty, "").lower().replace("-", "_")
-        return pref_diff
+        return _nav.resolve_preferred_difficulty_key(self)
 
     def select_difficulty_on_stage_select(
         self, screen: Any, w: int, h: int, meta: dict[str, Any]
     ) -> None:
         """Selects the requested difficulty template (or highest fallback) on STAGE_SELECT."""
-        if self.adb is None or self.vision is None:
-            return
-        pref_diff = self._resolve_preferred_difficulty_key()
-        if pref_diff:
-            pref_key = f"diff_{pref_diff}"
-            template_match = meta.get(pref_key) or self.vision.find_template(screen, pref_key)
-            if template_match:
-                self.adb.tap(template_match[0], template_match[1], delay_after=1.5)
-                return
-
-        diff_super2 = meta.get("diff_super2") or self.vision.find_template(screen, "diff_super2")
-        diff_super = meta.get("diff_super") or self.vision.find_template(screen, "diff_super")
-        diff_z_hard = meta.get("diff_z_hard") or self.vision.find_template(screen, "diff_z_hard")
-        if diff_super2 and pref_diff in ("", "super2", "super3"):
-            self.adb.tap(diff_super2[0], diff_super2[1], delay_after=1.5)
-        elif diff_super:
-            self.adb.tap(diff_super[0], diff_super[1], delay_after=1.5)
-        elif diff_z_hard:
-            self.adb.tap(diff_z_hard[0], diff_z_hard[1], delay_after=1.5)
-        else:
-            self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=1.5)
+        _nav.select_difficulty_on_stage_select(self, screen, w, h, meta)
 
     def _handle_smart_battle_turn(
         self,
@@ -636,32 +564,16 @@ class EndgameRunner:
         attempt_num: int = 1,
     ) -> None:
         """Executes tactical turn logic: rotation positioning, item check, and ki collection."""
-        if self.adb is None or self.vision is None:
-            return
-
-        if not batch.requires_no_items:
-            item_turns = (1, 3, 5) if attempt_num == 1 else (1, 2, 4)
-            if turn_num in item_turns:
-                item_icon = self.vision.find_template(screen, "button_item", threshold=0.75)
-                if item_icon:
-                    self.log(
-                        f"Turn {turn_num} (Attempt #{attempt_num}): Using defensive support item (Whis/Usher)..."
-                    )
-                    self.adb.tap(item_icon[0], item_icon[1], delay_after=0.8)
-                    self.adb.tap(int(screen_w * 0.35), int(screen_h * 0.65), delay_after=0.8)
-                    self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.70), delay_after=1.0)
-
-        y_slot = int(screen_h * 0.75)
-        x_slot1 = int(screen_w * 0.25)
-        x_slot2 = int(screen_w * 0.50)
-        if team_rec and is_slot1_viable(team_rec.rotation_a.slot1):
-            self.adb.swipe(x_slot2, y_slot, x_slot1, y_slot, duration_ms=300)
-
-        col_x = [0.18, 0.34, 0.50, 0.66, 0.82]
-        orb_y = int(screen_h * 0.53)
-        for card_idx in range(3):
-            target_col = col_x[min(card_idx + 1, 4)]
-            self.adb.tap(int(screen_w * target_col), orb_y, delay_after=0.8)
+        _nav.handle_smart_battle_turn(
+            self,
+            screen_w,
+            screen_h,
+            screen,
+            turn_num,
+            team_rec,
+            batch,
+            attempt_num=attempt_num,
+        )
 
     def run_stage_attempt(
         self,
@@ -670,109 +582,7 @@ class EndgameRunner:
         attempt_num: int = 1,
     ) -> bool:
         """Executes one live run of the stage: entering, playing battle, handling defeat/victory."""
-        if self.adb is None or self.vision is None:
-            raise RuntimeError("Live stage attempt requires initialized ADB and Vision.")
-
-        helper = self._get_task_helper()
-        detector = self.detector or StateDetector(self.vision)
-        consecutive_unknowns = 0
-        in_battle_turns = 0
-        victory_seen = False
-        post_victory_dismissals = 0
-
-        while not self.is_stopped():
-            screen = self.adb.screencap()
-            state, meta = detector.detect(screen)
-            w = meta.get("screen_width", 1080)
-            h = meta.get("screen_height", 1920)
-
-            if state == GameState.HOME_SCREEN:
-                if victory_seen:
-                    return True
-                self.log("Home screen detected. Tapping Start...")
-                if "start_button" in meta:
-                    self.adb.tap(*meta["start_button"], delay_after=2.0)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.64), delay_after=2.0)
-
-            elif state == GameState.MODE_SELECT:
-                if victory_seen:
-                    return True
-                self.log("Mode select screen detected. Tapping Event button...")
-                if "event_button" in meta:
-                    self.adb.tap(*meta["event_button"], delay_after=2.0)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.32), delay_after=2.0)
-
-            elif state == GameState.EVENT_SELECT:
-                if victory_seen:
-                    return True
-                self.log("Event screen detected. Switching to Challenge tab...")
-                self.adb.tap(int(w * 0.50), int(h * 0.19), delay_after=2.0)
-                if not self.navigate_to_challenge_banner(w, h):
-                    self.log("Target banner not found via scan, tapping top banner fallback.")
-                    self.adb.tap(int(w * 0.50), int(h * 0.35), delay_after=2.5)
-
-            elif state == GameState.STAGE_SELECT:
-                if victory_seen:
-                    return True
-                self.select_difficulty_on_stage_select(screen, w, h, meta)
-
-            elif state == GameState.FRIEND_SELECT:
-                helper.handle_friend_select(w, h, meta)
-
-            elif state == GameState.TEAM_CONFIRM:
-                helper.tap_start_team(w, h, meta)
-
-            elif state == GameState.MAP_SCREEN:
-                helper.handle_map(w, h, meta)
-
-            elif state == GameState.BATTLE_SCREEN:
-                in_battle_turns += 1
-                self._handle_smart_battle_turn(
-                    w, h, screen, in_battle_turns, team_rec, batch, attempt_num=attempt_num
-                )
-                self.wait_check(2.0)
-
-            elif state == GameState.GAME_OVER:
-                self.log("Defeat detected (GAME_OVER popup). Dismissing...")
-                if "cancel_button" in meta:
-                    self.adb.tap(*meta["cancel_button"], delay_after=1.5)
-                elif "ok_button" in meta:
-                    self.adb.tap(int(w * 0.28), int(h * 0.60), delay_after=1.5)
-                else:
-                    self.adb.tap(int(w * 0.50), int(h * 0.65), delay_after=1.5)
-                return False
-
-            elif state in (GameState.RESULTS_SCREEN, GameState.KO_SCREEN):
-                victory_seen = True
-                post_victory_dismissals += 1
-                self.log(
-                    f"Victory screen detected ({state.value}). Dismissing popups ({post_victory_dismissals})..."
-                )
-                helper.dismiss_results_and_popups(w, h, meta, prefer_again=False)
-                if post_victory_dismissals >= 3:
-                    return True
-
-            elif state == GameState.FRIEND_REQUEST:
-                helper.dismiss_results_and_popups(w, h, meta)
-                if victory_seen:
-                    return True
-
-            elif "close_button" in meta or "ok_button" in meta:
-                helper.dismiss_results_and_popups(w, h, meta)
-
-            elif state == GameState.UNKNOWN:
-                consecutive_unknowns += 1
-                if victory_seen and consecutive_unknowns >= 3:
-                    return True
-                if consecutive_unknowns >= 8:
-                    self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=1.0)
-                    consecutive_unknowns = 0
-
-            self.wait_check(1.5)
-
-        return victory_seen
+        return _nav.run_stage_attempt(self, batch, team_rec, attempt_num=attempt_num)
 
     def _build_live_team_recommendation(self) -> TeamRecommendation | None:
         if not self.current_team:

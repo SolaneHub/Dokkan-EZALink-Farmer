@@ -9,9 +9,9 @@ import os
 import time
 from typing import Any, ClassVar
 
-from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.dokkandb_parser import parse_card_from_dokkandb
-from dokkan_eza_link_farmer.ai.passive_parser import (
+from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
+from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     parse_leader_spec,
     parse_passive_tags,
     parse_sa_tags,
@@ -23,7 +23,7 @@ from dokkan_eza_link_farmer.core.system_tools import (
     atomic_write_json,
     validate_schema_version,
 )
-from dokkan_eza_link_farmer.integrations.dokkandb_client import (
+from dokkan_eza_link_farmer.integrations.dokkandb.client import (
     DOKKANDB_API_BASE_URL,
     SUPABASE_CHAR_THUMB_URL_TEMPLATE,
     DokkanDBClient,

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from dokkan_eza_link_farmer.ai.boss_models import BossStage, parse_difficulty_code
+from dokkan_eza_link_farmer.ai.models.boss_models import BossStage, parse_difficulty_code
 from dokkan_eza_link_farmer.core.system_tools import AppPaths, atomic_write_json
 
 logger = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ def _get_dokkandb_client(dokkandb: Any) -> Any:
     if dokkandb is not None:
         return dokkandb
     try:
-        from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
         return DokkanDBClient()
     except (ImportError, OSError, ValueError, TypeError):

@@ -17,14 +17,14 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.solver import (
+from dokkan_eza_link_farmer.ai.solver.engine import (
     DokkanConstraintSolver,
 )
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
     from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
 
 @dataclass(slots=True)
