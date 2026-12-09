@@ -227,29 +227,42 @@ class BotEngine:
             except (yaml.YAMLError, OSError) as exc:
                 logger.warning("Failed to load default settings from %s: %s", default_path, exc)
 
+        expected_version = defaults.get("schema_version", 3)
         user_cfg: dict[str, Any] = {}
         if os.path.exists(self.config_path):
             try:
                 with open(self.config_path, encoding="utf-8") as f:
                     loaded_user = yaml.safe_load(f)
                 if isinstance(loaded_user, dict):
-                    user_cfg = loaded_user
+                    if loaded_user.get("schema_version") != expected_version:
+                        logger.warning(
+                            "Schema version mismatch in %s (expected %s, got %s); backing up and resetting to defaults.",
+                            self.config_path,
+                            expected_version,
+                            loaded_user.get("schema_version"),
+                        )
+                        with contextlib.suppress(OSError):
+                            os.replace(self.config_path, f"{self.config_path}.bak")
+                    else:
+                        user_cfg = loaded_user
                 elif loaded_user is not None:
                     logger.warning(
-                        "Invalid config format in %s (expected mapping); using defaults.",
+                        "Invalid config format in %s (expected mapping); backing up and using defaults.",
                         self.config_path,
                     )
+                    with contextlib.suppress(OSError):
+                        os.replace(self.config_path, f"{self.config_path}.bak")
             except (yaml.YAMLError, OSError) as exc:
                 logger.warning(
-                    "Failed to parse config %s (%s); falling back to defaults.",
+                    "Failed to parse config %s (%s); backing up and falling back to defaults.",
                     self.config_path,
                     exc,
                 )
+                with contextlib.suppress(OSError):
+                    os.replace(self.config_path, f"{self.config_path}.bak")
 
         merged = _deep_merge_dicts(defaults, user_cfg)
-        expected_version = defaults.get("schema_version", 3)
-        if merged.get("schema_version") != expected_version:
-            merged["schema_version"] = expected_version
+        merged["schema_version"] = expected_version
         return merged
 
     def save_config(self) -> None:

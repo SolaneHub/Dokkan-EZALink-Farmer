@@ -77,10 +77,8 @@ def extract_stage_difficulty(s: dict[str, Any] | None) -> int:
         return 1
     diff = s.get("difficulty")
     if diff is not None:
-        try:
+        with contextlib.suppress(ValueError, TypeError):
             return int(diff)
-        except (ValueError, TypeError):
-            pass
     inferred = infer_difficulty_from_stage_id(s.get("stage_id"))
     return inferred if inferred is not None else 1
 

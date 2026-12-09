@@ -510,8 +510,8 @@ def scan_detail_screen(
                     m = re.search(r"(\d+)\s*/\s*(\d+)", sa_text)
                     if m:
                         curr_sa, max_sa = int(m.group(1)), int(m.group(2))
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("SA OCR failed: %s", exc)
 
     is_rainbow, pot_pct = extract_pot(screen_img, curr_sa=curr_sa, max_sa=max_sa)
     return cand, score, is_rainbow, is_eza, pot_pct

@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -108,8 +109,8 @@ class BaseTask:
                     cost = max(1, cost // 2)
                 if 5 <= cost <= 200:
                     self._last_sta_required = cost
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug("Failed to parse stamina requirement: %s", exc)
 
     def log(self, message: str) -> None:
         """Emits a log message to the registered callback."""
@@ -235,8 +236,10 @@ class BaseTask:
                         self.log(t("tasks.base.boost_depleted_continue"))
                         self.adb.tap(ok_match[0], ok_match[1], delay_after=0.5)
                         self.use_boost = False
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug(
+                        "Failed to dismiss boost depleted dialog: %s", exc
+                    )
             else:
                 self.log(t("tasks.link.boost_already_on"))
         elif not boost_off_coord:

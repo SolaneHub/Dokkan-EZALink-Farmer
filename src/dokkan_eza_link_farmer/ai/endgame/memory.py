@@ -95,7 +95,15 @@ class EpisodicMemory:
                     "stages": {},
                 }
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            logger.warning("Failed to load episodic memory from %s: %s", self.cache_path, e)
+            logger.warning(
+                "Failed to load episodic memory from %s (%s); backing up and resetting.",
+                self.cache_path,
+                e,
+            )
+            with contextlib.suppress(OSError):
+                self.cache_path.replace(
+                    self.cache_path.with_suffix(f"{self.cache_path.suffix}.bak")
+                )
             self._data = {
                 "schema_version": CURRENT_SCHEMA_VERSION,
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

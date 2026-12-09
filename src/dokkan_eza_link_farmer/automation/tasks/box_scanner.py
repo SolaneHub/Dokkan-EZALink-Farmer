@@ -202,8 +202,8 @@ class BoxScannerTask(BaseTask):
                 self._file_handler.flush()
                 pkg_logger.removeHandler(self._file_handler)
                 self._file_handler.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed to close box scanner file handler: %s", exc)
             finally:
                 self._file_handler = None
 

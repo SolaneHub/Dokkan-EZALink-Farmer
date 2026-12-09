@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -9,6 +10,7 @@ from dokkan_eza_link_farmer.core.system_tools import (
     CURRENT_SCHEMA_VERSION,
     AppPaths,
     atomic_write_json,
+    validate_schema_version,
 )
 
 if TYPE_CHECKING:
@@ -38,20 +40,27 @@ class OwnershipStore:
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-            if isinstance(data, dict):
-                data_dict = cast("dict[str, Any]", data)
-                owned_raw: Any = data_dict.get("owned", [])
-                missing_raw: Any = data_dict.get("missing", [])
-                if isinstance(owned_raw, list):
-                    self._owned = {int(x) for x in cast("list[Any]", owned_raw) if str(x).isdigit()}
-                if isinstance(missing_raw, list):
-                    self._missing = {
-                        int(x) for x in cast("list[Any]", missing_raw) if str(x).isdigit()
-                    }
-                # Enforce mutual exclusion on load
-                self._missing -= self._owned
+            data_dict = validate_schema_version(
+                data,
+                expected=CURRENT_SCHEMA_VERSION,
+                source=self.path,
+            )
+            owned_raw: Any = data_dict.get("owned", [])
+            missing_raw: Any = data_dict.get("missing", [])
+            if isinstance(owned_raw, list):
+                self._owned = {int(x) for x in cast("list[Any]", owned_raw) if str(x).isdigit()}
+            if isinstance(missing_raw, list):
+                self._missing = {int(x) for x in cast("list[Any]", missing_raw) if str(x).isdigit()}
+            # Enforce mutual exclusion on load
+            self._missing -= self._owned
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            logger.warning(f"Failed loading ownership store {self.path}: {e}")
+            logger.warning(
+                "Failed loading ownership store %s (%s); backing up and resetting.", self.path, e
+            )
+            with contextlib.suppress(OSError):
+                os.replace(self.path, f"{self.path}.bak")
+            self._owned.clear()
+            self._missing.clear()
         return self
 
     def save(self) -> None:

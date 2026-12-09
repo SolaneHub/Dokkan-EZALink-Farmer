@@ -311,8 +311,8 @@ def _extract_confirm_qty_from_crop(
             cleaned = txt.strip()
             if re.fullmatch(r"\d{1,3}", cleaned):
                 return int(cleaned)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Stamina OCR failed: %s", exc)
     return None
 
 
