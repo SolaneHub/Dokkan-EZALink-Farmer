@@ -9,7 +9,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.card_models import (
+from dokkan_eza_link_farmer.ai.models.card_models import (
     CANONICAL_POTENTIAL_PERCENTAGES,
     snap_potential_percentage,
 )

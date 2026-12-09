@@ -3,9 +3,9 @@ from typing import Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.automation.game_state import GameState
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState
 from dokkan_eza_link_farmer.core.i18n import t
 from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 

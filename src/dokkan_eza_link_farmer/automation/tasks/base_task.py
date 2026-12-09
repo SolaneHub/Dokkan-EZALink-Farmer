@@ -5,15 +5,14 @@ from typing import Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.automation import screen_finders
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.automation.stamina_meat import (
     AGED_MEAT_STA_VALUES,
     AgedMeatPlanner,
     inspect_restore_sta_screen,
     parse_confirm_sta_requirements,
 )
-from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+from dokkan_eza_link_farmer.automation.vision import VisionProtocol, screen_finders
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.core.i18n import t
 from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 

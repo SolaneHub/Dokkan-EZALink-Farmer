@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from dokkan_eza_link_farmer.automation import screen_finders
+from dokkan_eza_link_farmer.automation.vision import screen_finders
 
 logger = logging.getLogger(__name__)
 

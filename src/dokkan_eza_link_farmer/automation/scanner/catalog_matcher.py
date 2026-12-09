@@ -9,11 +9,11 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.art_variants import (
+from dokkan_eza_link_farmer.ai.models.art_variants import (
     discover_art_variants_from_catalog,
     is_art_variant,
 )
-from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
+from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import infer_eza_seza_flags
 
 logger = logging.getLogger(__name__)
 

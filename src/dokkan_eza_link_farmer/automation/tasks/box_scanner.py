@@ -6,10 +6,10 @@ import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from dokkan_eza_link_farmer.ai.art_variants import (
+from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
+from dokkan_eza_link_farmer.ai.models.art_variants import (
     discover_art_variants_from_catalog,
 )
-from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
 from dokkan_eza_link_farmer.automation.scanner import (
     ScanSessionContext,
     advance_to_next_card,
@@ -33,7 +33,7 @@ from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMat
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.vision import SHARED_OCR_CACHE, get_shared_ocr
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable

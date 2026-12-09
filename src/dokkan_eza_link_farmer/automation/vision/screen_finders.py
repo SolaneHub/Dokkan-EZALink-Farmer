@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision.engine import Vision
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+    from dokkan_eza_link_farmer.automation.vision.engine import VisionProtocol
 
 _SMALL_OK_TEMPLATE_CACHE: dict[tuple[int, tuple[int, ...]], np.ndarray] = {}
 

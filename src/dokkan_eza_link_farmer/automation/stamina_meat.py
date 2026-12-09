@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.automation import screen_finders
+from dokkan_eza_link_farmer.automation.vision import screen_finders
 
 logger = logging.getLogger(__name__)
 

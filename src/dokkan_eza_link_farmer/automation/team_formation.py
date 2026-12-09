@@ -29,12 +29,12 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from dokkan_eza_link_farmer.automation import screen_finders
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
+from dokkan_eza_link_farmer.automation.vision import screen_finders
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.core.system_tools import AppPaths
 
 if TYPE_CHECKING:
-    from dokkan_eza_link_farmer.ai.card_models import DokkanCard
+    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
     from dokkan_eza_link_farmer.automation.vision import VisionProtocol
     from dokkan_eza_link_farmer.integrations.adb_client import ADBProtocol
 

@@ -6,12 +6,12 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.ai.art_variants import (
+from dokkan_eza_link_farmer.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
-from dokkan_eza_link_farmer.ai.card_models import snap_potential_percentage
-from dokkan_eza_link_farmer.ai.dokkandb_parser import infer_eza_seza_flags
+from dokkan_eza_link_farmer.ai.models.card_models import snap_potential_percentage
+from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import infer_eza_seza_flags
 from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import detect_rainbow_star
 
 if TYPE_CHECKING:

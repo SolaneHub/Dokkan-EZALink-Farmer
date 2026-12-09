@@ -3,14 +3,14 @@ from __future__ import annotations
 import enum
 from typing import TYPE_CHECKING, Any
 
-from dokkan_eza_link_farmer.automation import screen_finders
+from dokkan_eza_link_farmer.automation.vision import screen_finders
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import numpy as np
 
-    from dokkan_eza_link_farmer.automation.vision import VisionProtocol
+    from dokkan_eza_link_farmer.automation.vision.engine import VisionProtocol
 
 
 class GameState(enum.Enum):

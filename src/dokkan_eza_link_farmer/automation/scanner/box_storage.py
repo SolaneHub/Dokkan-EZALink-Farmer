@@ -9,7 +9,7 @@ import tempfile
 from datetime import UTC, datetime
 from typing import Any
 
-from dokkan_eza_link_farmer.ai.art_variants import (
+from dokkan_eza_link_farmer.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
@@ -83,7 +83,7 @@ def save_box(
     card_list = list(scanned_cards.values())
     if enrich and dokkandb:
         try:
-            from dokkan_eza_link_farmer.ai.syncer import enrich_box_cards
+            from dokkan_eza_link_farmer.ai.catalogs.syncer import enrich_box_cards
 
             card_list = enrich_box_cards(dokkandb, card_list)
             for ec in card_list:
