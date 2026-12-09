@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.5.0] - 2026-12-09
+
+### Architecture & Subpackage Restructuring
+- **Domain Subpackages (`ai/`, `automation/vision/`, `integrations/dokkandb/`, `ui/wizards/`)**: organized flat modules into focused subpackages (`ai/models/`, `ai/parsers/`, `ai/catalogs/`, `ai/combat/`, `ai/solver/`, `automation/vision/`, `integrations/dokkandb/`, `ui/wizards/`) with clean package re-exports and updated cross-layer imports.
+- **Zero >1,000-LOC Modules (`ai.combat.rotations`, `ai.models.boss_heuristics`, `ai.endgame.navigation`, `automation.tasks.link_level_deck`, `integrations.dokkandb.stage_queries`, `ui.team_presentation`, `ui.wizards.ai`)**: decomposed all remaining oversized modules (`synergy.py`, `boss_models.py`, `runner.py`, `link_level_farm.py`, `client.py`, `briefing.py`, `wizards/challenge.py`) below the 1,000-LOC gate.
+
+### Invariants, Tests & Documentation
+- **Strict LOC Cap & Suite Alignment (`tests/ci/test_architectural_invariants.py`, `tests/`, `tools/`, `ARCHITECTURE.md`, `AGENTS.md`)**: cleared `_LEGACY_LOC_CEILINGS = {}` to enforce the 1,000-LOC cap across all `src/` modules and aligned test suites, benchmarks, fuzzers, and architecture documentation with the new subpackage paths.
+
 ## [v3.4.0] - 2026-12-07
 
 ### Architecture, Module Decomposition & Exception Hygiene
