@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.6.1] - 2026-12-09
+
+### CI/CD & Release Pipeline
+- **Faster GitHub Actions CI (`.github/workflows/ci.yml`)**: added branch concurrency cancellation, scoped PR runs to `ubuntu-latest` + `windows-latest` with `--tier pr` on Ubuntu and runtime-only checks on Windows/macOS (keeping all 3 OSes and `--tier release` on `main`), limited `soak` to `ubuntu-latest` on schedule/dispatch, and enabled `UV_LINK_MODE=hardlink` on Linux/macOS with `setup-uv` Python/lockfile caching.
+- **Parallel & Lightweight Release Workflow (`.github/workflows/release.yml`)**: decoupled `--tier release` verification into a single parallel `verify` job on `ubuntu-latest`, switched Windows packaging from `Compress-Archive` to `7z`, disabled double artifact compression (`compression-level: 0`), and removed redundant `uv`/Python setup in the stdlib-only `release` job.
+
 ## [v3.6.0] - 2026-12-09
 
 ### Architecture & Subpackage Restructuring
