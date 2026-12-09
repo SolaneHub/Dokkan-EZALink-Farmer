@@ -42,8 +42,8 @@ from dokkan_eza_link_farmer.ai.solver.engine import (
     DokkanConstraintSolver,
     get_base_form_name,
 )
-from dokkan_eza_link_farmer.ai.solver.formatters import format_team_summary_table
 from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBatch
+from dokkan_eza_link_farmer.ui.report_formatters import format_team_summary_table
 
 
 class TestTypeMatrix:

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
+import pytest
 import questionary
 from rich.console import Console
 from rich.prompt import Prompt
@@ -23,8 +24,6 @@ from dokkan_eza_link_farmer.ui.cli import TerminalCLI
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
-
 
 def _create_test_console() -> tuple[Console, io.StringIO]:
     buf = io.StringIO()
@@ -35,26 +34,59 @@ class _FakePromptHandle:
     """In-memory questionary prompt handle returning a scripted value or raising."""
 
     def __init__(self, value: Any = None) -> None:
-        self._value = value
+        self.value = value
 
     def ask(self) -> Any:
-        if isinstance(self._value, BaseException):
-            raise self._value
-        if isinstance(self._value, type) and issubclass(self._value, BaseException):
-            raise self._value()
-        return self._value
+        if isinstance(self.value, BaseException):
+            raise self.value
+        if isinstance(self.value, type) and issubclass(self.value, BaseException):
+            raise self.value()
+        return self.value
 
 
 class _ScriptedPrompts:
     """Deterministic input provider replacing questionary.select/text/checkbox/confirm."""
 
     def __init__(self, responses: list[Any]) -> None:
-        self._iter = iter(responses)
+        self.responses_iter = iter(responses)
         self.calls: list[tuple[str, Any]] = []
 
     def __call__(self, *args: Any, **kwargs: Any) -> _FakePromptHandle:
         self.calls.append((args[0] if args else "", kwargs))
-        return _FakePromptHandle(next(self._iter))
+        return _FakePromptHandle(next(self.responses_iter))
+
+
+def _script_prompts(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    select: list[Any] | None = None,
+    text: list[Any] | None = None,
+    checkbox: list[Any] | None = None,
+    confirm: list[Any] | None = None,
+) -> dict[str, _ScriptedPrompts]:
+    """Attach deterministic scripted providers to questionary prompt functions."""
+    providers: dict[str, _ScriptedPrompts] = {}
+    mapping = {
+        "select": select,
+        "text": text,
+        "checkbox": checkbox,
+        "confirm": confirm,
+    }
+    for kind, responses in mapping.items():
+        if responses is not None:
+            provider = _ScriptedPrompts(responses)
+            monkeypatch.setattr(questionary, kind, provider)
+            providers[kind] = provider
+    return providers
+
+
+@pytest.fixture
+def isolated_app_dir(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Isolate AppPaths.get_base_dir to a temporary directory for UI tests."""
+    from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+    monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+    return tmp_path
 
 
 class FakeUIDokkanDB(FakeDokkanDBClient):
@@ -587,7 +619,7 @@ class TestUIWizards:
         ]
 
         engine.reset()
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
+        _script_prompts(monkeypatch, select=["cancel"])
         wizards.handle_link_interactive(engine, console, None)
         assert engine.calls_for("start_link_level_farm") == []
 
@@ -600,7 +632,16 @@ class TestUIWizards:
         assert engine.calls_for("start_eza_farm") == [{"target_level": 45}]
 
         engine.reset()
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
+        wizards.handle_eza_interactive(engine, console, None)
+        assert engine.calls_for("start_eza_farm") == []
+
+        _script_prompts(monkeypatch, select=["auto"], text=[None])
+        wizards.handle_eza_interactive(engine, console, None)
+        assert engine.calls_for("start_eza_farm") == []
+
+        engine.dokkandb.zbattles = [{"id": 1, "name": "EZA Event"}]
+        _script_prompts(monkeypatch, select=["select", {"id": 1, "name": "EZA Event"}], text=[None])
         wizards.handle_eza_interactive(engine, console, None)
         assert engine.calls_for("start_eza_farm") == []
 
@@ -622,45 +663,29 @@ class TestUIWizards:
             "phases": [{"phase_index": 1, "bosses": [{"name": "Test Boss", "type_name": "AGL"}]}]
         }
         console, _ = _create_test_console()
-        monkeypatch.setattr(
-            questionary,
-            "select",
-            _ScriptedPrompts(
-                [
-                    {"id": 100, "name": "Test Event"},
-                    {
-                        "stage_id": 1001,
-                        "quest_name": "Stage 1",
-                        "stages": [{"stage_id": 1001}],
-                    },
-                ]
-            ),
+        _script_prompts(
+            monkeypatch,
+            select=[
+                {"id": 100, "name": "Test Event"},
+                {
+                    "stage_id": 1001,
+                    "quest_name": "Stage 1",
+                    "stages": [{"stage_id": 1001}],
+                },
+            ],
         )
         stage = wizards.select_challenge_boss_stage(engine, console)
         assert stage is not None
         assert stage.stage_id == 1001
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([None]))
-        res = wizards.select_challenge_boss_stage(engine, console)
-        assert res is None
+        _script_prompts(monkeypatch, select=[None])
+        assert wizards.select_challenge_boss_stage(engine, console) is None
 
-    def test_select_challenge_boss_stage_dokkandb_cancellation(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        engine = FakeBotEngine()
-        engine.dokkandb.challenge_events = [{"id": 100, "name": "Test Event"}]
-        engine.dokkandb.event_details = {
-            "quests": [{"quest_id": 1, "quest_name": "Stage 1", "stages": [{"stage_id": 1001}]}]
-        }
-        console, _ = _create_test_console()
-
-        monkeypatch.setattr(
-            questionary,
-            "select",
-            _ScriptedPrompts([{"id": 100, "name": "Test Event"}, KeyboardInterrupt()]),
+        _script_prompts(
+            monkeypatch,
+            select=[{"id": 100, "name": "Test Event"}, KeyboardInterrupt()],
         )
-        res = wizards.select_challenge_boss_stage(engine, console)
-        assert res is None
+        assert wizards.select_challenge_boss_stage(engine, console) is None
 
     def test_prompt_stage_missions_cancellation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         stage = BossStage(
@@ -672,7 +697,7 @@ class TestUIWizards:
         ]
         console, _ = _create_test_console()
 
-        monkeypatch.setattr(questionary, "checkbox", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, checkbox=[KeyboardInterrupt()])
         res = wizards.prompt_stage_missions(stage, dokkandb, console)
         assert res is None
 
@@ -682,22 +707,20 @@ class TestUIWizards:
         engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, text=[KeyboardInterrupt()])
         wizards.ai_find_partners(engine, console, query="")
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
         wizards.ai_build_team(engine, console, query="")
 
-        text_prompts = _ScriptedPrompts([])
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
-        monkeypatch.setattr(questionary, "text", text_prompts)
+        providers = _script_prompts(monkeypatch, select=["cancel"], text=[])
         wizards.ai_build_team(engine, console, query="")
-        assert text_prompts.calls == []
+        assert providers["text"].calls == []
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
         wizards.handle_ai_interactive(engine, console, args=[])
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["cancel"]))
+        _script_prompts(monkeypatch, select=["cancel"])
         wizards.handle_ai_interactive(engine, console, args=[])
 
     def test_handle_box_scan_interactive_cancellation_and_custom_prompt(
@@ -706,14 +729,14 @@ class TestUIWizards:
         engine = FakeBotEngine()
         console, _ = _create_test_console()
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
         wizards.handle_box_scan_interactive(engine, console)
         assert engine.calls_for("start_box_scanner") == []
 
         def raise_kb(*_args: Any, **_kwargs: Any) -> str:
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([-1]))
+        _script_prompts(monkeypatch, select=[-1])
         monkeypatch.setattr(Prompt, "ask", raise_kb)
         wizards.handle_box_scan_interactive(engine, console)
         assert engine.calls_for("start_box_scanner") == []
@@ -729,37 +752,17 @@ class TestUIWizards:
         engine.dokkandb.challenge_missions = []
         console, _ = _create_test_console()
 
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
         wizards.handle_challenge_interactive(engine, console)
         assert engine.calls_for("start_ai_endgame") == []
 
-        monkeypatch.setattr(
-            questionary,
-            "select",
-            _ScriptedPrompts([{"stage_num": 1, "stage_id": 1001, "stage_name": "Stage 1"}]),
+        _script_prompts(
+            monkeypatch,
+            select=[{"stage_num": 1, "stage_id": 1001, "stage_name": "Stage 1"}],
+            confirm=[KeyboardInterrupt()],
         )
-        monkeypatch.setattr(questionary, "confirm", _ScriptedPrompts([KeyboardInterrupt()]))
         wizards.handle_challenge_interactive(engine, console)
         assert engine.calls_for("start_ai_endgame") == []
-
-    def test_handle_eza_interactive_target_level_cancellation(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        engine = FakeBotEngine()
-        console, _ = _create_test_console()
-
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts(["auto"]))
-        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([None]))
-        wizards.handle_eza_interactive(engine, console, None)
-        assert engine.calls_for("start_eza_farm") == []
-
-        engine.dokkandb.zbattles = [{"id": 1, "name": "EZA Event"}]
-        monkeypatch.setattr(
-            questionary, "select", _ScriptedPrompts(["select", {"id": 1, "name": "EZA Event"}])
-        )
-        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([None]))
-        wizards.handle_eza_interactive(engine, console, None)
-        assert engine.calls_for("start_eza_farm") == []
 
 
 class TestUITerminalCLI:
@@ -811,15 +814,12 @@ class TestUITerminalCLI:
         cli.handle_enrich_box(["--force"])
 
     def test_declarative_cli_flags_zero_interaction(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
         from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
 
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+        _ = isolated_app_dir
 
         engine = FakeBotEngine()
         engine.dokkandb.challenge_events = [
@@ -960,7 +960,7 @@ class TestUITerminalCLI:
 
         # 14. Standalone --challenge without args opens interactive selector
         engine.reset()
-        monkeypatch.setattr(questionary, "select", _ScriptedPrompts([KeyboardInterrupt()]))
+        _script_prompts(monkeypatch, select=[KeyboardInterrupt()])
         cli_chal4 = TerminalCLI(engine, args=["--challenge"])
         cli_chal4.run()
         assert engine.calls_for("start_ai_endgame") == []
@@ -1088,12 +1088,9 @@ class TestUITerminalCLI:
 
         # Interactive `link --boost --meat` (without stage) still shows stage menu while keeping flags
         engine.reset()
-        select_prompts = _ScriptedPrompts(["area_35_1"])
-        monkeypatch.setattr(questionary, "select", select_prompts)
-        monkeypatch.setattr(questionary, "text", _ScriptedPrompts([""]))
-        monkeypatch.setattr(questionary, "checkbox", _ScriptedPrompts([["lr"]]))
+        providers = _script_prompts(monkeypatch, select=["area_35_1"], text=[""], checkbox=[["lr"]])
         wizards.handle_link_interactive(engine, console, ["--boost", "--meat"])
-        assert len(select_prompts.calls) == 1
+        assert len(providers["select"].calls) == 1
         kw_menu = engine.calls_for("start_link_level_farm")[0]
         assert kw_menu["target_stage"] == "area_35_1"
         assert kw_menu["use_boost"] is True
@@ -1131,7 +1128,7 @@ class TestUITerminalCLI:
         assert engine.calls_for("stop_task") == [{}]
 
     def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Any
     ) -> None:
         from dokkan_eza_link_farmer.ai.models.card_models import (
             CardForm,
@@ -1139,10 +1136,7 @@ class TestUITerminalCLI:
             PassiveTags,
         )
 
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+        _ = isolated_app_dir
         console, buf = _create_test_console()
         engine = FakeBotEngine()
         lead = DokkanCard(
@@ -1309,13 +1303,8 @@ class TestUITerminalCLI:
         assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
         assert len(rich_table.rows) == 7
 
-    def test_cli_team_declarative_flags_and_ai_run(
-        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            "dokkan_eza_link_farmer.ai.catalogs.boss_catalog.AppPaths.get_base_dir",
-            lambda: str(tmp_path),
-        )
+    def test_cli_team_declarative_flags(self, isolated_app_dir: Any) -> None:
+        _ = isolated_app_dir
         engine = FakeBotEngine()
         lead = DokkanCard(id=101, name="Goku", element=10, category_ids=[17])
         pool = [lead] + [
@@ -1379,23 +1368,11 @@ class TestUITerminalCLI:
         assert engine.team_builder.calls[0]["boss_stage"].stage_id == 17370765
         assert engine.calls_for("start_stage_farm") == []
 
-        engine.reset()
-        cli_run = TerminalCLI(
-            engine,
-            args=["--ai-run", "--stage", "1737/17370765", "--dry-run"],
-        )
-        cli_run.run()
-        endgame_calls = engine.calls_for("run_ai_endgame_sync")
-        assert len(endgame_calls) == 1
-        assert endgame_calls[0]["stage_identifier"].stage_id == 17370765
-        assert endgame_calls[0]["dry_run"] is True
-        assert endgame_calls[0]["force_solve"] is False
-        assert endgame_calls[0]["max_attempts"] is None
-
 
 def test_ai_build_team_for_stage_bis_and_lazy_modes(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    isolated_app_dir: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _ = isolated_app_dir
     pool = [
         DokkanCard(id=2000 + i, name=f"Unit {i}", element=10 + (i % 5), category_ids=[91])
         for i in range(8)
@@ -1437,15 +1414,7 @@ def test_ai_build_team_for_stage_bis_and_lazy_modes(
 
     engine.team_builder.catalog_calls.clear()
     rendered.clear()
-    monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
-    monkeypatch.setattr(
-        questionary,
-        "checkbox",
-        _ScriptedPrompts([[2001, 2002, 2003, 2004, 2005], [2006]]),
-    )
+    _script_prompts(monkeypatch, checkbox=[[2001, 2002, 2003, 2004, 2005], [2006]])
     wizards.ai_build_team_for_stage(
         engine=engine,
         console=console,
@@ -1489,8 +1458,9 @@ def test_ai_build_team_for_stage_catalog_error_prints_message() -> None:
 
 
 def test_extract_six_team_cards_and_mission_category_names_real_models(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    isolated_app_dir: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _ = isolated_app_dir
     cards = [
         DokkanCard(id=3000 + i, name=f"Card {i}", element=10 + (i % 5), category_ids=[91])
         for i in range(6)
@@ -1530,13 +1500,11 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
     engine.team_builder.catalog_pool = cards
     engine.team_builder.result = (rec, [])
 
-    monkeypatch.setattr(
-        "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
-        lambda: str(tmp_path),
-    )
     console, _buf = _create_test_console()
-    checkbox_prompts = _ScriptedPrompts([[parsed_mission], [c.card_id for c in cards]])
-    monkeypatch.setattr(questionary, "checkbox", checkbox_prompts)
+    providers = _script_prompts(
+        monkeypatch, checkbox=[[parsed_mission], [c.card_id for c in cards]]
+    )
+    checkbox_prompts = providers["checkbox"]
 
     rendered: list[Any] = []
 

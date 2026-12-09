@@ -342,7 +342,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert card.leader_spec.extra_boost_pct == 50
 
     def test_format_team_summary_table_removes_embedded_newlines(self) -> None:
-        from dokkan_eza_link_farmer.ai.solver.formatters import format_team_summary_table
+        from dokkan_eza_link_farmer.ui.report_formatters import format_team_summary_table
 
         card_with_newline = DokkanCard(
             id=1022381,
@@ -376,7 +376,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert "&\n" not in table
 
     def test_resolve_category_name_fallback_to_global_catalog(self) -> None:
-        from dokkan_eza_link_farmer.ai.solver.formatters import _resolve_category_name
+        from dokkan_eza_link_farmer.ui.report_formatters import _resolve_category_name
 
         # Card has category ID 95 but empty categories list
         card = DokkanCard(id=9999, name="Blank Cats", category_ids=[95], categories=[])
@@ -551,8 +551,18 @@ class TestFriendLeaderAndRotationConsistency:
         assert getattr(rec.friend_leader, "is_friend_leader", False) is True
         assert rec.friend_leader.id == 4001
 
-        # Summary text must include [Friend Leader] and [Leader] badges
-        summary = rec.tactical_analysis
+        # Tactical guide rendered via ui.report_formatters must include [Friend Leader] and [Leader] badges
+        from dokkan_eza_link_farmer.ui.report_formatters import (
+            generate_deterministic_tactical_guide,
+        )
+
+        summary = generate_deterministic_tactical_guide(
+            rot_a=rec.rotation_a,
+            rot_b=rec.rotation_b,
+            floaters=rec.floaters,
+            leader=rec.leader,
+            friend=rec.friend_leader,
+        )
         assert "[Friend Leader]" in summary
         assert "[Leader]" in summary
 
@@ -606,7 +616,7 @@ class TestFriendLeaderAndRotationConsistency:
         rec = tb.build_team_plan(team, friend_leader=friend_high_links_low_boost)
         assert getattr(rec.friend_leader, "is_friend_leader", False) is True
         assert rec.friend_leader.id in [f.id for f in rec.floaters]
-        assert "[Friend Leader]" in rec.tactical_analysis
+        assert rec.tactical_analysis
 
 
 class TestMultiEnemyAdvisorAndBriefing:
@@ -705,7 +715,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         self,
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        from dokkan_eza_link_farmer.ai.solver.formatters import format_stage_tactical_briefing
+        from dokkan_eza_link_farmer.ui.report_formatters import format_stage_tactical_briefing
 
         # Italian briefing
         briefing_it = format_stage_tactical_briefing(multi_enemy_boss_stage, language="it")

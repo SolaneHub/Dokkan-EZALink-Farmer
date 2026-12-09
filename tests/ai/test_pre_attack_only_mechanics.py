@@ -18,7 +18,7 @@ from dokkan_eza_link_farmer.ai.parsers.passive_parser import parse_defense_mecha
 from dokkan_eza_link_farmer.ai.solver.engine import (
     DokkanConstraintSolver,
 )
-from dokkan_eza_link_farmer.ai.solver.formatters import (
+from dokkan_eza_link_farmer.ui.report_formatters import (
     format_team_summary_table,
     generate_deterministic_tactical_guide,
 )

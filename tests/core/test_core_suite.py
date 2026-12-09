@@ -456,8 +456,9 @@ class TestAppPaths:
     ) -> None:
         from dokkan_eza_link_farmer.core.bot_engine import BotEngine
 
+        # Matching schema_version deep-merges user overrides with defaults
         cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("schema_version: 1\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
+        cfg_path.write_text("schema_version: 3\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
 
         engine = BotEngine(config_path=str(cfg_path))
         loaded = engine.config
@@ -467,6 +468,14 @@ class TestAppPaths:
         assert "tap_delay" in loaded["bot"]
         assert "device" in loaded
         assert "farming" in loaded
+
+        # Mismatched schema_version backs up to .bak and resets cleanly to v3 defaults
+        legacy_path = tmp_path / "legacy_settings.yaml"
+        legacy_path.write_text("schema_version: 1\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
+        legacy_engine = BotEngine(config_path=str(legacy_path))
+        assert legacy_engine.config["schema_version"] == 3
+        assert legacy_engine.config["bot"]["loop_delay"] == 0.4
+        assert (tmp_path / "legacy_settings.yaml.bak").exists()
 
     def test_bot_engine_load_config_corrupted_yaml_falls_back_to_defaults(
         self, tmp_path: Path, caplog: Any

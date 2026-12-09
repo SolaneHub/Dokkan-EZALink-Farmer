@@ -180,16 +180,14 @@ def test_ui_layer_does_not_import_integrations() -> None:
 
 
 def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
-    """Verify ui/ never imports low-level AI parsers and ai/formatters.py does not exist."""
-    assert not (SRC_DIR / "ai" / "formatters.py").exists(), (
-        "ai/formatters.py must not exist; presentation formatting belongs in ui/"
+    """Verify ui/ never imports low-level AI parsers and no formatters.py exists under ai/."""
+    ai_formatters = [
+        p.relative_to(SRC_DIR).as_posix() for p in (SRC_DIR / "ai").rglob("formatters.py")
+    ]
+    assert not ai_formatters, (
+        f"formatters.py must not exist in ai/; presentation formatting belongs in ui/: {ai_formatters}"
     )
-    forbidden_prefixes = (
-        "dokkan_eza_link_farmer.ai.passive_parser",
-        "dokkan_eza_link_farmer.ai.passive_text_rules",
-        "dokkan_eza_link_farmer.ai.skill_parser",
-        "dokkan_eza_link_farmer.ai.skill_tag_parser",
-    )
+    forbidden_prefixes = ("dokkan_eza_link_farmer.ai.parsers",)
     ui_dir = SRC_DIR / "ui"
     for py_file in ui_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
@@ -287,7 +285,7 @@ def test_settings_yaml_contract() -> None:
 
 
 _DEFAULT_MAX_LOC = 1000
-_LEGACY_LOC_CEILINGS: dict[str, int] = {}
+_MAX_FUNCTION_LOC = 350
 
 
 def test_no_unbounded_god_modules() -> None:
@@ -303,3 +301,23 @@ def test_no_unbounded_god_modules() -> None:
             violations.append(f"{rel}: {loc} LOC > ceiling {_DEFAULT_MAX_LOC}")
 
     assert not violations, "Unbounded god-module LOC violations:\n" + "\n".join(violations)
+
+
+def test_no_unbounded_god_functions() -> None:
+    """Enforce a hard 350-LOC cap on every function in src/dokkan_eza_link_farmer."""
+    py_files = sorted(SRC_DIR.rglob("*.py"))
+    assert py_files, "No python files found in src/dokkan_eza_link_farmer"
+
+    violations: list[str] = []
+    for py_file in py_files:
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.end_lineno:
+                loc = node.end_lineno - node.lineno + 1
+                if loc > _MAX_FUNCTION_LOC:
+                    violations.append(
+                        f"{rel}:{node.lineno} {node.name}(): {loc} LOC > ceiling {_MAX_FUNCTION_LOC}"
+                    )
+
+    assert not violations, "Unbounded god-function LOC violations:\n" + "\n".join(violations)

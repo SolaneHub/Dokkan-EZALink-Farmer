@@ -1940,7 +1940,7 @@ class TestDeterministicModeAndTacticalNotes:
                 boss_stage=stage,
             )
             assert len(rec.all_cards) == 6
-            assert "Piano Tattico Deterministico" in rec.tactical_analysis
+            assert "Rotation A:" in rec.tactical_analysis
             assert rec.ai_reasoning is None
 
             adb = FakeADBClient()
@@ -1958,11 +1958,11 @@ class TestDeterministicModeAndTacticalNotes:
             assert res.success is True
             assert adb.tap_history == []
             assert runner.last_recommendation is not None
-            assert "Piano Tattico Deterministico" in runner.last_recommendation.tactical_analysis
+            assert "Rotation A:" in runner.last_recommendation.tactical_analysis
 
     def test_deterministic_tactical_notes_include_gimmicks_timers_and_matchup(self) -> None:
         from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
-        from dokkan_eza_link_farmer.ai.solver.formatters import (
+        from dokkan_eza_link_farmer.ui.report_formatters import (
             generate_deterministic_tactical_guide,
         )
 

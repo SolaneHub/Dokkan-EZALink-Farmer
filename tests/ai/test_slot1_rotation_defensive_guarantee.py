@@ -5,7 +5,7 @@ from dokkan_eza_link_farmer.ai.combat.rotations import (
 from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
 from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.solver.formatters import generate_deterministic_tactical_guide
+from dokkan_eza_link_farmer.ui.report_formatters import generate_deterministic_tactical_guide
 
 
 def test_evaluate_rotation_pair_prioritizes_slot1_viable_unit() -> None:

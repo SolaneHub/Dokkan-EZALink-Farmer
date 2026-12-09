@@ -56,15 +56,17 @@ def test_ownership_v3_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
     assert reloaded.is_owned(1001)
 
     ownership_path.write_text(
-        json.dumps({"schema_version": 2, "owned_cards": {"1001": {"owned": True}}}),
+        json.dumps({"schema_version": 2, "owned": [1001]}),
         encoding="utf-8",
     )
     mismatch_store = OwnershipStore(path=ownership_path)
     assert not mismatch_store.is_owned(1001)
+    assert (tmp_path / "ownership.json.bak").exists()
 
     ownership_path.write_text("{corrupted", encoding="utf-8")
     corrupt_store = OwnershipStore(path=ownership_path)
     assert not corrupt_store.is_owned(1001)
+    assert (tmp_path / "ownership.json.bak").exists()
 
 
 def test_ai_memory_v3_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
@@ -85,11 +87,13 @@ def test_ai_memory_v3_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
     mismatch = EpisodicMemory(cache_path=mem_path)
     assert mismatch.schema_version == CURRENT_SCHEMA_VERSION
     assert mismatch.get_stage_data(999)["attempts"] == 0
+    assert (tmp_path / "ai_memory.json.bak").exists()
 
     mem_path.write_text("{not json", encoding="utf-8")
     corrupt = EpisodicMemory(cache_path=mem_path)
     assert corrupt.schema_version == CURRENT_SCHEMA_VERSION
     assert corrupt.get_stage_data(999)["attempts"] == 0
+    assert (tmp_path / "ai_memory.json.bak").exists()
 
 
 def test_settings_yaml_v3_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
@@ -108,7 +112,9 @@ def test_settings_yaml_v3_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
     )
     cfg_mismatch = BotEngine(config_path=str(settings_path))
     assert cfg_mismatch.config["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert (tmp_path / "settings.yaml.bak").exists()
 
     settings_path.write_text(":::\n\t- [invalid yaml", encoding="utf-8")
     cfg_corrupt = BotEngine(config_path=str(settings_path))
     assert cfg_corrupt.config["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert (tmp_path / "settings.yaml.bak").exists()
