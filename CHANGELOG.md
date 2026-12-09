@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.7.0] - 2026-12-09
+
+### Architecture, Hygiene & Persistence Hardening
+- **Layer Decoupling (`ui.report_formatters`, `ui.formatters`, `ai.solver.team_builder`, `ai.endgame.runner`)**: moved presentation formatting out of `ai/solver/formatters.py` into `ui/report_formatters.py` (re-exported via `ui.formatters`) and removed formatting dependencies from `TeamBuilder` and `EndgameRunner`.
+- **350-LOC Function Cap (`__main__`, `ai.solver.damage_sim`, `ai.solver.scoring`, `ui.team_presentation`)**: decomposed oversized CLI, solver simulation/scoring, and team presentation functions into focused helpers below the 350-LOC ceiling.
+- **Global `S110` Enforcement & Persistence Backups (`pyproject.toml`, `core.bot_engine`, `ai.catalogs.ownership_store`, `ai.endgame.memory`, `automation/`, `ui.wizards.common`)**: enabled Ruff `S110` across all of `src/` (replacing silent `except: pass` blocks with debug logging) and added automatic `.bak` backup-and-reset on schema-version mismatch or corrupted config/ownership/memory files.
+
+### CI/CD, Invariants & Testing
+- **Tightened AST Gates & Harness Suites (`tests/ci/test_architectural_invariants.py`, `tests/ci/test_persistence_contracts.py`, `tests/`)**: enforced the 350-LOC function cap and `ai/**/formatters.py` ban, refactored automation and UI tests onto fake harnesses, and marked heavy fuzz batches as `slow`.
+- **CI SLA & Release Binary Smoke Tests (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `AGENTS.md`, `ARCHITECTURE.md`)**: enabled `--strict-sla` and CI invariant checks on Windows/macOS in CI, added cross-platform PyInstaller binary/asset smoke tests to the release pipeline, and updated architecture documentation.
+
 ## [v3.6.1] - 2026-12-09
 
 ### CI/CD & Release Pipeline
