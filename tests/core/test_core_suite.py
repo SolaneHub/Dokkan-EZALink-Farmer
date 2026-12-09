@@ -231,10 +231,39 @@ class TestAppPaths:
         assert AppPaths.get_thumbnails_cache_dir() == expected_thumbs
         assert os.path.isdir(expected_thumbs)
 
-    def test_whitespace_dokkan_farmer_home_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", "   ")
-        expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
-        assert AppPaths.get_base_dir() == expected_base
+    def test_dokkan_farmer_home_normalization_variants(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        default_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
+        target_dir = str(tmp_path / "quoted_dir")
+        home_with_slash = str(tmp_path / "trailing_slash") + os.sep
+        non_ascii_dir = tmp_path / "farmer_test_é_日本語"
+        monkeypatch.setenv("MOCK_BASE_DIR", str(tmp_path))
+        nested_var = (
+            "%MOCK_BASE_DIR%/sub_farmer" if sys.platform == "win32" else "$MOCK_BASE_DIR/sub_farmer"
+        )
+
+        cases = [
+            ("   ", default_base),
+            (home_with_slash, os.path.abspath(home_with_slash)),
+            (f'"{target_dir}"', os.path.abspath(target_dir)),
+            (f"'{target_dir}'", os.path.abspath(target_dir)),
+            (f'  "{target_dir}"  ', os.path.abspath(target_dir)),
+            (
+                "~/custom_dokkan_farm",
+                os.path.abspath(os.path.join(os.path.expanduser("~"), "custom_dokkan_farm")),
+            ),
+            (str(non_ascii_dir), str(non_ascii_dir)),
+            (nested_var, os.path.abspath(str(tmp_path / "sub_farmer"))),
+        ]
+        for env_val, expected in cases:
+            monkeypatch.setenv("DOKKAN_FARMER_HOME", env_val)
+            assert AppPaths.get_base_dir() == expected
+
+        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(non_ascii_dir))
+        assert os.path.isdir(AppPaths.get_cache_dir())
+        assert os.path.isdir(AppPaths.get_thumbnails_cache_dir())
+        assert AppPaths.get_user_box_path() == str(non_ascii_dir / "user_box.json")
 
     def test_automatic_directory_creation(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -247,29 +276,6 @@ class TestAppPaths:
         assert os.path.isdir(cache_dir)
         thumbs_dir = AppPaths.get_thumbnails_cache_dir()
         assert os.path.isdir(thumbs_dir)
-
-    def test_trailing_slash_handling(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        home_with_slash = str(tmp_path / "trailing_slash") + os.sep
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", home_with_slash)
-        assert AppPaths.get_base_dir() == os.path.abspath(home_with_slash)
-
-    def test_env_var_quotes_stripping(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        target_dir = str(tmp_path / "quoted_dir")
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", f'"{target_dir}"')
-        assert AppPaths.get_base_dir() == os.path.abspath(target_dir)
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", f"'{target_dir}'")
-        assert AppPaths.get_base_dir() == os.path.abspath(target_dir)
-
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", f'  "{target_dir}"  ')
-        assert AppPaths.get_base_dir() == os.path.abspath(target_dir)
-
-    def test_env_var_tilde_expansion(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", "~/custom_dokkan_farm")
-        expected = os.path.abspath(os.path.join(os.path.expanduser("~"), "custom_dokkan_farm"))
-        assert AppPaths.get_base_dir() == expected
 
     def test_oserror_directory_creation_resilience(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -360,36 +366,11 @@ class TestAppPaths:
         ids = get_user_box_card_ids()
         assert 9999999 in ids
 
-    def test_non_ascii_dokkan_farmer_home(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        non_ascii_dir = tmp_path / "farmer_test_é_日本語"
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(non_ascii_dir))
-
-        cache_dir = AppPaths.get_cache_dir()
-        assert os.path.isdir(cache_dir)
-        thumbs_dir = AppPaths.get_thumbnails_cache_dir()
-        assert os.path.isdir(thumbs_dir)
-        assert AppPaths.get_user_box_path() == str(non_ascii_dir / "user_box.json")
-
-    def test_env_var_nested_expansion(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        monkeypatch.setenv("MOCK_BASE_DIR", str(tmp_path))
-        var_syntax = (
-            "%MOCK_BASE_DIR%/sub_farmer" if sys.platform == "win32" else "$MOCK_BASE_DIR/sub_farmer"
-        )
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", var_syntax)
-
-        expected = os.path.abspath(str(tmp_path / "sub_farmer"))
-        assert AppPaths.get_base_dir() == expected
-
     def test_endgame_runner_enrichment_uses_cache_dir(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         import json
 
-        import requests
         from tests.harness.fake_adb import FakeADBClient
         from tests.harness.scenario_runner import FakeVision
 
@@ -397,7 +378,6 @@ class TestAppPaths:
         from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
 
         monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
-        monkeypatch.setattr(requests, "get", fake_dokkandb_requests_get)
 
         box_file = tmp_path / "user_box.json"
         box_file.write_text(

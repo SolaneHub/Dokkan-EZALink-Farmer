@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.models.card_models import (
     CardForm,
@@ -77,7 +77,7 @@ def _safe_int_list(raw: Any) -> list[int]:
     if not isinstance(raw, (list, tuple, set)):
         return []
     out: list[int] = []
-    for item in raw:
+    for item in cast("list[Any] | tuple[Any, ...] | set[Any]", raw):
         if item is None:
             continue
         try:
@@ -108,7 +108,7 @@ def _select_detail_skill_texts(
         passive_text = (
             data.get("eza_passive_skill_description") or data.get("passive_skill_description") or ""
         )
-        special_descs = (
+        special_descs: Any = (
             data.get("special_descriptions_eza") or data.get("special_descriptions") or []
         )
     elif card_is_eza and has_eza_data:
@@ -144,7 +144,7 @@ def _select_detail_skill_texts(
     passive_str = passive_text if isinstance(passive_text, str) else ""
     if not passive_str:
         if card_is_eza:
-            p_rows = (
+            p_rows: Any = (
                 (
                     data.get("passive_skills_rows_eza_pre")
                     if (card_is_eza and not card_is_seza and has_seza_data)
@@ -156,7 +156,11 @@ def _select_detail_skill_texts(
         else:
             p_rows = data.get("passive_skills_rows") or []
         p_parts = (
-            [str(r.get("name", "")) for r in p_rows if isinstance(r, dict) and r.get("name")]
+            [
+                str(cast("dict[str, Any]", r).get("name", ""))
+                for r in cast("list[Any]", p_rows)
+                if isinstance(r, dict) and cast("dict[str, Any]", r).get("name")
+            ]
             if isinstance(p_rows, list)
             else []
         )
@@ -164,7 +168,11 @@ def _select_detail_skill_texts(
             data.get("passive_skill_name"), ""
         )
 
-    special_list = special_descs if isinstance(special_descs, (list, tuple)) else []
+    special_list: list[Any] | tuple[Any, ...] = (
+        cast("list[Any] | tuple[Any, ...]", special_descs)
+        if isinstance(special_descs, (list, tuple))
+        else []
+    )
     special_text = " | ".join(str(s) for s in special_list if s)
     return leader_str, passive_str, special_text
 
@@ -180,7 +188,7 @@ def _load_default_cached_detail(tid: int) -> dict[str, Any] | None:
             ):
                 loaded = json.load(fh)
                 if isinstance(loaded, dict):
-                    return loaded
+                    return cast("dict[str, Any]", loaded)
     return None
 
 
@@ -205,13 +213,18 @@ def _parse_transformations(
     transformations: list[CardForm] = []
     trans_data = data.get("transformation_data")
     if isinstance(trans_data, list) and trans_data:
-        for idx, trans in enumerate(trans_data, start=1):
-            if not isinstance(trans, dict):
+        for idx, raw_trans in enumerate(cast("list[Any]", trans_data), start=1):
+            if not isinstance(raw_trans, dict):
                 continue
+            trans = cast("dict[str, Any]", raw_trans)
             fid = safe_int(trans.get("id"), 0)
             fname = str(trans.get("name") or f"Transform_{idx}")
-            raw_t_descs = trans.get("special_descriptions") or []
-            t_sa_list = raw_t_descs if isinstance(raw_t_descs, (list, tuple)) else []
+            raw_t_descs: Any = trans.get("special_descriptions") or []
+            t_sa_list: list[Any] | tuple[Any, ...] = (
+                cast("list[Any] | tuple[Any, ...]", raw_t_descs)
+                if isinstance(raw_t_descs, (list, tuple))
+                else []
+            )
             t_sa_text = " | ".join(str(s) for s in t_sa_list if s)
             t_sa_parsed = parse_sa_tags_data(t_sa_text)
             t_sa_tags = sa_tags_from_parsed(t_sa_parsed)
@@ -246,9 +259,9 @@ def _parse_transformations(
     if not (data.get("transformation_names") or data.get("transformation_ids")):
         return transformations
 
-    t_names = data.get("transformation_names") or []
-    t_ids = data.get("transformation_ids") or []
-    t_elems = data.get("transformation_elements") or []
+    t_names: list[Any] = list(data.get("transformation_names") or [])
+    t_ids: list[Any] = list(data.get("transformation_ids") or [])
+    t_elems: list[Any] = list(data.get("transformation_elements") or [])
     count = max(len(t_names), len(t_ids))
     loader = cached_detail_loader or _load_default_cached_detail
 
@@ -276,11 +289,14 @@ def _parse_transformations(
                     t_pass = str(tdetail.get("eza_passive_skill_description") or "")
             else:
                 t_pass = str(tdetail.get("passive_skill_description") or "")
-            sa_list = (
-                tdetail.get("special_descriptions_eza")
-                if card_is_eza
-                else tdetail.get("special_descriptions")
-            ) or []
+            sa_list: list[Any] = list(
+                (
+                    tdetail.get("special_descriptions_eza")
+                    if card_is_eza
+                    else tdetail.get("special_descriptions")
+                )
+                or []
+            )
             t_sa_text = " | ".join(str(s) for s in sa_list if s)
             t_links = _extract_links(tdetail)
             t_link_ids = _safe_int_list(tdetail.get("link_ids") or [])
@@ -343,8 +359,12 @@ def parse_card_from_dokkandb(
     leader, passive_text, special_text = _select_detail_skill_texts(
         data, card_is_eza, card_is_seza, has_eza_data, has_seza_data
     )
-    raw_cats = data.get("category_names") or []
-    categories = [str(c) for c in raw_cats] if isinstance(raw_cats, (list, tuple)) else []
+    raw_cats: Any = data.get("category_names") or []
+    categories = (
+        [str(c) for c in cast("list[Any] | tuple[Any, ...]", raw_cats)]
+        if isinstance(raw_cats, (list, tuple))
+        else []
+    )
     category_ids = _safe_int_list(data.get("category_ids") or [])
     links = _extract_links(data)
     parsed_link_ids = _safe_int_list(data.get("link_ids") or [])
@@ -466,13 +486,15 @@ def parse_category_leader(item: dict[str, Any], category_id: int) -> dict[str, A
     is_main = False
     is_extra = False
 
-    leader_skills = item.get("leader_skills", []) or []
-    for ls in leader_skills:
-        if not isinstance(ls, dict):
+    leader_skills: list[Any] = list(item.get("leader_skills", []) or [])
+    for raw_ls in leader_skills:
+        if not isinstance(raw_ls, dict):
             continue
-        sub_targets = ls.get("sub_target_types", []) or []
+        ls = cast("dict[str, Any]", raw_ls)
+        sub_targets: list[Any] = list(ls.get("sub_target_types", []) or [])
         cat_match = any(
-            isinstance(st, dict) and int(st.get("target_value", -1)) == int(category_id)
+            isinstance(st, dict)
+            and int(cast("dict[str, Any]", st).get("target_value", -1)) == int(category_id)
             for st in sub_targets
         )
         if not cat_match:
@@ -489,12 +511,12 @@ def parse_category_leader(item: dict[str, Any], category_id: int) -> dict[str, A
             except (json.JSONDecodeError, TypeError, ValueError):
                 parsed = []
         elif isinstance(eff_vals_raw, list):
-            parsed = eff_vals_raw
+            parsed = cast("list[Any]", eff_vals_raw)
 
         parsed_vals: Any = parsed
         if not isinstance(parsed_vals, list) or not parsed_vals:
             continue
-        parsed = parsed_vals
+        parsed = cast("list[Any]", parsed_vals)
 
         try:
             if eff_type == 82:
@@ -543,7 +565,7 @@ def build_category_leaders_map(
     result: dict[int, dict[str, Any]] = {}
     for item in raw_leaders:
         if isinstance(item, dict) and "id" in item:
-            parsed = parse_category_leader(item, category_id)
+            parsed = parse_category_leader(cast("dict[str, Any]", item), category_id)
             cid = parsed["card_id"]
             if cid > 0:
                 result[cid] = parsed

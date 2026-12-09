@@ -179,6 +179,29 @@ def test_ui_layer_does_not_import_integrations() -> None:
         assert not forbidden, f"{py_file.name} imports integrations modules: {forbidden}"
 
 
+def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
+    """Verify ui/ never imports low-level AI parsers and ai/formatters.py does not exist."""
+    assert not (SRC_DIR / "ai" / "formatters.py").exists(), (
+        "ai/formatters.py must not exist; presentation formatting belongs in ui/"
+    )
+    forbidden_prefixes = (
+        "dokkan_eza_link_farmer.ai.passive_parser",
+        "dokkan_eza_link_farmer.ai.passive_text_rules",
+        "dokkan_eza_link_farmer.ai.skill_parser",
+        "dokkan_eza_link_farmer.ai.skill_tag_parser",
+    )
+    ui_dir = SRC_DIR / "ui"
+    for py_file in ui_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        forbidden = [
+            mod
+            for mod in imported
+            if any(mod == prefix or mod.startswith(f"{prefix}.") for prefix in forbidden_prefixes)
+        ]
+        rel = py_file.relative_to(SRC_DIR)
+        assert not forbidden, f"{rel} imports forbidden AI parser modules: {forbidden}"
+
+
 def test_pure_ai_does_not_import_i18n() -> None:
     """Verify ai/ never imports dokkan_eza_link_farmer.core.i18n."""
     ai_dir = SRC_DIR / "ai"
@@ -268,20 +291,15 @@ _LEGACY_LOC_CEILINGS: dict[str, int] = {}
 
 
 def test_no_unbounded_god_modules() -> None:
-    """Enforce a 1000-LOC cap on src/dokkan_eza_link_farmer modules with legacy ceilings."""
+    """Enforce a hard 1000-LOC cap on all src/dokkan_eza_link_farmer modules."""
     py_files = sorted(SRC_DIR.rglob("*.py"))
     assert py_files, "No python files found in src/dokkan_eza_link_farmer"
 
-    seen_rel_paths: set[str] = set()
     violations: list[str] = []
     for py_file in py_files:
         rel = py_file.relative_to(SRC_DIR).as_posix()
-        seen_rel_paths.add(rel)
         loc = len(py_file.read_text(encoding="utf-8").splitlines())
-        ceiling = _LEGACY_LOC_CEILINGS.get(rel, _DEFAULT_MAX_LOC)
-        if loc > ceiling:
-            violations.append(f"{rel}: {loc} LOC > ceiling {ceiling}")
+        if loc > _DEFAULT_MAX_LOC:
+            violations.append(f"{rel}: {loc} LOC > ceiling {_DEFAULT_MAX_LOC}")
 
     assert not violations, "Unbounded god-module LOC violations:\n" + "\n".join(violations)
-    stale_entries = sorted(set(_LEGACY_LOC_CEILINGS) - seen_rel_paths)
-    assert not stale_entries, f"Stale entries in _LEGACY_LOC_CEILINGS: {stale_entries}"

@@ -114,13 +114,13 @@ class _PassiveScanState:
     dr_base_for_tags: int = 0
     permanent_dr: int = 0
     pre_hit_dr: int = 0
-    dr_turn_limits: list[int] = field(default_factory=list)
+    dr_turn_limits: list[int] = field(default_factory=list[int])
     has_guard: bool = False
     has_non_enemy_guard: bool = False
     is_guard_permanent: bool = False
     is_guard_unconditional: bool = False
     pre_hit_guard: bool = False
-    guard_turn_limits: list[int] = field(default_factory=list)
+    guard_turn_limits: list[int] = field(default_factory=list[int])
     has_domain_guard: bool = False
     has_non_domain_perm_guard: bool = False
     has_orb_conditional_defense: bool = False
@@ -148,8 +148,8 @@ class _PassiveScanState:
     slot_3_dr: int = 0
     slot_3_dodge: int = 0
     has_enemy_conditional_defense: bool = False
-    enemy_conditional_categories: list[str] = field(default_factory=list)
-    enemy_conditional_classes: list[str] = field(default_factory=list)
+    enemy_conditional_categories: list[str] = field(default_factory=list[str])
+    enemy_conditional_classes: list[str] = field(default_factory=list[str])
     enemy_conditional_dr: int = 0
     enemy_conditional_guard: bool = False
     enemy_conditional_dodge: int = 0
@@ -158,7 +158,7 @@ class _PassiveScanState:
     max_dodge: int = 0
     repeatable_max_dodge: int = 0
     once_only_dodge: int = 0
-    dodge_turn_limits: list[int] = field(default_factory=list)
+    dodge_turn_limits: list[int] = field(default_factory=list[int])
 
 
 def _extract_header_context(header: str) -> _HeaderContext:

@@ -97,6 +97,11 @@ def fake_dokkandb(session_fake_dokkandb: FakeDokkanDBClient) -> FakeDokkanDBClie
 def isolate_dokkan_farmer_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Isolates all pytest runs from the user's real ~/.dokkan-farmer directory."""
     monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path / "dokkan_farmer_home"))
+    dokkandb_mod = sys.modules.get("dokkan_eza_link_farmer.integrations.dokkandb_client")
+    if dokkandb_mod is not None:
+        client_cls = getattr(dokkandb_mod, "DokkanDBClient", None)
+        if client_cls is not None and hasattr(client_cls, "reset_rate_limit_state"):
+            client_cls.reset_rate_limit_state()
 
 
 @pytest.fixture(autouse=True)

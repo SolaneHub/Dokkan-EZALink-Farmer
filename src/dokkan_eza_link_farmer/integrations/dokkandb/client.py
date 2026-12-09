@@ -107,10 +107,17 @@ class DokkanDBClient:
         """Applies light cooperative pacing between live card API requests to avoid HTTP 429."""
         with cls._rate_limit_lock:
             now = time.monotonic()
-            wait_s = cls._card_request_min_interval - (now - cls._last_card_request_at)
-            if wait_s > 0:
-                time.sleep(wait_s)
+            elapsed = now - cls._last_card_request_at
+            if 0.0 <= elapsed < cls._card_request_min_interval:
+                time.sleep(cls._card_request_min_interval - elapsed)
             cls._last_card_request_at = time.monotonic()
+
+    @classmethod
+    def reset_rate_limit_state(cls) -> None:
+        """Resets process-wide cooperative rate-limit and pacing timestamps."""
+        with cls._rate_limit_lock:
+            cls._rate_limit_until = 0.0
+            cls._last_card_request_at = 0.0
 
     @classmethod
     def set_rate_limit_cooldown(cls, seconds: float) -> None:

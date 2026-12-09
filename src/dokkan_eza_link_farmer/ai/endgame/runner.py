@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import get_boss_stage
 from dokkan_eza_link_farmer.ai.endgame import navigation as _nav
@@ -88,10 +88,10 @@ class EndgameResult:
 
     success: bool
     attempts: int
-    winning_team: list[DokkanCard] = field(default_factory=list)
+    winning_team: list[DokkanCard] = field(default_factory=list[DokkanCard])
     stage: BossStage | None = None
-    decisions: list[PostDefeatDecision] = field(default_factory=list)
-    failure_reports: list[FailureReport] = field(default_factory=list)
+    decisions: list[PostDefeatDecision] = field(default_factory=list[PostDefeatDecision])
+    failure_reports: list[FailureReport] = field(default_factory=list[FailureReport])
     message: str = ""
     cleared_batches: int = 0
     total_batches: int = 0
@@ -310,7 +310,10 @@ class EndgameRunner:
 
                 needs_enrichment = any(
                     isinstance(it, dict)
-                    and (it.get("leader_spec") is None or it.get("category_ids") is None)
+                    and (
+                        cast("dict[str, Any]", it).get("leader_spec") is None
+                        or cast("dict[str, Any]", it).get("category_ids") is None
+                    )
                     for it in items
                 )
                 if needs_enrichment:
@@ -329,7 +332,7 @@ class EndgameRunner:
                     for it in items:
                         if not isinstance(it, dict):
                             continue
-                        loaded_cards.append(DokkanCard.from_dict(it))
+                        loaded_cards.append(DokkanCard.from_dict(cast("dict[str, Any]", it)))
 
                 self.log(
                     f"[Step A] Loaded {len(loaded_cards)} cards from user box: {resolved_path}"

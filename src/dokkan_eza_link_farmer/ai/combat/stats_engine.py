@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import re
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
@@ -100,7 +100,7 @@ def _to_float(val: Any, default: float = 0.0) -> float:
 
 def _is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
     """Return True if row is unconditional or an Entrance-turn (causality_type=34) buff."""
-    causality_rows = row.get("causality_rows") or []
+    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
     for c in causality_rows:
@@ -114,7 +114,7 @@ def _is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
     """Return True if a Phase 2 row is unconditional, SA-triggered, or <=18 Ki on attack."""
     if _to_int(row.get("probability"), 100) < 100:
         return False
-    causality_rows = row.get("causality_rows") or []
+    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
     timing = _to_int(row.get("exec_timing_type"), -1)
@@ -144,7 +144,7 @@ def _is_slot23_position_row(row: dict[str, Any]) -> bool:
     """Return True if a timing=11 row targets Slot 2 or Slot 3 (causality_type=19, cau_val1 in {1, 2})."""
     if _to_int(row.get("probability"), 100) < 100:
         return False
-    causality_rows = row.get("causality_rows") or []
+    causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return False
     if not all(_to_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
@@ -160,11 +160,11 @@ _SA_DEF_EXPLICIT_RE = re.compile(
 
 def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
     """Extracts the single-SA DEF raise percentage from card SA descriptions (EZA > Base)."""
-    descs = card.get("special_descriptions_eza") or card.get("special_descriptions") or []
+    descs: Any = card.get("special_descriptions_eza") or card.get("special_descriptions") or []
     if not isinstance(descs, list):
         return 0.0
     best = 0.0
-    for raw in descs:
+    for raw in cast("list[Any]", descs):
         text = " ".join(str(raw or "").split()).lower()
         if "def" not in text or "raises" not in text:
             continue
@@ -230,7 +230,8 @@ def _compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
     for table_key in ("def_table_eza", "def_table_max"):
         tbl = stats.get(table_key)
         if isinstance(tbl, dict):
-            val_55 = _to_int(tbl.get("55") if "55" in tbl else tbl.get(55), 0)
+            tbl_dict = cast("dict[Any, Any]", tbl)
+            val_55 = _to_int(tbl_dict.get("55") if "55" in tbl_dict else tbl_dict.get(55), 0)
             if val_55 > 0:
                 return val_55
     eza_def = _to_int(stats.get("def_max_eza"))
@@ -255,9 +256,10 @@ def sum_link_def_and_survival(
         link_data = link_map.get(lid)
         if not link_data:
             continue
-        for eff in link_data.get("efficacies_10") or []:
-            if not isinstance(eff, dict):
+        for raw_eff in cast("list[Any]", link_data.get("efficacies_10") or []):
+            if not isinstance(raw_eff, dict):
                 continue
+            eff = cast("dict[str, Any]", raw_eff)
             link_def_pct += _extract_def_pct(eff)
             link_dr_pct += _extract_dr_pct(eff)
             link_dodge_pct += _extract_dodge_pct(eff)
@@ -397,7 +399,9 @@ def compute_defense_profile(
         link_map = {}
     link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(link_map, link_ids)
 
-    variants = passive_data.get("variants") or []
+    variants: list[dict[str, Any]] = cast(
+        "list[dict[str, Any]]", passive_data.get("variants") or []
+    )
     active_variant = _select_active_variant(variants) if variants else {}
     rows: list[dict[str, Any]] = active_variant.get("rows", []) if active_variant else []
     if not rows:
@@ -573,9 +577,11 @@ def compute_card_mechanics(
             _MECHANICS_MEM_CACHE[mkey] = None
         return None
 
-    raw_tids = card.get("transformation_ids") or []
+    raw_tids: Any = card.get("transformation_ids") or []
     tids = tuple(
-        t for x in (raw_tids if isinstance(raw_tids, list) else []) if (t := _to_int(x, 0)) > 0
+        t
+        for x in (cast("list[Any]", raw_tids) if isinstance(raw_tids, list) else [])
+        if (t := _to_int(x, 0)) > 0
     )
     mech = StructuredCardMechanics(
         active=parse_active_skill_structured(card),
@@ -656,9 +662,9 @@ def hydrate_defense_profiles(
             if card and (stats or cid >= 4_000_000) and passive:
                 hydrated += 1
             if include_transformations and isinstance(card, dict):
-                raw_tids = card.get("transformation_ids") or []
+                raw_tids: Any = card.get("transformation_ids") or []
                 if isinstance(raw_tids, list):
-                    for raw_tid in raw_tids:
+                    for raw_tid in cast("list[Any]", raw_tids):
                         tid = _to_int(raw_tid, 0)
                         if tid > 0 and tid not in seen:
                             queue.append(tid)

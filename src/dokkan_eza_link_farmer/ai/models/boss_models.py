@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from dokkan_eza_link_farmer.ai.models.boss_heuristics import (
     DIFFICULTY_CODES,
@@ -27,6 +27,15 @@ from dokkan_eza_link_farmer.ai.parsers._coerce import (
 from dokkan_eza_link_farmer.ai.parsers._coerce import (
     safe_str as _safe_str,
 )
+
+
+def _dict_list(val: object) -> list[dict[str, Any]]:
+    if not isinstance(val, list):
+        return []
+    return [
+        cast("dict[str, Any]", item) for item in cast("list[object]", val) if isinstance(item, dict)
+    ]
+
 
 TYPE_NAMES: dict[int, str] = {0: "AGL", 1: "TEQ", 2: "INT", 3: "STR", 4: "PHY"}
 
@@ -72,6 +81,7 @@ class BossActionEntry:
             return data
         if not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         return cls(
             action_type=_safe_int(data.get("action_type"), 1),
             action_name=_safe_str(data.get("action_name"), "Normal"),
@@ -117,6 +127,7 @@ class BossSuperAttack:
             return data
         if not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         return cls(
             name=_safe_str(data.get("name"), "Super Attack"),
             description=_safe_str(data.get("description"), ""),
@@ -146,13 +157,13 @@ class BossEnemy:
     subname: str = ""
     element: int = 0
     type_name: str = ""
-    mechanics: list[BossMechanic] = field(default_factory=list)
+    mechanics: list[BossMechanic] = field(default_factory=list[BossMechanic])
     hp: int = 0
     atk: int = 0
     def_stat: int = 0
     actions_per_turn: int = 0
-    categories: list[str] = field(default_factory=list)
-    category_ids: list[int] = field(default_factory=list)
+    categories: list[str] = field(default_factory=list[str])
+    category_ids: list[int] = field(default_factory=list[int])
     card_class: str = ""
     ai_type: int = 0
     damage_reduction_pct: int = 0
@@ -163,8 +174,8 @@ class BossEnemy:
     base_sa_damage: int = 0
     peak_atk: int = 0
     peak_sa_damage: int = 0
-    action_summary: list[BossActionEntry] = field(default_factory=list)
-    super_attacks: list[BossSuperAttack] = field(default_factory=list)
+    action_summary: list[BossActionEntry] = field(default_factory=list[BossActionEntry])
+    super_attacks: list[BossSuperAttack] = field(default_factory=list[BossSuperAttack])
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -214,6 +225,7 @@ class BossEnemy:
             return data
         if not data or not isinstance(data, dict):
             return cls(card_id=0, name="Unknown Boss")
+        data = cast("dict[str, Any]", data)
         mechs = [
             BossMechanic(
                 id=_safe_int(m.get("id"), 0),
@@ -233,8 +245,7 @@ class BossEnemy:
                 probability=_safe_int(m.get("probability"), 100),
                 turn=_safe_int(m.get("turn"), 0),
             )
-            for m in (data.get("mechanics") or [])
-            if isinstance(m, dict)
+            for m in _dict_list(data.get("mechanics"))
         ]
         raw_def = data.get("def_stat")
         if raw_def is None:
@@ -271,13 +282,17 @@ class BossEnemy:
             peak_atk=_safe_int(data.get("peak_atk"), 0),
             peak_sa_damage=_safe_int(data.get("peak_sa_damage"), 0),
             action_summary=[
-                BossActionEntry.from_dict(a)
-                for a in (data.get("action_summary") or [])
+                a
+                if isinstance(a, BossActionEntry)
+                else BossActionEntry.from_dict(cast("dict[str, Any]", a))
+                for a in cast("list[Any]", data.get("action_summary") or [])
                 if isinstance(a, (dict, BossActionEntry))
             ],
             super_attacks=[
-                BossSuperAttack.from_dict(sa)
-                for sa in (data.get("super_attacks") or [])
+                sa
+                if isinstance(sa, BossSuperAttack)
+                else BossSuperAttack.from_dict(cast("dict[str, Any]", sa))
+                for sa in cast("list[Any]", data.get("super_attacks") or [])
                 if isinstance(sa, (dict, BossSuperAttack))
             ],
         )
@@ -292,7 +307,7 @@ class BossPhase:
     battle_index: int = 1
     round_index: int = 1
     is_new_battle: bool = True
-    bosses: list[BossEnemy] = field(default_factory=list)
+    bosses: list[BossEnemy] = field(default_factory=list[BossEnemy])
     element: int = 0
     element_name: str = ""
     cancels_dodge: bool = False
@@ -317,7 +332,7 @@ class BossPhase:
     sa_max_per_turn: int = 0
     sa_chance_pct: float = 0.0
     sa_cooldown: int = 0
-    special_skills: list[str] = field(default_factory=list)
+    special_skills: list[str] = field(default_factory=list[str])
 
     @property
     def enemy_count(self) -> int:
@@ -550,9 +565,10 @@ class BossPhase:
             return data
         if not data or not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         bosses = [
-            BossEnemy.from_dict(b)
-            for b in (data.get("bosses") or [])
+            b if isinstance(b, BossEnemy) else BossEnemy.from_dict(cast("dict[str, Any]", b))
+            for b in cast("list[Any]", data.get("bosses") or [])
             if isinstance(b, (dict, BossEnemy))
         ]
         idx_val = data.get("phase_index")
@@ -609,7 +625,7 @@ class BossStage:
     stage_name: str
     event_name: str
     difficulty: int = 1
-    phases: list[BossPhase] = field(default_factory=list)
+    phases: list[BossPhase] = field(default_factory=list[BossPhase])
     total_battles: int = 1
     max_item_slots: int | None = None
     allow_support_memory: bool = True
@@ -642,6 +658,7 @@ class BossStage:
             return data
         if not data or not isinstance(data, dict):
             return cls(stage_id=0, event_id=0, stage_name="", event_name="")
+        data = cast("dict[str, Any]", data)
         raw_max_items = data.get("max_item_slots")
         max_item_slots = _safe_int(raw_max_items, 0) if raw_max_items is not None else None
         allow_support_memory = bool(data.get("allow_support_memory", True))
@@ -655,15 +672,15 @@ class BossStage:
             max_item_slots=max_item_slots,
             allow_support_memory=allow_support_memory,
             phases=[
-                BossPhase.from_dict(p)
-                for p in (data.get("phases") or [])
+                p if isinstance(p, BossPhase) else BossPhase.from_dict(cast("dict[str, Any]", p))
+                for p in cast("list[Any]", data.get("phases") or [])
                 if isinstance(p, (dict, BossPhase))
             ],
         )
 
     @classmethod
     def from_dokkandb(cls, stage_data: dict[str, Any]) -> BossStage:
-        phases = [BossPhase.from_dict(p) for p in stage_data.get("phases") or []]
+        phases = [BossPhase.from_dict(p) for p in cast("list[Any]", stage_data.get("phases") or [])]
         total_battles = _safe_int(stage_data.get("total_battles"), 0)
         if not total_battles and phases:
             total_battles = max((p.battle_index for p in phases), default=1)
@@ -705,7 +722,7 @@ class ChallengeStageInfo:
     event_name: str
     stage_name: str
     difficulty: int = 1
-    phases: list[BossPhase] = field(default_factory=list)
+    phases: list[BossPhase] = field(default_factory=list[BossPhase])
 
     @property
     def difficulty_name(self) -> str:

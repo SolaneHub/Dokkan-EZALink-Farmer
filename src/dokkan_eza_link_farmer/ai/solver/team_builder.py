@@ -4,7 +4,7 @@ import copy
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_eza_link_farmer.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_eza_link_farmer.ai.combat.rotations import (
@@ -14,6 +14,8 @@ from dokkan_eza_link_farmer.ai.combat.rotations import (
 from dokkan_eza_link_farmer.ai.combat.synergy import rate_leader_for_batch, rate_sub_unit
 from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import calculate_team_conditional_defense
+from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
 from dokkan_eza_link_farmer.ai.solver.engine import (
     CandidateEvaluation,
     DokkanConstraintSolver,
@@ -49,6 +51,19 @@ class TeamBuilder:
     # =========================================================================
     # TEAM RECOMMENDATION & STRATEGY
     # =========================================================================
+
+    @staticmethod
+    def get_team_conditional_defense(
+        card: DokkanCard, team_cards: list[DokkanCard]
+    ) -> dict[str, Any]:
+        """Returns team-conditional defensive bonuses for a card within the given roster."""
+        return calculate_team_conditional_defense(card, team_cards)
+
+    @staticmethod
+    def is_before_receiving_dr(card: DokkanCard) -> bool:
+        """Returns True if the card's passive has 'before receiving an attack' DR phrasing."""
+        p_low = (getattr(card, "passive_skill", "") or "").lower()
+        return any(pat in p_low for pat in BEFORE_RECEIVING_PATTERNS)
 
     def build_team_plan(
         self,
@@ -322,9 +337,12 @@ class TeamBuilder:
 
         def _stub_cats(raw: dict[str, Any]) -> set[int]:
             cats: set[int] = set()
-            for c in raw.get("category_ids") or raw.get("categories") or []:
-                if isinstance(c, dict) and c.get("id") is not None:
-                    cats.add(int(c["id"]))
+            raw_cats: list[Any] = raw.get("category_ids") or raw.get("categories") or []
+            for c in raw_cats:
+                if isinstance(c, dict):
+                    c_dict = cast("dict[str, Any]", c)
+                    if c_dict.get("id") is not None:
+                        cats.add(int(c_dict["id"]))
                 elif isinstance(c, (int, str)) and str(c).isdigit():
                     cats.add(int(c))
             return cats
@@ -430,11 +448,11 @@ class TeamBuilder:
                 f"Wait for rate-limit/WAF cooldown or restore your local card cache."
             )
 
-        all_link_ids = sorted(
+        all_link_ids: list[int] = sorted(
             {
                 int(lid)
                 for c in cards
-                for lid in (getattr(c, "link_ids", None) or [])
+                for lid in cast("list[Any]", getattr(c, "link_ids", None) or [])
                 if int(lid) > 0
             }
         )
@@ -474,20 +492,21 @@ class TeamBuilder:
         if not isinstance(data.get("cards"), list):
             raise TypeError(f"Corrupted box file {box_path}: 'cards' must be a list.")
 
-        card_dicts = data.get("cards", [])
+        card_dicts: list[Any] = data.get("cards", [])
         syncer = DokkanSyncer()
 
         cards: list[DokkanCard] = []
         for c in card_dicts:
             if not isinstance(c, dict):
                 continue
+            c_dict = cast("dict[str, Any]", c)
             try:
-                cards.append(DokkanCard.from_dict(c))
+                cards.append(DokkanCard.from_dict(c_dict))
             except (ValueError, TypeError, KeyError, AttributeError):
                 try:
-                    cards.append(syncer.build_dokkan_card(c))
+                    cards.append(syncer.build_dokkan_card(c_dict))
                 except (ValueError, TypeError, KeyError, AttributeError) as inner_e:
-                    logger.debug(f"Failed parsing card {c.get('id')}: {inner_e}")
+                    logger.debug(f"Failed parsing card {c_dict.get('id')}: {inner_e}")
 
         if not cards:
             raise ValueError(

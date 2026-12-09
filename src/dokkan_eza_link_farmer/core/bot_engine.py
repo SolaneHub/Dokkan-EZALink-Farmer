@@ -591,6 +591,14 @@ class BotEngine:
         else:
             self.emit_log(t("tasks.no_task_running"))
 
+    def wait_for_task(self, timeout: float = 5.0) -> bool:
+        """Waits for the background task thread to finish, returning True if stopped."""
+        thread = self._task_thread
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        return not thread.is_alive()
+
     def pause_task(self) -> None:
         """Pauses active automation task."""
         if self.current_task and self.current_task.is_running:

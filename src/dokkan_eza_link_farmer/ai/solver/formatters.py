@@ -445,7 +445,7 @@ def generate_deterministic_tactical_guide(
         sections.append(hdr + "\n" + "\n".join(rows))
 
     if boss_stage:
-        cond_rows = []
+        cond_rows: list[str] = []
         for u in dedup_units:
             if getattr(u, "has_enemy_conditional_defense", False):
                 ok, failing = u.check_enemy_conditions_match_all_phases(boss_stage)
@@ -495,7 +495,7 @@ def generate_deterministic_tactical_guide(
             if is_it
             else "### 🛑 Critical Pre-Attack Defense Alert (0% DR Post-Attack)"
         )
-        rows = []
+        rows: list[str] = []
         for u in pre_atk:
             ki_req = getattr(u, "pre_attack_dr_ki_req", None)
             ki_txt = (f" con {ki_req}+ Ki" if is_it else f" with {ki_req}+ Ki") if ki_req else ""
@@ -538,6 +538,7 @@ def generate_deterministic_tactical_guide(
                 else f"- 🔁 **Multi-Battle ({tb} Battles)**: permanent ATK/DEF stacks reset to 0 at the start of each battle."
             )
 
+        cond_rows: list[str] = []
         for u in dedup_units:
             g_l, d_l = getattr(u, "guard_turns_limit", None), getattr(u, "dr_turns_limit", None)
             g_exp = bool(g_l and 0 < int(g_l) <= 7 and not getattr(u, "is_guard_permanent", False))
@@ -553,6 +554,7 @@ def generate_deterministic_tactical_guide(
                 )
 
         floater_ids = {getattr(fl, "id", id(fl)) for fl in floaters}
+        cond_rows: list[str] = []
         for u in dedup_units:
             is_fl = getattr(u, "id", id(u)) in floater_ids
             if not is_fl and (

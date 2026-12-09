@@ -601,13 +601,13 @@ def evaluate_leader_spec_coverage(
 
     if shared_main:
         has_extra = bool(my_cats & extra_cats)
-        cat_base_map = getattr(spec, "category_base_boosts", None) or {}
+        cat_base_map: dict[int, float] = dict(getattr(spec, "category_base_boosts", None) or {})
         extra_main_allow = set(getattr(spec, "extra_eligible_main_category_ids", None) or [])
 
         if cat_base_map or extra_main_allow:
             best_total, best_base, best_extra = 0.0, float(spec.base_boost_pct), 0.0
             for cid in shared_main:
-                c_base = float(cat_base_map.get(cid, spec.base_boost_pct))
+                c_base = float(cat_base_map.get(cid, spec.base_boost_pct) or spec.base_boost_pct)
                 can_extra = (not extra_main_allow) or (cid in extra_main_allow)
                 c_extra = (
                     float(spec.extra_boost_pct)

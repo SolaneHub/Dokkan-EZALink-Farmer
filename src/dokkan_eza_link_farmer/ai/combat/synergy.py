@@ -86,8 +86,10 @@ def calculate_link_synergy(
         score += 2.5
 
     # Exact Link Lv.10 defensive bonus when both cards expose numeric link_ids
-    ids_a = {int(x) for x in (getattr(card_a, "link_ids", None) or []) if int(x) > 0}
-    ids_b = {int(x) for x in (getattr(card_b, "link_ids", None) or []) if int(x) > 0}
+    raw_ids_a: list[int] = getattr(card_a, "link_ids", None) or []
+    raw_ids_b: list[int] = getattr(card_b, "link_ids", None) or []
+    ids_a = {int(x) for x in raw_ids_a if int(x) > 0}
+    ids_b = {int(x) for x in raw_ids_b if int(x) > 0}
     shared_ids = sorted(ids_a.intersection(ids_b))
     if shared_ids:
         try:

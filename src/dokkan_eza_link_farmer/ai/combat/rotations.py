@@ -50,7 +50,7 @@ def evaluate_rotation_pair(
     b_s1_viable = is_slot1_viable(card_b, boss_stage)
 
     if not a_s1_viable and not b_s1_viable:
-        phases = getattr(boss_stage, "phases", None) or []
+        phases: list[Any] = getattr(boss_stage, "phases", None) or []
         p1_cancels_dodge = bool(phases and getattr(phases[0], "cancels_dodge", False))
 
         def _s1_fallback_adj(c: DokkanCard, other: DokkanCard) -> float:
@@ -412,7 +412,7 @@ def select_best_friend_leader(
             friend.is_friend_leader = True
             return friend
 
-    leader_main_cats = set()
+    leader_main_cats: set[int] = set()
     if leader.leader_spec and leader.leader_spec.main_category_ids:
         leader_main_cats = set(leader.leader_spec.main_category_ids)
 
@@ -420,7 +420,7 @@ def select_best_friend_leader(
     best_score = -1000.0
 
     for cand in candidate_pool:
-        cand_main_cats = set()
+        cand_main_cats: set[int] = set()
         if cand.leader_spec and cand.leader_spec.main_category_ids:
             cand_main_cats = set(cand.leader_spec.main_category_ids)
 

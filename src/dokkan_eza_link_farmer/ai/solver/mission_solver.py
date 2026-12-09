@@ -18,16 +18,18 @@ class ChallengeMission:
     id: int
     name: str
     description: str
-    categories: list[tuple[int, str]] = field(default_factory=list)  # [(count, category_name)]
+    categories: list[tuple[int, str]] = field(
+        default_factory=list[tuple[int, str]]
+    )  # [(count, category_name)]
     rainbow_types: bool = False  # Requires all 5 types: AGL, TEQ, INT, STR, PHY
     requires_all_super: bool = False  # Requires all 5 Super types
     requires_all_extreme: bool = False  # Requires all 5 Extreme types
-    specific_types: list[str] = field(default_factory=list)  # Specific types required
+    specific_types: list[str] = field(default_factory=list[str])  # Specific types required
     max_turns: int | None = None
     no_items: bool = False
     is_completed: bool = False
     stage_num: int | None = None
-    applicable_stages: list[int] = field(default_factory=list)
+    applicable_stages: list[int] = field(default_factory=list[int])
 
     @property
     def is_restricted(self) -> bool:
@@ -57,7 +59,7 @@ class ChallengeMission:
     @property
     def display_title(self) -> str:
         """Returns a concise, descriptive label for interactive CLI selection menus."""
-        tags = []
+        tags: list[str] = []
         if self.requires_all_super:
             tags.append("5 Super Types")
         elif self.requires_all_extreme:
@@ -181,7 +183,7 @@ class MissionBatch:
     """A bundle of missions that can be simultaneously cleared in a single run."""
 
     missions: list[ChallengeMission]
-    required_categories: list[tuple[int, str]] = field(default_factory=list)
+    required_categories: list[tuple[int, str]] = field(default_factory=list[tuple[int, str]])
     requires_rainbow: bool = False
     requires_all_super: bool = False
     requires_all_extreme: bool = False

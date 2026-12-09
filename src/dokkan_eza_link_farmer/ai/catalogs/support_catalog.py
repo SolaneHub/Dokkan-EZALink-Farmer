@@ -239,7 +239,7 @@ def get_recommended_support_items(
         ),
     }
 
-    result = []
+    result: list[dict[str, Any]] = []
     for it in TIER_1_SUPPORT_ITEMS[:limit]:
         item_id = it.get("id")
         eff, timing = (en_desc.get(item_id) if isinstance(item_id, int) else None) or (

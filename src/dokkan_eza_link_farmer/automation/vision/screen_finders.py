@@ -78,20 +78,36 @@ def find_ok_button(
         cache_key = (id(template), template.shape)
         tmpl_s = _SMALL_OK_TEMPLATE_CACHE.get(cache_key)
         if tmpl_s is None:
-            tmpl_s = cv2.resize(
+            resized_t = cv2.resize(
                 template,
                 (template.shape[1] // 2, template.shape[0] // 2),
                 interpolation=cv2.INTER_LINEAR,
             )
+            tmpl_s = (
+                cv2.cvtColor(resized_t, cv2.COLOR_BGR2GRAY) if resized_t.ndim == 3 else resized_t
+            )
             _SMALL_OK_TEMPLATE_CACHE[cache_key] = tmpl_s
         if tmpl_s.shape[0] <= curr_h // 2 and tmpl_s.shape[1] <= curr_w // 2:
-            img_s = cv2.resize(
-                search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
-            )
-            res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
-            _, max_s, _, _ = cv2.minMaxLoc(res_s)
-            if max_s < threshold - 0.20:
-                return None
+            cached_half = vision.get_cached_half_frame(screen)
+            if cached_half is not None:
+                if curr_h < s_h:
+                    img_s = cached_half[y_offset // 2 : (y_offset + curr_h) // 2, :]
+                else:
+                    img_s = cached_half
+            else:
+                resized_img = cv2.resize(
+                    search_img, (curr_w // 2, curr_h // 2), interpolation=cv2.INTER_LINEAR
+                )
+                img_s = (
+                    cv2.cvtColor(resized_img, cv2.COLOR_BGR2GRAY)
+                    if resized_img.ndim == 3
+                    else resized_img
+                )
+            if img_s.shape[0] >= tmpl_s.shape[0] and img_s.shape[1] >= tmpl_s.shape[1]:
+                res_s = cv2.matchTemplate(img_s, tmpl_s, cv2.TM_CCOEFF_NORMED)
+                _, max_s, _, _ = cv2.minMaxLoc(res_s)
+                if max_s < threshold - 0.20:
+                    return None
 
     res = cv2.matchTemplate(search_img, template, cv2.TM_CCOEFF_NORMED)
     loc = np.where(res >= threshold)

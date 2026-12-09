@@ -46,7 +46,7 @@ def test_tier_step_hierarchy_and_commands() -> None:
     assert len(fast_steps) == 5
     assert len(pr_steps) == 8
     assert len(release_steps) == 10
-    assert len(soak_steps) == 3
+    assert len(soak_steps) == 4
 
     fast_names = [step.name for step in fast_steps]
     assert "Architectural & Version Gates" in fast_names
@@ -61,6 +61,7 @@ def test_tier_step_hierarchy_and_commands() -> None:
     soak_commands = [" ".join(step.command) for step in soak_steps]
     assert any("tools/fuzz_team_solver.py" in cmd for cmd in soak_commands)
     assert any("tools/fuzz_dokkandb_offline.py" in cmd for cmd in soak_commands)
+    assert any("tools/audit_dokkandb_mechanics.py" in cmd for cmd in soak_commands)
 
     for step in release_steps:
         assert "npx" not in step.command

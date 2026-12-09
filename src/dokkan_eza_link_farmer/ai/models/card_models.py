@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from dokkan_eza_link_farmer.ai.combat.defense_profile import (
     DefenseProfile,
@@ -107,12 +107,14 @@ class PassiveTags:
     slot_3_dr_percent: int = 0
     slot_3_dodge_percent: int = 0
     has_enemy_conditional_defense: bool = False
-    enemy_conditional_categories: list[str] = field(default_factory=list)
-    enemy_conditional_classes: list[str] = field(default_factory=list)
+    enemy_conditional_categories: list[str] = field(default_factory=list[str])
+    enemy_conditional_classes: list[str] = field(default_factory=list[str])
     enemy_conditional_dr: int = 0
     enemy_conditional_guard: bool = False
     enemy_conditional_dodge: int = 0
-    team_conditional_buffs: list[TeamConditionalBuff] = field(default_factory=list)
+    team_conditional_buffs: list[TeamConditionalBuff] = field(
+        default_factory=list[TeamConditionalBuff]
+    )
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {name: getattr(self, name) for name in self.__slots__}
@@ -127,14 +129,15 @@ class PassiveTags:
             return data
         if not data or not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         kwargs: dict[str, Any] = {}
         for name, fld in cls.__dataclass_fields__.items():
             if name in ("enemy_conditional_categories", "enemy_conditional_classes"):
-                kwargs[name] = list(data.get(name) or [])
+                kwargs[name] = list(cast("list[str]", data.get(name) or []))
             elif name == "team_conditional_buffs":
                 kwargs[name] = [
                     TeamConditionalBuff.from_dict(b)
-                    for b in (data.get("team_conditional_buffs") or [])
+                    for b in cast("list[Any]", data.get("team_conditional_buffs") or [])
                 ]
             elif isinstance(fld.default, bool):
                 kwargs[name] = _safe_bool(data.get(name), fld.default)
@@ -197,6 +200,7 @@ class SATags:
             return data
         if not data or not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         return cls(
             stacks_def=_safe_bool(data.get("stacks_def"), False),
             stacks_atk=_safe_bool(data.get("stacks_atk"), False),
@@ -210,17 +214,17 @@ class SATags:
 class LeaderSkillSpec:
     """Structured representation of Leader Skill for algorithmic O(1) set operations."""
 
-    main_category_ids: list[int] = field(default_factory=list)
-    extra_category_ids: list[int] = field(default_factory=list)
-    sub_elements_classes: list[int] = field(default_factory=list)
+    main_category_ids: list[int] = field(default_factory=list[int])
+    extra_category_ids: list[int] = field(default_factory=list[int])
+    sub_elements_classes: list[int] = field(default_factory=list[int])
     base_boost_pct: float = 170.0
     extra_boost_pct: float = 30.0
     sub_boost_pct: float = 0.0
     hp_stat_pct: float = 170.0
     atk_stat_pct: float = 170.0
     def_stat_pct: float = 170.0
-    category_base_boosts: dict[int, float] = field(default_factory=dict)
-    extra_eligible_main_category_ids: list[int] = field(default_factory=list)
+    category_base_boosts: dict[int, float] = field(default_factory=dict[int, float])
+    extra_eligible_main_category_ids: list[int] = field(default_factory=list[int])
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -250,15 +254,16 @@ class LeaderSkillSpec:
             return data
         if not data or not isinstance(data, dict):
             return cls()
-        raw_cat_boosts = data.get("category_base_boosts") or {}
+        data = cast("dict[str, Any]", data)
+        raw_cat_boosts: Any = data.get("category_base_boosts") or {}
         cat_boosts = (
-            {int(k): _safe_float(v, 0.0) for k, v in raw_cat_boosts.items()}
+            {int(k): _safe_float(v, 0.0) for k, v in cast("dict[Any, Any]", raw_cat_boosts).items()}
             if isinstance(raw_cat_boosts, dict)
             else {}
         )
-        raw_extra_main = data.get("extra_eligible_main_category_ids") or []
+        raw_extra_main: Any = data.get("extra_eligible_main_category_ids") or []
         extra_main = (
-            [_safe_int(x, 0) for x in raw_extra_main if _safe_int(x, 0) > 0]
+            [_safe_int(x, 0) for x in cast("list[Any]", raw_extra_main) if _safe_int(x, 0) > 0]
             if isinstance(raw_extra_main, list)
             else []
         )
@@ -285,8 +290,8 @@ class CardForm:
     form_index: int = 0
     form_name: str = ""
     element: int = 0
-    links: list[str] = field(default_factory=list)
-    link_ids: list[int] = field(default_factory=list)
+    links: list[str] = field(default_factory=list[str])
+    link_ids: list[int] = field(default_factory=list[int])
     passive_skill_text: str = ""
     super_attack_text: str = ""
     passive_tags: PassiveTags = field(default_factory=PassiveTags)
@@ -314,6 +319,7 @@ class CardForm:
             return data
         if not data or not isinstance(data, dict):
             return cls()
+        data = cast("dict[str, Any]", data)
         fid = data.get("form_id")
         if fid is None:
             fid = data.get("id", 0)
@@ -347,10 +353,10 @@ class DokkanCard:
     leader_spec: LeaderSkillSpec | None = None
     passive_skill: str = ""
     super_attack: str = ""
-    categories: list[str] = field(default_factory=list)
-    category_ids: list[int] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
-    link_ids: list[int] = field(default_factory=list)
+    categories: list[str] = field(default_factory=list[str])
+    category_ids: list[int] = field(default_factory=list[int])
+    links: list[str] = field(default_factory=list[str])
+    link_ids: list[int] = field(default_factory=list[int])
     defense: int = 0
     thumb_url: str = ""
     has_eza: bool = False
@@ -371,7 +377,7 @@ class DokkanCard:
     canonical_id: int | None = None
     is_art_variant: bool = False
     base_form: CardForm | None = None
-    transformations: list[CardForm] = field(default_factory=list)
+    transformations: list[CardForm] = field(default_factory=list[CardForm])
     precomputed_profile: InitVar[DefenseProfile | None] = None
 
     defense_profile: DefenseProfile = field(init=False, repr=False, compare=False)
@@ -855,6 +861,7 @@ class DokkanCard:
             return data
         if not isinstance(data, dict):
             raise TypeError(f"Expected dict for DokkanCard.from_dict, got {type(data)}")
+        data = cast("dict[str, Any]", data)
         cid = _safe_int(data.get("id"), 0)
         leader_spec_data = data.get("leader_spec")
         leader_spec = LeaderSkillSpec.from_dict(leader_spec_data) if leader_spec_data else None
@@ -862,9 +869,11 @@ class DokkanCard:
         base_form_data = data.get("base_form")
         base_form = CardForm.from_dict(base_form_data) if base_form_data else None
 
-        transforms_data = data.get("transformations") or []
+        transforms_data: Any = data.get("transformations") or []
         transformations = [
-            CardForm.from_dict(t) for t in transforms_data if isinstance(t, (dict, CardForm))
+            t if isinstance(t, CardForm) else CardForm.from_dict(cast("dict[str, Any]", t))
+            for t in cast("list[Any]", transforms_data)
+            if isinstance(t, (dict, CardForm))
         ]
 
         raw_tank_override = data.get("is_tank_override")
