@@ -48,6 +48,20 @@ TIER_SLAS: dict[TierName, float | None] = {
     "soak": None,
 }
 
+CI_TIER_SLAS: dict[TierName, float | None] = {
+    "fast": 60.0,
+    "pr": 90.0,
+    "release": 180.0,
+    "soak": None,
+}
+
+
+def get_sla_for_tier(tier: TierName) -> float | None:
+    """Return the SLA budget (seconds) for a tier, relaxed on shared CI runners."""
+    table = CI_TIER_SLAS if os.environ.get("CI") else TIER_SLAS
+    return table[tier]
+
+
 _THREAD_GUARDS: dict[str, str] = {
     "OMP_NUM_THREADS": "1",
     "OPENBLAS_NUM_THREADS": "1",
@@ -264,7 +278,7 @@ BENCHMARK_STEP_NAMES: frozenset[str] = frozenset({"Solver Benchmark", "Vision Be
 def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     """Execute tier steps: non-benchmarks in parallel, CPU-sensitive benchmarks sequentially."""
     steps = get_steps_for_tier(tier)
-    sla_s = TIER_SLAS[tier]
+    sla_s = get_sla_for_tier(tier)
     results: list[StepResult] = []
     total_start = time.monotonic()
 

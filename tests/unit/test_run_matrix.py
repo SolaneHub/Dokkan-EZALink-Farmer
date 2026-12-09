@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from tools.run_matrix import (
+    CI_TIER_SLAS,
     TIER_SLAS,
     MatrixStep,
+    get_sla_for_tier,
     get_steps_for_tier,
     parse_args,
     resolve_tool_command,
@@ -69,11 +71,19 @@ def test_tier_step_hierarchy_and_commands() -> None:
 
 
 @pytest.mark.fast
-def test_tier_slas_defined() -> None:
+def test_tier_slas_defined(monkeypatch: pytest.MonkeyPatch) -> None:
     assert TIER_SLAS["fast"] == 20.0
     assert TIER_SLAS["pr"] == 25.0
     assert TIER_SLAS["release"] == 60.0
     assert TIER_SLAS["soak"] is None
+
+    monkeypatch.delenv("CI", raising=False)
+    assert get_sla_for_tier("release") == 60.0
+
+    monkeypatch.setenv("CI", "true")
+    assert get_sla_for_tier("release") == CI_TIER_SLAS["release"]
+    assert CI_TIER_SLAS["release"] == 180.0
+    assert CI_TIER_SLAS["soak"] is None
 
 
 @pytest.mark.fast
@@ -129,7 +139,8 @@ def test_resolve_tool_command_fallbacks(tmp_path: Path) -> None:
 
 
 @pytest.mark.fast
-def test_run_tier_strict_sla_enforced() -> None:
+def test_run_tier_strict_sla_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CI", raising=False)
     step = MatrixStep("Dummy Step", ["python", "--version"])
     completed = MagicMock(returncode=0, stdout="", stderr="")
 
