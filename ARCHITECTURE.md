@@ -44,15 +44,15 @@ The system is split into **five strict layers** under `src/dokkan_eza_link_farme
 
 ## Current Tradeoffs & Tensions
 
-- **Zero >1,000-LOC modules**: Every Python module under `src/dokkan_eza_link_farmer/` obeys the strict 1,000-LOC cap (`_LEGACY_LOC_CEILINGS = {}` in `tests/ci/test_architectural_invariants.py`).
+- **Strict LOC caps**: Every Python module under `src/dokkan_eza_link_farmer/` obeys a 1,000-LOC cap and every function/method obeys a 350-LOC cap (`tests/ci/test_architectural_invariants.py`).
 - **UI template & coordinate fragility**: `automation/` relies on normalized coordinates (`settings.yaml`) and resolution-specific templates (`assets/templates/glb`); `Vision.frame_context(screen)` and `get_shared_ocr()` keep per-tick latency bounded, but game UI updates still require template refreshes.
 - **Scoped `BLE001` at I/O & automation boundaries**: Broad `except Exception` (`BLE001`) is restricted in `pyproject.toml` to I/O, automation, UI, and lifecycle boundaries (`automation/`, `integrations/`, `ai/endgame/`, `ui/`, `core/bot_engine.py`, `core/updater.py`, `__main__.py`) so transient emulator/network glitches recover via `auto_restart_app` without masking bugs in pure `ai/` logic.
 - **EndgameRunner coupling**: `ai/endgame/runner.py` bridges `ai/` and `automation/` directly, requiring `VisionProtocol` / ADB fakes for testing.
 
 ## Invariant Rules & Testing
 
-- **AST & Hygiene Gates (`tests/ci/test_architectural_invariants.py`)**: Enforces all 5-layer boundaries (including banning `ui/` imports of internal `ai/` parsers), a strict 1,000-LOC cap across all of `src/` (`_LEGACY_LOC_CEILINGS` removed), and zero `cv2` exceptions in `automation/tasks/`.
-- **Persistence & Mechanics Gates**: `test_persistence_contracts.py` validates `schema_version: 3` atomic writes; `audit_dokkandb_mechanics.py` runs in the `soak` tier.
+- **AST & Hygiene Gates (`tests/ci/test_architectural_invariants.py`)**: Enforces all 5-layer boundaries (including banning `ui/` imports of internal `ai/` parsers and `formatters.py` in `ai/**`), strict LOC caps across `src/` (<= 1,000 LOC/file, <= 350 LOC/function), global `S110` enforcement in `src/` (no silent `try/except: pass`), and zero `cv2` exceptions in `automation/tasks/`.
+- **Persistence, Mechanics & Release Gates**: `test_persistence_contracts.py` validates the unified `schema_version: 3` atomic-write contract; `audit_dokkandb_mechanics.py` runs in `soak`; `.github/workflows/release.yml` runs a PyInstaller binary smoke-test.
 - **Keep `tasks/` stateless across ticks**: Derive the next action from the current `GameState` so `auto_restart_app` recovers cleanly.
 - **Harness-First Testing (`tests/harness/`)**: Observable contracts are verified via `FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, and `scenario_runner`.
 - **4-Tier Verification Matrix (`tools/run_matrix.py`)**: `fast` (`< 20s`: ruff, pyright, AST invariants & version parity, fast unit tests), `pr` (`< 25s`: + solver benchmark & packaging smoke), `release` (`< 60s`: + `-m ci` & `slow` E2E), `soak` (slow E2E, mechanics audit, fuzz/soak). Non-benchmark steps run in parallel; CPU-sensitive benchmarks (`bench_solver.py`) execute sequentially in isolation.

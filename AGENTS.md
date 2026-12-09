@@ -28,7 +28,8 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
    - Keep `DokkanConstraintSolver` precomputing `StageContext` and `SolveEvalCache` once per solve.
    - Keep `tasks/` stateless across ticks so `auto_restart_app` recovers cleanly from any `GameState`.
 4. **Dry-Run & Harness-First Testing**: Test observable contracts via `tests/harness/` (`FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, `scenario_runner`).
-5. **Zero Suppressed Warnings & Strict Typing**: 100% Pyright `strict` compliance and Ruff `ALL` compliance (as configured in `pyproject.toml`). Avoid unmotivated `# type: ignore` or `# noqa`.
+5. **Zero Suppressed Warnings & Strict Typing**: 100% Pyright `strict` compliance and Ruff `ALL` compliance (as configured in `pyproject.toml`, with `S110` active globally in `src/`). Zero `# type: ignore` in `src/`, and avoid unmotivated `# noqa`.
+6. **Size & Boundary Gates**: Enforce `<= 1,000` LOC per file and `<= 350` LOC per function/method across `src/` (`tests/ci/test_architectural_invariants.py`).
 
 ## 3. Code Conventions
 

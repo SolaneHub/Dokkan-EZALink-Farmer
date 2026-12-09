@@ -40,7 +40,7 @@ jobs:
       - name: Run Verification Matrix (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
         run: |
-          uv run python tools/run_matrix.py --tier ${{ github.event_name == 'pull_request' && 'pr' || 'release' }}
+          uv run python tools/run_matrix.py --tier ${{ github.event_name == 'pull_request' && 'pr' || 'release' }} --strict-sla
 
       - name: Run Fast Runtime Tests (Windows / macOS)
         if: matrix.os != 'ubuntu-latest'
@@ -50,6 +50,7 @@ jobs:
           MKL_NUM_THREADS: "1"
         run: |
           uv run pytest -m "not slow and not ci" -q
+          uv run pytest tests/ci/test_architectural_invariants.py tests/ci/test_persistence_contracts.py -q
           uv run python build_exe.py --help
 
       - name: Run Full Runtime & E2E Tests (Windows / macOS on main)

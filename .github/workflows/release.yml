@@ -76,6 +76,34 @@ jobs:
       - name: Build Standalone Distribution
         run: uv run python build_exe.py
 
+      - name: Smoke Test Built Binary (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $distDir = "dist\Launch-Dokkan-EZALink"
+          & "$distDir\Launch-Dokkan-EZALink.exe" --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($asset in @("templates", "locales", "config")) {
+            $rootAsset = Join-Path $distDir $asset
+            $internalAsset = Join-Path $distDir "_internal\$asset"
+            if (-not (Test-Path $rootAsset) -and -not (Test-Path $internalAsset)) {
+              Write-Error "Missing asset directory: $asset (checked $rootAsset and $internalAsset)"
+              exit 1
+            }
+          }
+
+      - name: Smoke Test Built Binary (macOS / Linux)
+        if: matrix.os != 'windows-latest'
+        run: |
+          chmod +x dist/Launch-Dokkan-EZALink/Launch-Dokkan-EZALink dist/Launch-Dokkan-EZALink/Launch-Dokkan-EZALink.* 2>/dev/null || true
+          ./dist/Launch-Dokkan-EZALink/Launch-Dokkan-EZALink --help
+          for asset in templates locales config; do
+            if [ ! -e "dist/Launch-Dokkan-EZALink/$asset" ] && [ ! -e "dist/Launch-Dokkan-EZALink/_internal/$asset" ]; then
+              echo "Missing asset directory: $asset" >&2
+              exit 1
+            fi
+          done
+
       - name: Package Artifacts (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
