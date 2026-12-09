@@ -315,115 +315,20 @@ def _apply_leader_deltas(
     return ev
 
 
-def evaluate_card(
+def _score_slot_and_kit_components(
     card: DokkanCard,
-    leader: DokkanCard,
-    boss_stage: BossStage | None = None,
-    selected_team: list[DokkanCard] | None = None,
-    *,
-    friend_leader: DokkanCard | None = None,
-    stage_ctx: StageContext | None = None,
-    eval_cache: SolveEvalCache | None = None,
-) -> CandidateEvaluation:
-    """Computes full mathematical fitness score for a candidate sub-unit under (leader, friend)."""
-    eff_friend = friend_leader if friend_leader is not None else leader
-    prof = get_defense_profile(card)
-    ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
-
-    boost_l, boost_f, lead_pct = compute_combined_lead_boost(
-        card, leader, eff_friend, eval_cache=eval_cache
-    )
-    if eval_cache is not None and not (
-        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
-    ):
-        pair_key = (id(card), id(leader), lead_pct)
-        cached_base: CandidateEvaluation | None = eval_cache.base_eval_by_pair.get(pair_key)
-        if cached_base is None and selected_team:
-            cached_base = evaluate_card(
-                card,
-                leader,
-                boss_stage,
-                selected_team=None,
-                friend_leader=eff_friend,
-                stage_ctx=ctx,
-                eval_cache=eval_cache,
-            )
-        if cached_base is not None:
-            cloned = _clone_evaluation(cached_base)
-            cloned.lead_boost_l = boost_l
-            cloned.lead_boost_f = boost_f
-            if selected_team and has_sufficient_combined_lead(
-                cloned.lead_boost_l or cloned.lead_boost_pct,
-                cloned.lead_boost_f or cloned.lead_boost_pct,
-            ):
-                cand_base = eval_cache.base_name(card)
-                for member in selected_team:
-                    if member.id != card.id and cand_base == eval_cache.base_name(member):
-                        cloned.score = round(cloned.score - SAME_NAME_BASE_PENALTY, 2)
-                        cloned.penalty_points.append(
-                            f"Same-Name Base Form Penalty: shares base form '{cand_base}' with {member.name}"
-                        )
-                        break
-            return cloned
-
-    if (
-        not leader.leader_spec
-        or not leader.leader_spec.main_category_ids
-        or not eff_friend.leader_spec
-        or not eff_friend.leader_spec.main_category_ids
-        or not card.category_ids
-    ):
-        s1_fail = (
-            eval_cache.base_slot1(card, boss_stage)
-            if eval_cache
-            else is_slot1_viable(card, boss_stage)
-        )
-        return CandidateEvaluation(
-            card=card,
-            score=-1000.0,
-            lead_boost_pct=0.0,
-            base_slot1_viable=s1_fail,
-            penalty_points=["Insufficient Leader Coverage (< 170% or un-enriched leader/card)"],
-        )
-
-    if not has_sufficient_combined_lead(boost_l, boost_f):
-        s1_fail = (
-            eval_cache.base_slot1(card, boss_stage)
-            if eval_cache
-            else is_slot1_viable(card, boss_stage)
-        )
-        reason = (
-            "Zero shared categories with Leader main categories"
-            if boost_l == 0.0 and boost_f == 0.0
-            else f"Insufficient Leader Coverage ({int(boost_l)}+{int(boost_f)}% < 340% or < 150% min)"
-        )
-        return CandidateEvaluation(
-            card=card,
-            score=-1000.0,
-            lead_boost_pct=lead_pct,
-            base_slot1_viable=s1_fail,
-            penalty_points=[reason],
-            lead_boost_l=boost_l,
-            lead_boost_f=boost_f,
-        )
-
-    lead_cls = "Super" if leader.is_super else ("Extreme" if leader.is_extreme else "")
-    core_key = (id(card), lead_pct, lead_cls)
-    if eval_cache is not None and not selected_team:
-        cached_core: CandidateEvaluation | None = eval_cache.base_eval_by_lead.get(core_key)
-        if cached_core is not None:
-            result = _apply_leader_deltas(
-                _clone_evaluation(cached_core), card, leader, boost_l, boost_f, eval_cache
-            )
-            eval_cache.base_eval_by_pair[(id(card), id(leader), lead_pct)] = _clone_evaluation(
-                result
-            )
-            return result
-
+    prof: Any,
+    lead_pct: float,
+    base_s1: bool,
+    team_def: dict[str, Any],
+    boss_stage: BossStage | None,
+    ctx: StageContext | None,
+    eval_cache: SolveEvalCache | None,
+    counter_points: list[str],
+    penalty_points: list[str],
+) -> float:
+    """Scores leader boost, slot restrictions, orb/kit/stacking, gimmicks, and transformations."""
     score = 0.0
-    counter_points: list[str] = []
-    penalty_points: list[str] = []
-
     if lead_pct >= 200.0:
         score += 32.0
         counter_points.append(f"Full 200% Leader Boost ({lead_pct}%)")
@@ -434,25 +339,7 @@ def evaluate_card(
         score += 12.0
         counter_points.append(f"150% Sub-Leader Boost ({lead_pct}%)")
 
-    team_def: dict[str, Any] = (
-        calculate_team_conditional_defense(card, selected_team)
-        if (selected_team and prof.team_conditional_buffs)
-        else {}
-    )
     bypasses_orbs = bool(team_def.get("bypasses_orb_requirement", False))
-
-    if eval_cache is not None and not (
-        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
-    ):
-        base_s1 = eval_cache.base_slot1(card, boss_stage)
-    else:
-        base_s1 = is_slot1_viable(
-            card,
-            boss_stage,
-            team=selected_team,
-            team_def_override=team_def if selected_team else {},
-        )
-
     if base_s1:
         score += 28.0
         counter_points.append("Base Form is Slot 1 viable (guaranteed survival Turns 1-3)")
@@ -580,104 +467,69 @@ def evaluate_card(
                         t_score += 8.0
                 score += t_score * 0.3
 
-    cand_base = eval_cache.base_name(card) if eval_cache else get_base_form_name(card)
-    if selected_team:
-        for member in selected_team:
-            if member.id != card.id:
-                m_base = eval_cache.base_name(member) if eval_cache else get_base_form_name(member)
-                if cand_base == m_base:
-                    score -= SAME_NAME_BASE_PENALTY
-                    penalty_points.append(
-                        f"Same-Name Base Form Penalty: shares base form '{cand_base}' with {member.name}"
-                    )
-                    break
+    return score
 
-    struct_prof = _try_structured_profile(card, lead_pct)
-    card_mech = _try_card_mechanics(card)
-    form_profiles = _try_multi_form_profiles(card, lead_pct, card_mech)
 
-    if card_mech is not None:
-        has_act = bool((card.active_skill_name or card.active_skill_effect or "").strip())
-        has_stb = bool((card.standby_skill_name or card.standby_skill_effect or "").strip())
-        has_dom = bool(prof.has_domain or has_act)
-        has_dom_conflict = bool(
-            has_dom
-            and card_mech.domain is not None
-            and selected_team
-            and any(
-                m.id != card.id
-                and (m.has_domain or ((mm := _try_card_mechanics(m)) and mm.domain is not None))
-                for m in selected_team
-            )
+def _score_structured_mechanics_component(
+    card: DokkanCard,
+    prof: Any,
+    lead_cls: str,
+    selected_team: list[DokkanCard] | None,
+    card_mech: Any,
+    form_profiles: dict[int, Any],
+    counter_points: list[str],
+    penalty_points: list[str],
+) -> float:
+    """Scores structured active/domain/standby mechanics when available."""
+    if card_mech is None:
+        return 0.0
+    has_act = bool((card.active_skill_name or card.active_skill_effect or "").strip())
+    has_stb = bool((card.standby_skill_name or card.standby_skill_effect or "").strip())
+    has_dom = bool(prof.has_domain or has_act)
+    has_dom_conflict = bool(
+        has_dom
+        and card_mech.domain is not None
+        and selected_team
+        and any(
+            m.id != card.id
+            and (m.has_domain or ((mm := _try_card_mechanics(m)) and mm.domain is not None))
+            for m in selected_team
         )
-        st_prof = (
-            form_profiles.get(card_mech.standby.standby_form_id)
-            if (has_stb and card_mech.standby)
-            else None
-        )
-        m_delta, m_counters, m_penalties = score_structured_mechanics(
-            active=card_mech.active if has_act else None,
-            domain=card_mech.domain if has_dom else None,
-            standby=card_mech.standby if has_stb else None,
-            leader_class=lead_cls,
-            standby_dr=st_prof.pre_hit_dr if st_prof is not None else 0.0,
-            standby_guard=st_prof.pre_hit_guard if st_prof is not None else False,
-            has_team_domain_conflict=has_dom_conflict,
-        )
-        score += m_delta
-        counter_points.extend(m_counters)
-        penalty_points.extend(m_penalties)
-
-    if eval_cache is not None and (id(card), lead_pct) in eval_cache.sot_def_by_key:
-        est_sot_def = eval_cache.sot_def_by_key[(id(card), lead_pct)]
-    else:
-        est_sot_def = (
-            int(struct_prof.pre_attack_def)
-            if (struct_prof is not None and struct_prof.pre_attack_def > 0)
-            else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof)
-        )
-        if eval_cache is not None:
-            eval_cache.sot_def_by_key[(id(card), lead_pct)] = est_sot_def
-    est_post_sa_def = (
-        int(struct_prof.post_attack_def)
-        if (struct_prof is not None and struct_prof.post_attack_def > 0)
-        else int(est_sot_def * (1.5 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0))
     )
-
-    enemy_matched = (
-        resolve_enemy_cond(card, prof, ctx, eval_cache)[0]
-        if (ctx is not None and prof.has_enemy_conditional_defense)
-        else False
-    )
-    team_dr = int(team_def.get("dr", 0) or 0) if team_def else 0
-    team_guard = bool(team_def.get("guard", False)) if team_def else False
-    team_dodge = int(team_def.get("dodge", 0) or 0) if team_def else 0
-    sim_cache_key = (id(card), lead_pct, team_dr, team_guard, team_dodge)
-    has_team_rev_cond = bool(prof.exchange_unlock_categories and selected_team)
-    exchange_unlocked_t1 = (
-        resolve_exchange_unlock_turn(card, prof, selected_team) == 1 if has_team_rev_cond else False
-    )
-    cached_sim = (
-        eval_cache.phase_sim_by_key.get(sim_cache_key)  # type: ignore[arg-type]
-        if (eval_cache is not None and not exchange_unlocked_t1)
+    st_prof = (
+        form_profiles.get(card_mech.standby.standby_form_id)
+        if (has_stb and card_mech.standby)
         else None
     )
-    if cached_sim is None:
-        cached_sim = _simulate_damage_across_phases(
-            card,
-            prof,
-            ctx,
-            est_sot_def,
-            base_s1,
-            enemy_matched,
-            struct_prof=struct_prof,
-            form_profiles=form_profiles,
-            card_mech=card_mech,
-            team_def=team_def,
-            selected_team=selected_team,
-        )
-        if eval_cache is not None and not exchange_unlocked_t1:
-            eval_cache.phase_sim_by_key[sim_cache_key] = cached_sim  # type: ignore[index]
+    m_delta, m_counters, m_penalties = score_structured_mechanics(
+        active=card_mech.active if has_act else None,
+        domain=card_mech.domain if has_dom else None,
+        standby=card_mech.standby if has_stb else None,
+        leader_class=lead_cls,
+        standby_dr=st_prof.pre_hit_dr if st_prof is not None else 0.0,
+        standby_guard=st_prof.pre_hit_guard if st_prof is not None else False,
+        has_team_domain_conflict=has_dom_conflict,
+    )
+    counter_points.extend(m_counters)
+    penalty_points.extend(m_penalties)
+    return m_delta
+
+
+def _score_phase_simulation_outcomes(
+    prof: Any,
+    ctx: StageContext | None,
+    est_sot_def: int,
+    base_s1: bool,
+    enemy_matched: bool,
+    struct_prof: Any,
+    team_dr: int,
+    team_guard: bool,
+    team_dodge: int,
+    cached_sim: tuple[Any, ...],
+    counter_points: list[str],
+    penalty_points: list[str],
+) -> tuple[float, bool, str, str]:
+    """Converts phase simulation results into score delta, slot-1 status, guard type, and tier."""
     (
         sim_sa_dmg,
         worst_sa_phase,
@@ -692,10 +544,11 @@ def evaluate_card(
         final_matchup,
         has_pass_guard,
         pre_hit_dr,
-        sim_post_sa_dmg,
+        _sim_post_sa_dmg,
         pre_sa_worst_dmg,
     ) = cached_sim
 
+    score = 0.0
     if base_s1 and worst_sa_bench >= 1_800_000 and pre_sa_worst_dmg >= 800_000:
         base_s1 = False
         score -= 28.0
@@ -764,7 +617,6 @@ def evaluate_card(
             )
 
     if worst_norm_dmg >= 500_000 and worst_norm_phase is not None:
-        # Evaluate floater survivability post-SA and after collecting orbs in Slot 2/3
         if struct_prof is not None and struct_prof.post_attack_def > 0:
             floater_def = int(struct_prof.post_attack_def)
             base_floater_dr = max(worst_norm_dr, round(struct_prof.post_attack_dr), post_attack_dr)
@@ -827,6 +679,272 @@ def evaluate_card(
         post_attack_dr=post_attack_dr,
         dodge_pct=dodge_pct,
     )
+    return score, base_s1, guard_type, def_tier
+
+
+def _try_cached_or_ineligible_evaluation(
+    card: DokkanCard,
+    leader: DokkanCard,
+    eff_friend: DokkanCard,
+    prof: Any,
+    boss_stage: BossStage | None,
+    selected_team: list[DokkanCard] | None,
+    ctx: StageContext | None,
+    eval_cache: SolveEvalCache | None,
+    boost_l: float,
+    boost_f: float,
+    lead_pct: float,
+    core_key: tuple[int, float, str],
+) -> CandidateEvaluation | None:
+    """Returns a cached or leader-ineligible CandidateEvaluation if evaluation can short-circuit."""
+    if eval_cache is not None and not (
+        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
+    ):
+        pair_key = (id(card), id(leader), lead_pct)
+        cached_base: CandidateEvaluation | None = eval_cache.base_eval_by_pair.get(pair_key)
+        if cached_base is None and selected_team:
+            cached_base = evaluate_card(
+                card,
+                leader,
+                boss_stage,
+                selected_team=None,
+                friend_leader=eff_friend,
+                stage_ctx=ctx,
+                eval_cache=eval_cache,
+            )
+        if cached_base is not None:
+            cloned = _clone_evaluation(cached_base)
+            cloned.lead_boost_l = boost_l
+            cloned.lead_boost_f = boost_f
+            if selected_team and has_sufficient_combined_lead(
+                cloned.lead_boost_l or cloned.lead_boost_pct,
+                cloned.lead_boost_f or cloned.lead_boost_pct,
+            ):
+                cand_base = eval_cache.base_name(card)
+                for member in selected_team:
+                    if member.id != card.id and cand_base == eval_cache.base_name(member):
+                        cloned.score = round(cloned.score - SAME_NAME_BASE_PENALTY, 2)
+                        cloned.penalty_points.append(
+                            f"Same-Name Base Form Penalty: shares base form '{cand_base}' with {member.name}"
+                        )
+                        break
+            return cloned
+
+    if (
+        not leader.leader_spec
+        or not leader.leader_spec.main_category_ids
+        or not eff_friend.leader_spec
+        or not eff_friend.leader_spec.main_category_ids
+        or not card.category_ids
+    ):
+        s1_fail = (
+            eval_cache.base_slot1(card, boss_stage)
+            if eval_cache
+            else is_slot1_viable(card, boss_stage)
+        )
+        return CandidateEvaluation(
+            card=card,
+            score=-1000.0,
+            lead_boost_pct=0.0,
+            base_slot1_viable=s1_fail,
+            penalty_points=["Insufficient Leader Coverage (< 170% or un-enriched leader/card)"],
+        )
+
+    if not has_sufficient_combined_lead(boost_l, boost_f):
+        s1_fail = (
+            eval_cache.base_slot1(card, boss_stage)
+            if eval_cache
+            else is_slot1_viable(card, boss_stage)
+        )
+        reason = (
+            "Zero shared categories with Leader main categories"
+            if boost_l == 0.0 and boost_f == 0.0
+            else f"Insufficient Leader Coverage ({int(boost_l)}+{int(boost_f)}% < 340% or < 150% min)"
+        )
+        return CandidateEvaluation(
+            card=card,
+            score=-1000.0,
+            lead_boost_pct=lead_pct,
+            base_slot1_viable=s1_fail,
+            penalty_points=[reason],
+            lead_boost_l=boost_l,
+            lead_boost_f=boost_f,
+        )
+
+    if eval_cache is not None and not selected_team:
+        cached_core: CandidateEvaluation | None = eval_cache.base_eval_by_lead.get(core_key)
+        if cached_core is not None:
+            result = _apply_leader_deltas(
+                _clone_evaluation(cached_core), card, leader, boost_l, boost_f, eval_cache
+            )
+            eval_cache.base_eval_by_pair[(id(card), id(leader), lead_pct)] = _clone_evaluation(
+                result
+            )
+            return result
+    return None
+
+
+def evaluate_card(
+    card: DokkanCard,
+    leader: DokkanCard,
+    boss_stage: BossStage | None = None,
+    selected_team: list[DokkanCard] | None = None,
+    *,
+    friend_leader: DokkanCard | None = None,
+    stage_ctx: StageContext | None = None,
+    eval_cache: SolveEvalCache | None = None,
+) -> CandidateEvaluation:
+    """Computes full mathematical fitness score for a candidate sub-unit under (leader, friend)."""
+    eff_friend = friend_leader if friend_leader is not None else leader
+    prof = get_defense_profile(card)
+    ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
+
+    boost_l, boost_f, lead_pct = compute_combined_lead_boost(
+        card, leader, eff_friend, eval_cache=eval_cache
+    )
+    lead_cls = "Super" if leader.is_super else ("Extreme" if leader.is_extreme else "")
+    core_key = (id(card), lead_pct, lead_cls)
+    early = _try_cached_or_ineligible_evaluation(
+        card,
+        leader,
+        eff_friend,
+        prof,
+        boss_stage,
+        selected_team,
+        ctx,
+        eval_cache,
+        boost_l,
+        boost_f,
+        lead_pct,
+        core_key,
+    )
+    if early is not None:
+        return early
+
+    counter_points: list[str] = []
+    penalty_points: list[str] = []
+    team_def: dict[str, Any] = (
+        calculate_team_conditional_defense(card, selected_team)
+        if (selected_team and prof.team_conditional_buffs)
+        else {}
+    )
+    if eval_cache is not None and not (
+        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
+    ):
+        base_s1 = eval_cache.base_slot1(card, boss_stage)
+    else:
+        base_s1 = is_slot1_viable(
+            card,
+            boss_stage,
+            team=selected_team,
+            team_def_override=team_def if selected_team else {},
+        )
+
+    score = _score_slot_and_kit_components(
+        card,
+        prof,
+        lead_pct,
+        base_s1,
+        team_def,
+        boss_stage,
+        ctx,
+        eval_cache,
+        counter_points,
+        penalty_points,
+    )
+
+    cand_base = eval_cache.base_name(card) if eval_cache else get_base_form_name(card)
+    if selected_team:
+        for member in selected_team:
+            if member.id != card.id:
+                m_base = eval_cache.base_name(member) if eval_cache else get_base_form_name(member)
+                if cand_base == m_base:
+                    score -= SAME_NAME_BASE_PENALTY
+                    penalty_points.append(
+                        f"Same-Name Base Form Penalty: shares base form '{cand_base}' with {member.name}"
+                    )
+                    break
+
+    struct_prof = _try_structured_profile(card, lead_pct)
+    card_mech = _try_card_mechanics(card)
+    form_profiles = _try_multi_form_profiles(card, lead_pct, card_mech)
+    score += _score_structured_mechanics_component(
+        card,
+        prof,
+        lead_cls,
+        selected_team,
+        card_mech,
+        form_profiles,
+        counter_points,
+        penalty_points,
+    )
+
+    if eval_cache is not None and (id(card), lead_pct) in eval_cache.sot_def_by_key:
+        est_sot_def = eval_cache.sot_def_by_key[(id(card), lead_pct)]
+    else:
+        est_sot_def = (
+            int(struct_prof.pre_attack_def)
+            if (struct_prof is not None and struct_prof.pre_attack_def > 0)
+            else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof)
+        )
+        if eval_cache is not None:
+            eval_cache.sot_def_by_key[(id(card), lead_pct)] = est_sot_def
+    est_post_sa_def = (
+        int(struct_prof.post_attack_def)
+        if (struct_prof is not None and struct_prof.post_attack_def > 0)
+        else int(est_sot_def * (1.5 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0))
+    )
+
+    enemy_matched = (
+        resolve_enemy_cond(card, prof, ctx, eval_cache)[0]
+        if (ctx is not None and prof.has_enemy_conditional_defense)
+        else False
+    )
+    team_dr = int(team_def.get("dr", 0) or 0) if team_def else 0
+    team_guard = bool(team_def.get("guard", False)) if team_def else False
+    team_dodge = int(team_def.get("dodge", 0) or 0) if team_def else 0
+    sim_cache_key = (hash((id(card), lead_pct, team_dr, team_guard, team_dodge)), lead_pct)
+    has_team_rev_cond = bool(prof.exchange_unlock_categories and selected_team)
+    exchange_unlocked_t1 = (
+        resolve_exchange_unlock_turn(card, prof, selected_team) == 1 if has_team_rev_cond else False
+    )
+    cached_sim = (
+        eval_cache.phase_sim_by_key.get(sim_cache_key)
+        if (eval_cache is not None and not exchange_unlocked_t1)
+        else None
+    )
+    if cached_sim is None:
+        cached_sim = _simulate_damage_across_phases(
+            card,
+            prof,
+            ctx,
+            est_sot_def,
+            base_s1,
+            enemy_matched,
+            struct_prof=struct_prof,
+            form_profiles=form_profiles,
+            card_mech=card_mech,
+            team_def=team_def,
+            selected_team=selected_team,
+        )
+        if eval_cache is not None and not exchange_unlocked_t1:
+            eval_cache.phase_sim_by_key[sim_cache_key] = cached_sim
+
+    sim_delta, base_s1, guard_type, def_tier = _score_phase_simulation_outcomes(
+        prof,
+        ctx,
+        est_sot_def,
+        base_s1,
+        enemy_matched,
+        struct_prof,
+        team_dr,
+        team_guard,
+        team_dodge,
+        cached_sim,
+        counter_points,
+        penalty_points,
+    )
+    score += sim_delta
 
     core_result = CandidateEvaluation(
         card=card,
@@ -836,14 +954,14 @@ def evaluate_card(
         counter_points=counter_points,
         penalty_points=penalty_points,
         shared_links_with_core=[],
-        estimated_damage_taken=sim_sa_dmg,
+        estimated_damage_taken=cached_sim[0],
         guard_type=guard_type,
         defensive_tier=def_tier,
-        worst_phase_index=worst_sa_phase,
+        worst_phase_index=cached_sim[1],
         est_sot_def=est_sot_def,
         est_post_sa_def=est_post_sa_def,
-        estimated_post_sa_damage=sim_post_sa_dmg,
-        worst_normal_damage=worst_norm_dmg if worst_norm_dmg > 0 else None,
+        estimated_post_sa_damage=cached_sim[13],
+        worst_normal_damage=cached_sim[6] if cached_sim[6] > 0 else None,
         lead_boost_l=boost_l,
         lead_boost_f=boost_f,
     )
