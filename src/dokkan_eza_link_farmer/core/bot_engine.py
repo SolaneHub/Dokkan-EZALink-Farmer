@@ -10,14 +10,14 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import yaml
 
-from dokkan_eza_link_farmer.ai.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.automation.game_state import GameState, StateDetector
+from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
 from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
 from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_eza_link_farmer.automation.tasks.eza_farm import EZAFarmTask
 from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
 from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
 from dokkan_eza_link_farmer.core.i18n import set_language, t
 from dokkan_eza_link_farmer.core.system_tools import (
     ToolLocator,
@@ -26,7 +26,7 @@ from dokkan_eza_link_farmer.core.system_tools import (
     get_resource_path,
 )
 from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
-from dokkan_eza_link_farmer.integrations.dokkandb_client import DokkanDBClient
+from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -466,9 +466,9 @@ class BotEngine:
         preferred_difficulty: str | None = None,
         difficulty: int | None = None,
     ) -> Any:
-        from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
-        from dokkan_eza_link_farmer.ai.boss_models import BossStage
+        from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import resolve_stage_input
         from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
+        from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
 
         diff_arg = difficulty if difficulty is not None else preferred_difficulty
         target_stage = (

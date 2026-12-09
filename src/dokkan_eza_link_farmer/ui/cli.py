@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from dokkan_eza_link_farmer.core.bot_engine import BotEngineProtocol
 
 from dokkan_eza_link_farmer.core.i18n import get_available_languages, get_language, set_language, t
-from dokkan_eza_link_farmer.ui import briefing, panels, wizards
+from dokkan_eza_link_farmer.ui import briefing, panels, team_presentation, wizards
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,8 @@ def _get_flag_val(flags: list[str], *flag_names: str) -> str | None:
 def _resolve_boss_stage(
     dokkandb: Any, target_stage: Any, difficulty: int | str | None = None
 ) -> Any | None:
-    from dokkan_eza_link_farmer.ai.boss_catalog import resolve_stage_input
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import resolve_stage_input
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
 
     if isinstance(target_stage, BossStage):
         return target_stage
@@ -61,7 +61,9 @@ def _resolve_boss_stage(
                 if det and det.get("quests"):
                     stages = det["quests"][0].get("stages", [])
                     if stages:
-                        from dokkan_eza_link_farmer.ai.boss_models import parse_difficulty_code
+                        from dokkan_eza_link_farmer.ai.models.boss_models import (
+                            parse_difficulty_code,
+                        )
 
                         diff_code = (
                             parse_difficulty_code(difficulty) if difficulty is not None else None
@@ -354,7 +356,7 @@ class TerminalCLI:
 
     def handle_enrich_box(self, args: list[str] | None = None) -> None:
         """Enriches user box (from AppPaths user_box.json) with DokkanDB deep data."""
-        from dokkan_eza_link_farmer.ai.syncer import DokkanSyncer
+        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
 
         args = args or []
         force = "--force" in args or "-f" in args
@@ -400,7 +402,7 @@ class TerminalCLI:
     def render_team_presentation(
         self, rec: Any, title: str = "", shortlist: list[Any] | None = None
     ) -> None:
-        briefing.render_team_presentation(
+        team_presentation.render_team_presentation(
             rec, console=self.console, title=title, shortlist=shortlist
         )
 

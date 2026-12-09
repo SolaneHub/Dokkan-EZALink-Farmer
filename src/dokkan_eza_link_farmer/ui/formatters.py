@@ -77,9 +77,12 @@ def render_team_summary_table_rich(
 
     Columns: Ruolo | ID | Nome | Tipo | Lead% | Score | Worst SA (Fase) | S1
     """
-    from dokkan_eza_link_farmer.ai.card_heuristics import is_covered_by_leader, is_slot1_viable
-    from dokkan_eza_link_farmer.ai.solver import DokkanConstraintSolver
-    from dokkan_eza_link_farmer.ai.synergy import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
+        is_covered_by_leader,
+        is_slot1_viable,
+    )
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
 
     lang = language or get_language()
     lead = leader or (team_cards[0] if team_cards else None)

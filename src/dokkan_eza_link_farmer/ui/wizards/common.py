@@ -8,27 +8,13 @@ from typing import TYPE_CHECKING, Any
 import questionary
 from rich.panel import Panel
 
-from dokkan_eza_link_farmer.ai.boss_models import (
+from dokkan_eza_link_farmer.ai.models.boss_models import (
     DIFFICULTY_NAMES,
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
 from dokkan_eza_link_farmer.core.i18n import t
 from dokkan_eza_link_farmer.ui.briefing import render_linking_partners
-from dokkan_eza_link_farmer.ui.wizards_challenge import (
-    ai_build_team,
-    ai_build_team_for_stage,
-    handle_ai_interactive,
-    handle_challenge_interactive,
-)
-from dokkan_eza_link_farmer.ui.wizards_farming import (
-    STAGE_NAMES,
-    handle_box_scan_interactive,
-    handle_eza_interactive,
-    handle_link_interactive,
-    handle_stage_farm_interactive,
-    resolve_link_stage,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -40,9 +26,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "STAGE_NAMES",
-    "ai_build_team",
-    "ai_build_team_for_stage",
     "ai_find_partners",
     "build_boss_stage",
     "build_difficulty_choices",
@@ -52,15 +35,8 @@ __all__ = [
     "extract_mission_category_names",
     "extract_six_team_cards",
     "extract_stage_difficulty",
-    "handle_ai_interactive",
-    "handle_box_scan_interactive",
-    "handle_challenge_interactive",
-    "handle_eza_interactive",
-    "handle_link_interactive",
-    "handle_stage_farm_interactive",
     "manage_ownership_menu",
     "prompt_stage_missions",
-    "resolve_link_stage",
     "resolve_stage_by_diff",
     "select_challenge_boss_stage",
     "ui_boundary",
@@ -271,7 +247,7 @@ def build_boss_stage(
     difficulty: int,
 ) -> Any:
     """Constructs a BossStage domain model from DokkanDB boss_info or fallback metadata."""
-    from dokkan_eza_link_farmer.ai.boss_models import BossStage
+    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
 
     if isinstance(boss_info, dict) and boss_info.get("phases"):
         boss_payload = dict(boss_info)
@@ -370,7 +346,7 @@ def select_challenge_boss_stage(
 def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | None:
     """Interactively prompts the user via checkbox to target specific stage missions."""
     try:
-        from dokkan_eza_link_farmer.ai.mission_solver import MissionBundler, MissionParser
+        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBundler, MissionParser
 
         ev_id = getattr(stage, "event_id", 0)
         st_id = getattr(stage, "stage_id", 0)
@@ -435,8 +411,8 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
 def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "") -> None:
     """Finds top linking partners for a card using DokkanDB and synergy scoring."""
     with ui_boundary(console):
-        from dokkan_eza_link_farmer.ai.card_models import DokkanCard
-        from dokkan_eza_link_farmer.ai.synergy import find_best_partners_for_card
+        from dokkan_eza_link_farmer.ai.combat.rotations import find_best_partners_for_card
+        from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
 
         if not query:
             query = questionary.text(t("cli.ai.query_prompt")).ask()
@@ -480,7 +456,7 @@ def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "
 
 def manage_ownership_menu(console: Console) -> None:
     """Interactive menu to inspect or reset ~/.dokkan-farmer/ownership.json."""
-    from dokkan_eza_link_farmer.ai.ownership_store import OwnershipStore
+    from dokkan_eza_link_farmer.ai.catalogs.ownership_store import OwnershipStore
 
     store = OwnershipStore()
     console.print(
