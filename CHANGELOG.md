@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v3.8.0] - 2026-12-11
+
+### ADB Wireless Pairing & CLI Connectivity
+- **QR Code, Pairing Code & USB-to-Wi-Fi (`integrations.adb_client`, `ui.cli`, `assets/locales/`, `pyproject.toml`, `uv.lock`)**: added `connect qr` (via `segno`), `connect pair [code]`, `connect wifi` (USB-to-Wi-Fi switch), and persistent `device_id` wireless reconnection across IP/port changes with EN/IT CLI hints and regression tests.
+
+### Generalized Card Mechanics, Combat & Solver
+- **Generalized Mechanics Extraction & Parsers (`ai.parsers.mechanics_extractor`, `ai.parsers.*`, `ai.models.*`, `tools/audit_dokkandb_mechanics.py`)**: added unified passive/Super Attack mechanics extraction (scouter, ally cover, counter, SA nullification, Ki absorb, survive KO, action break, reversible exchange) and expanded DokkanDB/skill/passive parser coverage.
+- **Boss-Aware Scoring, Rotations & Tactical Presentation (`ai.solver.mechanics_scoring`, `ai.solver.*`, `ai.combat.*`, `ui.team_presentation`)**: integrated boss-aware mechanics scoring, Slot 1 defensive guarantees, Ki-sphere and multiform rotation heuristics, and Slot 1 lethal SA / no-item tactical warnings in team presentation.
+
+### Testing & CI
+- **Regression Coverage & CI SLA (`tests/ai/`, `tests/fixtures/mechanics_golden_corpus.json`, `tools/run_matrix.py`)**: added generalized mechanics, multiform, Ki-sphere, and Slot 1 regression test suites, expanded the golden mechanics corpus, and added CI-aware SLA budgets to `run_matrix.py`.
+
 ## [v3.7.0] - 2026-12-09
 
 ### Architecture, Hygiene & Persistence Hardening
