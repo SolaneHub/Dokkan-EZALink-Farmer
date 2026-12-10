@@ -6,7 +6,11 @@ Pure standard-library leaf module shared by the unified skill parser without cyc
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from dokkan_eza_link_farmer.ai.parsers.mechanics_extractor import (
+    GeneralizedMechanicsSnapshot,
+)
 
 DOMAIN_CONDITIONAL_PATTERNS: tuple[str, ...] = (
     "when the domain",
@@ -288,13 +292,20 @@ class ParsedTeamBuff:
     has_orb_alternative: bool = False
     orb_count: int = 0
     dr_percent: int = 0
+    is_pre_attack_only_dr: bool = False
     has_guard: bool = False
     dodge_percent: int = 0
+    def_percent: int = 0
+    is_on_receive_def: bool = False
+    ki_with_orb_bonus: int = 0
+    grants_additional_sa: bool = False
+    ally_support_pct: int = 0
     per_ally_dr: int = 0
     per_ally_dodge: int = 0
     max_dr: int = 0
     max_dodge: int = 0
     name_substr: str = ""
+    or_group_id: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,10 +418,14 @@ class ParsedPassiveSnapshot:
     has_slot1_guard_text: bool = False
     has_reversible_exchange: bool = False
     exchange_unlock_turn: int | None = None
+    exchange_early_turn: int = 1
     exchange_from_entry_turn: bool = False
     exchange_unlock_categories: tuple[str, ...] = ()
+    exchange_unlock_class: str | None = None
+    exchange_unlock_min_allies: int = 1
     exchange_unlock_min_enemies: int = 0
     team_conditional_buffs: tuple[ParsedTeamBuff, ...] = ()
+    mechanics: GeneralizedMechanicsSnapshot = field(default_factory=GeneralizedMechanicsSnapshot)
 
 
 def split_sections_lower(text: str) -> list[tuple[str, str]]:
@@ -602,10 +617,10 @@ LOWERS_ATK_RE = re.compile(
 SA_STACKS_DEF_RE_1 = re.compile(r"raises\s+(?:atk\s*(?:and|&)\s*)?def")
 SA_RAISES_DEF_SIMPLE_RE = re.compile(r"raises\s+def")
 FOR_TURNS_RE = re.compile(r"for\s+(\d+)\s+turns?")
-KI_REQ_RE = re.compile(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki")
+KI_REQ_RE = re.compile(r"(?:with\s+)?(\d+)\s+or\s+more\s+ki(?!\s+spheres?)\b", re.IGNORECASE)
 ON_HIT_DEF_RE = re.compile(r"def\s*\+?\s*(\d+)%")
 DR_VALUE_RE = re.compile(
-    r"(?:damage reduction rate\s*&[^\d%]*|damage reduction (?:rate|of)?|damage received by(?:\s+up to)?|reduces damage(?: received)? by(?:\s+up to)?(?:\s+an additional)?|damage received\s*-\s*)\s*(\d+)%",
+    r"(?:damage reduction rate\s*(?:,|&)[^\d%]*|damage reduction (?:rate|of)?|damage received by(?:\s+up to)?|reduces damage(?: received)? by(?:\s+up to)?(?:\s+an additional)?|damage received\s*-\s*)\s*(\d+)%",
     re.IGNORECASE,
 )
 ALLY_GUARD_STRIP_RE = re.compile(

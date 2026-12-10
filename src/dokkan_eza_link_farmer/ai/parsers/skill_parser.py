@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from dokkan_eza_link_farmer.ai.parsers.mechanics_extractor import (
+    extract_generalized_mechanics,
+)
 from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
     ACTIVE_TOKENS,
     ADD_CRIT_TOKENS,
@@ -541,25 +544,46 @@ def _apply_dodge_line(
 
 def _parse_reversible_exchange_unlock(
     passive: str,
-) -> tuple[int | None, bool, tuple[str, ...], int]:
-    """Extract Reversible Exchange unlock turn, entry-turn flag, categories, and enemy count."""
+) -> tuple[int | None, int, bool, tuple[str, ...], str | None, int, int]:
+    """Extract Reversible Exchange unlock turns, entry-turn flag, categories, class, and counts."""
     blocks = SECTION_SPLIT_RE.split(passive)
     for i in range(1, len(blocks), 2):
-        header = blocks[i].strip()
+        header = " ".join(blocks[i].split())
         content = blocks[i + 1].lower() if i + 1 < len(blocks) else ""
         if "reversible exchange" not in content:
             continue
         h_low = header.lower()
-        turn_m = re.search(r"starting from the (\d+)(?:st|nd|rd|th) turn", h_low)
-        unlock_turn = int(turn_m.group(1)) if turn_m else None
+        if h_low.startswith("basic effect"):
+            return 1, 1, False, (), None, 1, 0
         from_entry = "from the character's entry turn" in h_low
+        or_parts = re.split(
+            r",\s*or\s+(?=starting\s+from\b)", header, maxsplit=1, flags=re.IGNORECASE
+        )
+        cond_header = or_parts[0]
+        cond_low = cond_header.lower()
+        if len(or_parts) == 2:
+            fb_m = re.search(r"starting from the (\d+)(?:st|nd|rd|th) turn", or_parts[1].lower())
+            unlock_turn = int(fb_m.group(1)) if fb_m else None
+            early_m = re.search(r"starting from the (\d+)(?:st|nd|rd|th) turn", cond_low)
+            early_turn = int(early_m.group(1)) if early_m else 1
+        else:
+            turn_m = re.search(r"starting from the (\d+)(?:st|nd|rd|th) turn", h_low)
+            unlock_turn = int(turn_m.group(1)) if turn_m else None
+            early_turn = 1
         cats: tuple[str, ...] = ()
-        if "category all" in h_low:
-            cats = tuple(re.findall(r'"([^"]+)"', header))
-        enemy_m = re.search(r"facing (\d+) or more enemies", h_low)
+        req_cls: str | None = None
+        min_allies = 1
+        if "category all" in cond_low:
+            cats = tuple(re.findall(r'"([^"]+)"', cond_header))
+            if cnt_m := re.search(r"(?:another\s+)?(\d+)\s+or\s+more", cond_low):
+                min_allies = int(cnt_m.group(1))
+        elif cls_m := re.search(r"(\d+)\s+or\s+more\s+(super|extreme)\s+class\s+allies", cond_low):
+            min_allies = int(cls_m.group(1))
+            req_cls = cls_m.group(2).title()
+        enemy_m = re.search(r"facing (\d+) or more enemies", cond_low)
         min_enemies = int(enemy_m.group(1)) if enemy_m else 0
-        return unlock_turn, from_entry, cats, min_enemies
-    return None, False, (), 0
+        return unlock_turn, early_turn, from_entry, cats, req_cls, min_allies, min_enemies
+    return None, 1, False, (), None, 1, 0
 
 
 def _finalize_passive_state(
@@ -571,6 +595,7 @@ def _finalize_passive_state(
     raises_def_on_sa: bool,
     has_reversible_exchange: bool,
     active_low: str = "",
+    sa_text: str = "",
 ) -> ParsedPassiveSnapshot:
     text_no_ally_guard = ALLY_GUARD_STRIP_RE.sub("", text)
     if (
@@ -702,10 +727,18 @@ def _finalize_passive_state(
     ) and any(k in combined_ps for k in ("guard", "damage reduction", "reduces damage"))
     has_slot1_guard_text = "guard" in combined_ps
 
-    ex_turn, ex_entry, ex_cats, ex_enemies = (
+    (
+        ex_turn,
+        ex_early_turn,
+        ex_entry,
+        ex_cats,
+        ex_cls,
+        ex_min_allies,
+        ex_enemies,
+    ) = (
         _parse_reversible_exchange_unlock(passive)
         if has_reversible_exchange
-        else (None, False, (), 0)
+        else (None, 1, False, (), None, 1, 0)
     )
     return ParsedPassiveSnapshot(
         sot_def_pct=extract_sot_def_percent(passive),
@@ -743,7 +776,7 @@ def _finalize_passive_state(
         post_attack_dr_percent=(
             min(80, st.pre_hit_dr + st.post_attack_dr_percent) if st.has_post_attack_dr else 0
         ),
-        has_pre_attack_only_dr=st.has_pre_attack_only_dr,
+        has_pre_attack_only_dr=st.has_pre_attack_only_dr and st.permanent_dr == 0,
         pre_attack_dr=st.pre_attack_dr,
         pre_attack_ki_req=st.pre_attack_ki_req,
         has_pre_attack_only_guard=st.has_pre_attack_only_guard,
@@ -773,14 +806,15 @@ def _finalize_passive_state(
         ),
         dodge_turns_limit=dodge_turns_limit,
         has_revive="revive" in combined_ps or "revival" in combined_ps,
-        has_taunt=any(k in combined_ps for k in TAUNT_TOKENS),
+        has_taunt=any(k in combined_ps for k in TAUNT_TOKENS)
+        or any(k in active_low for k in TAUNT_TOKENS),
         has_support=has_support,
         has_standby="standby" in combined_ps,
         has_domain=("domain" in combined_ps) or ("domain" in active_low),
         has_orb_changing=has_orb_changing,
         has_rainbow_orb_changing=has_rainbow_orb_changing,
         slot1_viable=slot1_viable,
-        has_active_skill=any(k in combined_ps for k in ACTIVE_TOKENS),
+        has_active_skill=bool(active_low.strip()) or any(k in combined_ps for k in ACTIVE_TOKENS),
         has_additionals_or_crit=any(k in combined_ps for k in ADD_CRIT_TOKENS),
         is_aoe=sa_data.is_aoe or bool(AOE_RE.search(combined_ps)),
         lowers_enemy_atk=sa_data.lowers_enemy_atk or bool(LOWERS_ATK_RE.search(combined_ps)),
@@ -798,10 +832,14 @@ def _finalize_passive_state(
         has_slot1_guard_text=has_slot1_guard_text,
         has_reversible_exchange=has_reversible_exchange,
         exchange_unlock_turn=ex_turn,
+        exchange_early_turn=ex_early_turn,
         exchange_from_entry_turn=ex_entry,
         exchange_unlock_categories=ex_cats,
+        exchange_unlock_class=ex_cls,
+        exchange_unlock_min_allies=ex_min_allies,
         exchange_unlock_min_enemies=ex_enemies,
         team_conditional_buffs=parse_team_conditional_buff_data(passive),
+        mechanics=extract_generalized_mechanics(passive, sa_text),
     )
 
 
@@ -849,6 +887,7 @@ def parse_passive_snapshot(
         raises_def_on_sa,
         has_reversible_exchange,
         active_low=active_low,
+        sa_text=sa,
     )
 
 

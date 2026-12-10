@@ -22,6 +22,7 @@ from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     parse_active_skill_structured,
     parse_domain_structured,
     parse_standby_structured,
+    partition_super_attacks,
 )
 from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     leader_spec_from_parsed,
@@ -108,6 +109,11 @@ def _select_detail_skill_texts(
         passive_text = (
             data.get("eza_passive_skill_description") or data.get("passive_skill_description") or ""
         )
+        reg_passive = (
+            data.get("eza_passive_skill_description_regular")
+            or data.get("passive_skill_description_regular")
+            or ""
+        )
         special_descs: Any = (
             data.get("special_descriptions_eza") or data.get("special_descriptions") or []
         )
@@ -125,11 +131,22 @@ def _select_detail_skill_texts(
                 or data.get("passive_skill_description")
                 or ""
             )
+            reg_passive = (
+                data.get("eza_passive_skill_description_pre_regular")
+                or data.get("eza_passive_skill_description_regular")
+                or data.get("passive_skill_description_regular")
+                or ""
+            )
         else:
             leader = data.get("eza_leader_skill") or data.get("leader_skill") or ""
             passive_text = (
                 data.get("eza_passive_skill_description")
                 or data.get("passive_skill_description")
+                or ""
+            )
+            reg_passive = (
+                data.get("eza_passive_skill_description_regular")
+                or data.get("passive_skill_description_regular")
                 or ""
             )
         special_descs = (
@@ -138,10 +155,19 @@ def _select_detail_skill_texts(
     else:
         leader = data.get("leader_skill") or ""
         passive_text = data.get("passive_skill_description") or ""
+        reg_passive = data.get("passive_skill_description_regular") or ""
         special_descs = data.get("special_descriptions") or []
 
     leader_str = leader if isinstance(leader, str) else safe_str(leader, "")
     passive_str = passive_text if isinstance(passive_text, str) else ""
+    if (
+        isinstance(reg_passive, str)
+        and reg_passive.strip()
+        and reg_passive.strip() not in passive_str
+    ):
+        passive_str = (
+            f"{passive_str}\n{reg_passive}".strip() if passive_str else reg_passive.strip()
+        )
     if not passive_str:
         if card_is_eza:
             p_rows: Any = (
@@ -168,12 +194,16 @@ def _select_detail_skill_texts(
             data.get("passive_skill_name"), ""
         )
 
-    special_list: list[Any] | tuple[Any, ...] = (
-        cast("list[Any] | tuple[Any, ...]", special_descs)
-        if isinstance(special_descs, (list, tuple))
-        else []
-    )
-    special_text = " | ".join(str(s) for s in special_list if s)
+    base_sa_descs, _, _ = partition_super_attacks(data, card_is_eza=card_is_eza)
+    if base_sa_descs:
+        special_text = " | ".join(s for s in base_sa_descs if s)
+    else:
+        special_list: list[Any] | tuple[Any, ...] = (
+            cast("list[Any] | tuple[Any, ...]", special_descs)
+            if isinstance(special_descs, (list, tuple))
+            else []
+        )
+        special_text = " | ".join(str(s) for s in special_list if s)
     return leader_str, passive_str, special_text
 
 
@@ -190,6 +220,45 @@ def _load_default_cached_detail(tid: int) -> dict[str, Any] | None:
                 if isinstance(loaded, dict):
                     return cast("dict[str, Any]", loaded)
     return None
+
+
+def _extract_transform_detail_fields(
+    tdetail: dict[str, Any] | None,
+    *,
+    card_is_eza: bool,
+    card_is_seza: bool,
+    has_seza_data: bool,
+) -> tuple[str, str, list[str], list[int]]:
+    """Extracts `(passive_text, sa_text, links, link_ids)` from a cached transformation card dict."""
+    if not isinstance(tdetail, dict):
+        return "", "", [], []
+    if card_is_seza and tdetail.get("eza_passive_skill_description"):
+        t_pass = str(tdetail.get("eza_passive_skill_description") or "")
+    elif card_is_eza and tdetail.get("eza_passive_skill_description"):
+        if has_seza_data:
+            t_pass = str(
+                tdetail.get("eza_passive_skill_description_pre")
+                or tdetail.get("eza_passive_skill_description")
+                or ""
+            )
+        else:
+            t_pass = str(tdetail.get("eza_passive_skill_description") or "")
+    else:
+        t_pass = str(tdetail.get("passive_skill_description") or "")
+    base_t_sa, _, _ = partition_super_attacks(tdetail, card_is_eza=card_is_eza)
+    if base_t_sa:
+        t_sa_text = " | ".join(s for s in base_t_sa if s)
+    else:
+        sa_list: list[Any] = list(
+            (
+                tdetail.get("special_descriptions_eza")
+                if card_is_eza
+                else tdetail.get("special_descriptions")
+            )
+            or []
+        )
+        t_sa_text = " | ".join(str(s) for s in sa_list if s)
+    return t_pass, t_sa_text, _extract_links(tdetail), _safe_int_list(tdetail.get("link_ids") or [])
 
 
 def _parse_transformations(
@@ -211,6 +280,7 @@ def _parse_transformations(
     _ = (active_cond, active_eff)
     base_name = str(data.get("name") or "")
     transformations: list[CardForm] = []
+    loader = cached_detail_loader or _load_default_cached_detail
     trans_data = data.get("transformation_data")
     if isinstance(trans_data, list) and trans_data:
         for idx, raw_trans in enumerate(cast("list[Any]", trans_data), start=1):
@@ -226,9 +296,22 @@ def _parse_transformations(
                 else []
             )
             t_sa_text = " | ".join(str(s) for s in t_sa_list if s)
+            t_pass_text = safe_str(trans.get("passive_skill_description"), "")
+            t_links = _extract_links(trans)
+            t_link_ids = _safe_int_list(trans.get("link_ids") or [])
+            if (not t_pass_text or not t_links) and fid > 0:
+                d_pass, d_sa, d_links, d_lids = _extract_transform_detail_fields(
+                    loader(fid),
+                    card_is_eza=card_is_eza,
+                    card_is_seza=card_is_seza,
+                    has_seza_data=has_seza_data,
+                )
+                t_pass_text = t_pass_text or d_pass
+                t_sa_text = t_sa_text or d_sa
+                t_links = t_links or d_links
+                t_link_ids = t_link_ids or d_lids
             t_sa_parsed = parse_sa_tags_data(t_sa_text)
             t_sa_tags = sa_tags_from_parsed(t_sa_parsed)
-            t_pass_text = safe_str(trans.get("passive_skill_description"), "")
             t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass_text, t_sa_text))
             _kind, inferred_turn = infer_form_kind_and_turn(
                 form_id=fid,
@@ -245,8 +328,8 @@ def _parse_transformations(
                     form_index=idx,
                     form_name=fname,
                     element=safe_int(trans.get("element"), base_element),
-                    links=_extract_links(trans),
-                    link_ids=_safe_int_list(trans.get("link_ids") or []),
+                    links=t_links,
+                    link_ids=t_link_ids,
                     passive_skill_text=t_pass_text,
                     super_attack_text=t_sa_text,
                     passive_tags=t_pass_tags,
@@ -263,43 +346,18 @@ def _parse_transformations(
     t_ids: list[Any] = list(data.get("transformation_ids") or [])
     t_elems: list[Any] = list(data.get("transformation_elements") or [])
     count = max(len(t_names), len(t_ids))
-    loader = cached_detail_loader or _load_default_cached_detail
 
     for idx in range(count):
         tid = safe_int(t_ids[idx], 0) if idx < len(t_ids) else 0
         tname = str(t_names[idx]) if idx < len(t_names) else f"Transform_{idx + 1}"
         telem = safe_int(t_elems[idx], base_element) if idx < len(t_elems) else base_element
 
-        tdetail = loader(tid) if tid else None
-        t_pass = ""
-        t_sa_text = ""
-        t_links: list[str] = []
-        t_link_ids: list[int] = []
-        if isinstance(tdetail, dict):
-            if card_is_seza and tdetail.get("eza_passive_skill_description"):
-                t_pass = str(tdetail.get("eza_passive_skill_description") or "")
-            elif card_is_eza and tdetail.get("eza_passive_skill_description"):
-                if has_seza_data:
-                    t_pass = str(
-                        tdetail.get("eza_passive_skill_description_pre")
-                        or tdetail.get("eza_passive_skill_description")
-                        or ""
-                    )
-                else:
-                    t_pass = str(tdetail.get("eza_passive_skill_description") or "")
-            else:
-                t_pass = str(tdetail.get("passive_skill_description") or "")
-            sa_list: list[Any] = list(
-                (
-                    tdetail.get("special_descriptions_eza")
-                    if card_is_eza
-                    else tdetail.get("special_descriptions")
-                )
-                or []
-            )
-            t_sa_text = " | ".join(str(s) for s in sa_list if s)
-            t_links = _extract_links(tdetail)
-            t_link_ids = _safe_int_list(tdetail.get("link_ids") or [])
+        t_pass, t_sa_text, t_links, t_link_ids = _extract_transform_detail_fields(
+            loader(tid) if tid else None,
+            card_is_eza=card_is_eza,
+            card_is_seza=card_is_seza,
+            has_seza_data=has_seza_data,
+        )
 
         t_sa_tags = sa_tags_from_parsed(parse_sa_tags_data(t_sa_text))
         t_pass_tags = passive_tags_from_snapshot(parse_passive_snapshot(t_pass, t_sa_text))
@@ -413,10 +471,15 @@ def parse_card_from_dokkandb(
         if categories_catalog is not None
         else None
     )
+    _, unit_sas, ex_sa = partition_super_attacks(data, card_is_eza=card_is_eza)
     parsed_active = parse_active_skill_structured(data)
     parsed_domain = parse_domain_structured(data)
     raw_tids = _safe_int_list(data.get("transformation_ids") or [])
-    parsed_standby = parse_standby_structured(data, raw_tids)
+    eff_loader = cached_detail_loader or _load_default_cached_detail
+    standby_form_detail = (
+        eff_loader(raw_tids[0]) if (raw_tids and (standby_name or standby_eff)) else None
+    )
+    parsed_standby = parse_standby_structured(data, raw_tids, standby_form_data=standby_form_detail)
     transformations = _parse_transformations(
         data,
         element,
@@ -465,6 +528,8 @@ def parse_card_from_dokkandb(
         "standby_skill_name": standby_name,
         "standby_skill_condition": standby_cond,
         "standby_skill_effect": standby_eff,
+        "unit_super_attacks": unit_sas,
+        "ex_super_attack": ex_sa,
         "base_form": base_form,
         "transformations": transformations,
     }

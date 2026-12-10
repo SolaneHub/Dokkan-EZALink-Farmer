@@ -93,11 +93,23 @@ KNOWN_NON_DEFENSIVE_EFFICACY_TYPES: frozenset[int] = frozenset(
         109,  # Revive / revival skill trigger
         110,  # Special skill / animation trigger
         111,  # Special attack / status utility
+        83,  # Category/class enemy debuff / ally support
+        92,  # Ally/self stat & utility
+        97,  # Ki Blast / Super Attack absorption
+        114,  # Unable to attack (standby / pure support)
+        115,  # Finish / standby charge / special
+        117,  # Standby mode / charge
+        119,  # Transformation / Ki sphere / special
+        120,  # Full HP recovery / special
+        129,  # Guaranteed hit / stun / special
+        131,  # Reversible Exchange (2026)
+        1009,  # Once-only evasion / special
+        1011,  # Ally Cover / Protect (2026)
     }
 )
 
 HANDLED_TIMING_TYPES: frozenset[int] = PHASE_1_TIMINGS | PHASE_2_TIMINGS | frozenset({6, 11})
-KNOWN_NON_DEFENSIVE_TIMING_TYPES: frozenset[int] = frozenset({2, 3, 8, 9, 10, 12, 13, 14})
+KNOWN_NON_DEFENSIVE_TIMING_TYPES: frozenset[int] = frozenset({2, 3, 8, 9, 10, 12, 13, 14, 20})
 UNKNOWN_EFF_SAMPLE_TIMINGS: frozenset[int] = frozenset({1, 4, 5, 6, 7, 15})
 
 HANDLED_CAUSALITY_TYPES: frozenset[int] = frozenset({3, 19, 24, 34, 41, 42, 43})
@@ -156,8 +168,12 @@ KNOWN_NON_DEFENSIVE_CAUSALITY_TYPES: frozenset[int] = frozenset(
         58,
         59,
         60,
+        61,
+        65,
         67,
         68,
+        1000,
+        1002,
     }
 )
 

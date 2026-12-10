@@ -239,6 +239,8 @@ def infer_difficulty_from_stage_id(stage_id: Any) -> int | None:
 
 def infer_max_item_slots(event_name: str, stage_name: str) -> int | None:
     text = f"{event_name} {stage_name}".lower()
+    if "seriously serious" in text:
+        return 0
     if any(k in text for k in ("super battle road", "sbr")):
         return 4
     if any(
@@ -262,3 +264,9 @@ def infer_max_item_slots(event_name: str, stage_name: str) -> int | None:
     ):
         return 2
     return None
+
+
+def infer_allow_support_memory(event_name: str, stage_name: str) -> bool:
+    """Returns False for challenge series that prohibit Support Memories."""
+    text = f"{event_name} {stage_name}".lower()
+    return "seriously serious" not in text

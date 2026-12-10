@@ -13,6 +13,9 @@ from dokkan_eza_link_farmer.ai.models.boss_heuristics import (
     parse_difficulty_code,
 )
 from dokkan_eza_link_farmer.ai.models.boss_heuristics import (
+    infer_allow_support_memory as _infer_allow_support_memory,
+)
+from dokkan_eza_link_farmer.ai.models.boss_heuristics import (
     infer_max_item_slots as _infer_max_item_slots,
 )
 from dokkan_eza_link_farmer.ai.parsers._coerce import (
@@ -659,14 +662,25 @@ class BossStage:
         if not data or not isinstance(data, dict):
             return cls(stage_id=0, event_id=0, stage_name="", event_name="")
         data = cast("dict[str, Any]", data)
+        stage_name = _safe_str(data.get("stage_name"), "")
+        event_name = _safe_str(data.get("event_name"), "")
         raw_max_items = data.get("max_item_slots")
-        max_item_slots = _safe_int(raw_max_items, 0) if raw_max_items is not None else None
-        allow_support_memory = bool(data.get("allow_support_memory", True))
+        max_item_slots = (
+            _safe_int(raw_max_items, 0)
+            if raw_max_items is not None
+            else _infer_max_item_slots(event_name, stage_name)
+        )
+        raw_allow_mem = data.get("allow_support_memory")
+        allow_support_memory = (
+            bool(raw_allow_mem)
+            if raw_allow_mem is not None
+            else _infer_allow_support_memory(event_name, stage_name)
+        )
         return cls(
             stage_id=_safe_int(data.get("stage_id"), 0),
             event_id=_safe_int(data.get("event_id"), 0),
-            stage_name=_safe_str(data.get("stage_name"), ""),
-            event_name=_safe_str(data.get("event_name"), ""),
+            stage_name=stage_name,
+            event_name=event_name,
             difficulty=_safe_int(data.get("difficulty"), 1),
             total_battles=_safe_int(data.get("total_battles"), 1) or 1,
             max_item_slots=max_item_slots,
@@ -699,7 +713,12 @@ class BossStage:
             max_item_slots: int | None = _safe_int(raw_max_items, 0)
         else:
             max_item_slots = _infer_max_item_slots(event_name, stage_name)
-        allow_support_memory = bool(stage_data.get("allow_support_memory", True))
+        raw_allow_mem = stage_data.get("allow_support_memory")
+        allow_support_memory = (
+            bool(raw_allow_mem)
+            if raw_allow_mem is not None
+            else _infer_allow_support_memory(event_name, stage_name)
+        )
         return cls(
             stage_id=_safe_int(stage_data.get("stage_id"), 0),
             event_id=_safe_int(stage_data.get("event_id"), 0),

@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
+        ParsedExSuperAttack,
+        ParsedUnitSuperAttack,
+    )
 
 from dokkan_eza_link_farmer.ai.combat.defense_profile import (
     DefenseProfile,
@@ -378,6 +384,8 @@ class DokkanCard:
     is_art_variant: bool = False
     base_form: CardForm | None = None
     transformations: list[CardForm] = field(default_factory=list[CardForm])
+    unit_super_attacks: tuple[ParsedUnitSuperAttack, ...] = ()
+    ex_super_attack: ParsedExSuperAttack | None = None
     precomputed_profile: InitVar[DefenseProfile | None] = None
 
     defense_profile: DefenseProfile = field(init=False, repr=False, compare=False)

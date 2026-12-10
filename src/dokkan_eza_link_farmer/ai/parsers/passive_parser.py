@@ -273,8 +273,15 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
     if not team:
         return {
             "dr": base_dr,
+            "post_attack_dr": base_dr,
+            "orb_post_attack_dr": base_dr,
             "guard": base_guard,
             "dodge": base_dodge,
+            "def_pct_bonus": 0,
+            "on_receive_def_pct": 0,
+            "ki_with_orb_bonus": 0,
+            "grants_additional_sa": False,
+            "ally_support_pct": 0,
             "is_slot1_safe": False,
             "bypasses_orb_requirement": False,
         }
@@ -293,8 +300,15 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
         )
         return {
             "dr": base_dr,
+            "post_attack_dr": base_dr,
+            "orb_post_attack_dr": base_dr,
             "guard": base_guard,
             "dodge": base_dodge,
+            "def_pct_bonus": 0,
+            "on_receive_def_pct": 0,
+            "ki_with_orb_bonus": 0,
+            "grants_additional_sa": False,
+            "ally_support_pct": 0,
             "is_slot1_safe": is_safe,
             "bypasses_orb_requirement": False,
         }
@@ -305,23 +319,49 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
     team_cats_list = [_card_cats_lower(c) for c in team]
 
     dr = base_dr
+    post_dr = base_dr
+    orb_post_dr = base_dr
     guard = base_guard
     dodge = base_dodge
+    def_pct_bonus = 0
+    on_recv_def_pct = 0
+    ki_with_orb_bonus = 0
+    grants_add_sa = False
+    ally_support_pct = 0
     bypasses_orbs = False
+    satisfied_or_groups: set[int] = set()
 
     for b in buffs:
+        if b.or_group_id > 0 and b.or_group_id in satisfied_or_groups:
+            continue
         satisfied, add_dr, add_dodge = _evaluate_team_buff(
             b, card, team, extreme_count, super_count, total_allies, team_cats_list
         )
         dr += add_dr
+        post_dr += add_dr
+        orb_post_dr += add_dr
         dodge += add_dodge
         if satisfied:
+            if b.or_group_id > 0:
+                satisfied_or_groups.add(b.or_group_id)
             dr += b.dr_percent
+            if not b.is_pre_attack_only_dr:
+                post_dr += b.dr_percent
+                orb_post_dr += b.dr_percent
             if b.has_guard:
                 guard = True
             dodge += b.dodge_percent
-            if b.has_orb_alternative:
+            def_pct_bonus += b.def_percent
+            if b.is_on_receive_def:
+                on_recv_def_pct += b.def_percent
+            ki_with_orb_bonus += b.ki_with_orb_bonus
+            grants_add_sa = grants_add_sa or b.grants_additional_sa
+            ally_support_pct = min(80, ally_support_pct + b.ally_support_pct)
+            if b.has_orb_alternative and (b.dr_percent > 0 or b.has_guard or b.dodge_percent > 0):
                 bypasses_orbs = True
+        elif b.has_orb_alternative and 0 < b.orb_count <= 5 and not b.is_pre_attack_only_dr:
+            # In Slot 2/3, collecting <=5 Ki Spheres before post-attack hits reliably activates low/mid orb tiers
+            orb_post_dr += b.dr_percent
 
     if prof.has_orb_conditional_defense or prof.is_orb_hungry:
         is_slot1_safe = bool(bypasses_orbs and ((guard and dr >= 30) or dr >= 50 or dodge >= 70))
@@ -335,8 +375,15 @@ def calculate_team_conditional_defense(card: Any, team: list[Any] | None) -> dic
 
     return {
         "dr": dr,
+        "post_attack_dr": post_dr,
+        "orb_post_attack_dr": orb_post_dr,
         "guard": guard,
         "dodge": dodge,
+        "def_pct_bonus": def_pct_bonus,
+        "on_receive_def_pct": on_recv_def_pct,
+        "ki_with_orb_bonus": ki_with_orb_bonus,
+        "grants_additional_sa": grants_add_sa,
+        "ally_support_pct": ally_support_pct,
         "is_slot1_safe": is_slot1_safe,
         "bypasses_orb_requirement": bypasses_orbs,
     }

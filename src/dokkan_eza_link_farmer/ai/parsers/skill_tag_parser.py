@@ -13,13 +13,17 @@ from dokkan_eza_link_farmer.ai.parsers.passive_text_rules import (
     GLOBAL_GUARD_RE,
     GUARD_PHRASES,
     LOWERS_ATK_RE,
+    ON_HIT_PATTERNS,
+    ONCE_ONLY_PATTERNS,
     PCT_EVADING_RE,
+    PRE_ATTACK_PATTERNS,
     QUOTED_STR_RE,
     SA_STACKS_DEF_RE_1,
     SECTION_SPLIT_RE,
     ParsedLeaderSpec,
     ParsedSATags,
     ParsedTeamBuff,
+    is_ally_targeted_defense_line,
     parse_dodge_percentage_from_text,
 )
 
@@ -43,7 +47,7 @@ _TC_JOINT_DR_DODGE_RE = re.compile(
     re.IGNORECASE,
 )
 _TC_DR_RE = re.compile(
-    r"(?:damage reduction (?:rate|of)?|reduces? damage(?: received)? by|damage received\s*-\s*)\s*(\d+)%",
+    r"(?:damage reduction (?:rate\s*(?:,|&)[^\d%]*|rate|of)?|reduces? damage(?: received)? by|damage received\s*-\s*)\s*(\d+)%",
     re.IGNORECASE,
 )
 _TC_UP_TO_DR_RE = re.compile(r"damage reduction[^)]*\(up to (\d+)%\)", re.IGNORECASE)
@@ -69,13 +73,70 @@ _TC_CAT_COUNT_RE = re.compile(
     re.IGNORECASE,
 )
 _TC_ANOTHER_CAT_RE = re.compile(
-    r"when\s+there\s+is\s+another\s+(?:.*Category\s+ally\s+)?(on\s+the\s+team|attacking\s+in\s+the\s+same\s+turn)",
+    r"when\s+there\s+(?:is|are)\s+(?:another|an?)\s+(?:.*Category\s+ally\s+)?(on\s+the\s+team|attacking\s+in\s+the\s+same\s+turn|upon\s+the\s+character's\s+entry)",
     re.IGNORECASE,
 )
-_TC_PER_NAME_RE = re.compile(r'per\s+ally\s+whose\s+name\s+includes\s+"([^"]+)"', re.IGNORECASE)
+_TC_PER_NAME_RE = re.compile(
+    r'per\s+(?:"[^"]+"\s+Category\s+)?ally\s+whose\s+name\s+includes\s+"([^"]+)"',
+    re.IGNORECASE,
+)
+_TC_WHEN_NAME_RE = re.compile(
+    r'when\s+there\s+is\s+(?:another\s+|an\s+)?ally\s+whose\s+name\s+includes\s+"([^"]+)"',
+    re.IGNORECASE,
+)
+_TC_OR_WHEN_SPLIT_RE = re.compile(r",\s*or\s+(?=when\b)", re.IGNORECASE)
+_TC_SELF_DEF_RE = re.compile(r"(?<!-)\b(?:atk\s*(?:&|and)\s*)?def\s*\+?\s*(\d+)%", re.IGNORECASE)
+_TC_KI_ORB_RE = re.compile(
+    r"\bki\s*\+(\d+)\s+(?:with\s+at\s+least\s+1\s+ki\s+sphere|(?:per|for\s+every|for\s+each)\s+(?:type\s+|rainbow\s+)?ki\s+sphere)",
+    re.IGNORECASE,
+)
+_TC_ALLY_SUP_DEF_RE = re.compile(
+    r"(?:allies['\u2019]?\s*(?:ki\s*\+\d+\s+and\s+)?(?:atk\s*(?:&|and)\s*)?def\s*\+?\s*(\d+)%|(?:additional\s+)?(?:atk\s*(?:&|and)\s*)?def\s*\+?\s*(\d+)%\s+for\s+(?:all\s+allies|characters\s+who|\"[^\"]+\"\s+category\s+allies))",
+    re.IGNORECASE,
+)
 
 
-def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | None:
+def _extract_team_block_extras(
+    raw_bullet: str,
+    bullet_clean: str,
+    bullet_lower: str,
+) -> tuple[int, bool, int, bool, int]:
+    """Extracts (self_def_pct, is_on_receive_def, ki_orb_bonus, grants_add_sa, ally_sup_pct)."""
+    raw_low = raw_bullet.lower()
+    is_once = (
+        any(p in raw_low for p in ONCE_ONLY_PATTERNS) and "{passiveimg:forever}" not in raw_low
+    )
+    ki_orb = 0
+    if not is_once and (m_ki := _TC_KI_ORB_RE.search(bullet_clean)):
+        ki_orb = int(m_ki.group(1))
+    add_sa = not is_once and "launches an additional super attack" in bullet_lower
+    ally_sup = 0
+    for m_sup in _TC_ALLY_SUP_DEF_RE.finditer(bullet_clean):
+        ally_sup += int(m_sup.group(1) or m_sup.group(2) or 0)
+    ally_sup = min(80, ally_sup)
+
+    self_def = 0
+    on_recv_def = False
+    if (
+        not is_once
+        and ally_sup == 0
+        and not is_ally_targeted_defense_line(bullet_lower)
+        and "allies" not in bullet_lower
+        and "for characters" not in bullet_lower
+        and "enemy's def" not in bullet_lower
+        and "lowers" not in bullet_lower
+        and "chance of def" not in bullet_lower
+    ):
+        for m_def in _TC_SELF_DEF_RE.finditer(bullet_clean):
+            self_def = max(self_def, int(m_def.group(1)))
+        if self_def > 0 and any(p in bullet_lower for p in ON_HIT_PATTERNS):
+            on_recv_def = True
+    return self_def, on_recv_def, ki_orb, add_sa, ally_sup
+
+
+def _parse_single_team_conditional_block(
+    h: str, body: str, *, or_group_id: int = 0
+) -> ParsedTeamBuff | None:
     h_lower = h.lower()
     if not any(w in h_lower for w in ("allies", "ally", "extreme class", "super class")):
         return None
@@ -83,12 +144,21 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
     cats = tuple(QUOTED_STR_RE.findall(h))
     is_same_turn = "attacking in the same turn" in h_lower or "on the same turn" in h_lower
     dr = dodge = per_ally_dr = per_ally_dodge = max_dr = max_dodge = 0
-    guard = False
+    def_pct = ki_orb_bonus = ally_sup_pct = 0
+    guard = pre_atk_only_dr = has_non_pre_atk_dr = on_recv_def = add_sa = False
 
-    body_clean = ANY_TAG_RE.sub("", body)
-    bullets = [" ".join(b.split()) for b in _TC_BULLET_SPLIT_RE.split(body_clean.strip())]
-    for bullet in bullets:
+    raw_bullets = [" ".join(b.split()) for b in _TC_BULLET_SPLIT_RE.split(body.strip())]
+    for raw_b in raw_bullets:
+        bullet = " ".join(ANY_TAG_RE.sub("", raw_b).split())
         bullet_lower = bullet.lower()
+        b_def, b_recv, b_ki, b_sa, b_sup = _extract_team_block_extras(raw_b, bullet, bullet_lower)
+        if b_def > def_pct:
+            def_pct = b_def
+            on_recv_def = b_recv
+        ki_orb_bonus += b_ki
+        add_sa = add_sa or b_sa
+        ally_sup_pct = max(ally_sup_pct, b_sup)
+
         if (
             any(g in bullet_lower for g in GUARD_PHRASES)
             and "chance of guarding" not in bullet_lower
@@ -99,8 +169,11 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             or _TC_FOR_EACH_ALLY_RE.search(bullet_lower)
             or _TC_PER_RE.search(h_lower)
         )
+        is_bullet_pre_atk = any(p in bullet_lower or p in h_lower for p in PRE_ATTACK_PATTERNS)
+        found_bullet_dr = False
         for val_s in _TC_JOINT_DR_DODGE_RE.findall(bullet):
             val = int(val_s)
+            found_bullet_dr = True
             if is_per_ally:
                 per_ally_dr = max(per_ally_dr, val)
                 per_ally_dodge = max(per_ally_dodge, val)
@@ -109,10 +182,16 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
                 dodge = max(dodge, val)
         for d in _TC_DR_RE.findall(bullet):
             val = int(d)
+            found_bullet_dr = True
             if is_per_ally:
                 per_ally_dr = max(per_ally_dr, val)
             else:
                 dr = max(dr, val)
+        if found_bullet_dr:
+            if is_bullet_pre_atk:
+                pre_atk_only_dr = True
+            else:
+                has_non_pre_atk_dr = True
         if up_to_dr := _TC_UP_TO_DR_RE.search(bullet):
             max_dr = int(up_to_dr.group(1))
         if any(k in bullet_lower for k in ("evad", "evasion", "dodge")):
@@ -146,8 +225,28 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             else:
                 dodge = max(dodge, line_dodge)
 
-    if not (dr or guard or dodge or per_ally_dr or per_ally_dodge):
+    if not (
+        dr
+        or guard
+        or dodge
+        or per_ally_dr
+        or per_ally_dodge
+        or def_pct
+        or ki_orb_bonus
+        or add_sa
+        or ally_sup_pct
+    ):
         return None
+    eff_pre_atk_dr = pre_atk_only_dr and not has_non_pre_atk_dr
+    extra_kw: dict[str, Any] = {
+        "is_pre_attack_only_dr": eff_pre_atk_dr,
+        "def_percent": def_pct,
+        "is_on_receive_def": on_recv_def,
+        "ki_with_orb_bonus": ki_orb_bonus,
+        "grants_additional_sa": add_sa,
+        "ally_support_pct": ally_sup_pct,
+        "or_group_id": or_group_id,
+    }
     if m_dual := _TC_DUAL_ORB_RE.search(h):
         return ParsedTeamBuff(
             "dual_orb_class",
@@ -158,6 +257,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
         )
     if m_all := _TC_ALL_CLASS_RE.search(h):
         return ParsedTeamBuff(
@@ -168,6 +268,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
         )
     if m_cls := _TC_CLASS_COUNT_RE.search(h):
         return ParsedTeamBuff(
@@ -177,6 +278,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
         )
     if m_turn := _TC_TURN_ALLIES_RE.search(h):
         return ParsedTeamBuff(
@@ -188,6 +290,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
         )
     if (m_cat := _TC_CAT_COUNT_RE.search(h)) and cats:
         return ParsedTeamBuff(
@@ -197,6 +300,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
         )
     if (_TC_ANOTHER_CAT_RE.search(h) or "when there is another" in h_lower) and cats:
         return ParsedTeamBuff(
@@ -207,15 +311,30 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             dr_percent=dr,
             has_guard=guard,
             dodge_percent=dodge,
+            **extra_kw,
+        )
+    if m_wname := _TC_WHEN_NAME_RE.search(h):
+        return ParsedTeamBuff(
+            "another_category",
+            name_substr=m_wname.group(1),
+            req_categories=cats,
+            min_allies=1,
+            same_turn=is_same_turn,
+            dr_percent=dr,
+            has_guard=guard,
+            dodge_percent=dodge,
+            **extra_kw,
         )
     if m_name := _TC_PER_NAME_RE.search(h):
         return ParsedTeamBuff(
             "per_name",
             name_substr=m_name.group(1),
+            req_categories=cats,
             per_ally_dr=per_ally_dr,
             per_ally_dodge=per_ally_dodge,
             max_dr=max_dr,
             max_dodge=max_dodge,
+            **extra_kw,
         )
     if "per " in h_lower and cats:
         return ParsedTeamBuff(
@@ -225,6 +344,7 @@ def _parse_single_team_conditional_block(h: str, body: str) -> ParsedTeamBuff | 
             per_ally_dodge=per_ally_dodge,
             max_dr=max_dr,
             max_dodge=max_dodge,
+            **extra_kw,
         )
     return None
 
@@ -235,9 +355,25 @@ def parse_team_conditional_buff_data(raw_text: str) -> tuple[ParsedTeamBuff, ...
         return ()
     blocks = SECTION_SPLIT_RE.split(raw_text)
     buffs: list[ParsedTeamBuff] = []
+    next_group_id = 1
     for i in range(1, len(blocks), 2):
         h = " ".join(blocks[i].split())
         body = blocks[i + 1].strip() if i + 1 < len(blocks) else ""
+        if not _TC_DUAL_ORB_RE.search(h) and len(sub_headers := _TC_OR_WHEN_SPLIT_RE.split(h)) > 1:
+            sub_buffs = [
+                sb
+                for sh in sub_headers
+                if (
+                    sb := _parse_single_team_conditional_block(
+                        sh.strip(), body, or_group_id=next_group_id
+                    )
+                )
+            ]
+            if sub_buffs:
+                buffs.extend(sub_buffs)
+                if len(sub_buffs) > 1:
+                    next_group_id += 1
+                continue
         if parsed := _parse_single_team_conditional_block(h, body):
             buffs.append(parsed)
     return tuple(buffs)
