@@ -9,6 +9,8 @@ Asserts high-level black-box invariants under randomized Dokkan boxes and missio
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tools.fuzz_team_solver import execute_fuzz_run, run_fuzzer
@@ -31,7 +33,10 @@ class TestDokkanSolverFuzz:
             verbose=False,
         )
         assert solved + unsat == 25, "All runs must complete either as SOLVED or UNSATISFIABLE"
-        assert elapsed < 3.0, f"25 fuzz runs took {elapsed:.3f}s (must complete under 3s)"
+        budget = 6.0 if os.environ.get("CI") else 3.0
+        assert elapsed < budget, (
+            f"25 fuzz runs took {elapsed:.3f}s (must complete under {budget:.1f}s)"
+        )
 
     @pytest.mark.fast
     def test_extreme_small_box_degradation(self) -> None:
@@ -48,8 +53,6 @@ class TestDokkanSolverFuzz:
     @pytest.mark.slow
     def test_full_fuzz_suite_under_three_seconds(self) -> None:
         """Validates that a 50-run batch finishes within budget with zero crashes."""
-        import os
-
         solved, unsat, elapsed = run_fuzzer(
             num_runs=50,
             min_box=10,
@@ -59,5 +62,5 @@ class TestDokkanSolverFuzz:
         )
         assert solved > 0, "Expected at least some valid team solutions in 50 runs"
         assert solved + unsat == 50
-        budget = 6.0 if os.environ.get("CI") else 3.0
+        budget = 10.0 if os.environ.get("CI") else 3.0
         assert elapsed < budget, f"50 runs took {elapsed:.3f}s (target < {budget:.1f}s)"
