@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -15,6 +17,7 @@ from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import cv2
 import numpy as np
+import segno
 
 from dokkan_eza_link_farmer.core.system_tools import (
     AppPaths,
@@ -94,12 +97,14 @@ class ADBClient:
     def __init__(self, serial: str | None = None, adb_path: str = "adb") -> None:
         self.adb_path = self.resolve_executable(adb_path)
         self.serial = serial
+        self.device_id: str | None = None
         self._screen_size: tuple[int, int] | None = None
         self._scrcpy_proc: subprocess.Popen[Any] | None = None
         self._frame_buffer: np.ndarray | None = None
         self._frame_lock = threading.Lock()
         self._shell_proc: subprocess.Popen[Any] | None = None
         self._shell_lock = threading.Lock()
+        self._reconnecting = False
 
     def is_connected(self) -> bool:
         """Returns True if a device is currently selected and screen size resolved."""
@@ -132,7 +137,13 @@ class ADBClient:
 
     def run_cmd(self, args: list[str], timeout: int = 15) -> str:
         """Executes an adb command and returns stdout."""
+        return self._run_cmd_impl(args, timeout=timeout, allow_reconnect=True)
+
+    def _run_cmd_impl(
+        self, args: list[str], timeout: int = 15, *, allow_reconnect: bool = True
+    ) -> str:
         cmd = self._build_cmd(args)
+        is_global = bool(args and args[0] in self.GLOBAL_ADB_COMMANDS)
         try:
             res = subprocess.run(
                 cmd,
@@ -144,7 +155,17 @@ class ADBClient:
             )
             return res.stdout.strip()
         except subprocess.CalledProcessError as e:
-            raise RuntimeError(f"ADB command failed ({' '.join(cmd)}): {e.stderr.strip()}") from e
+            stderr = e.stderr.strip()
+            if (
+                allow_reconnect
+                and not is_global
+                and self.serial
+                and self._is_wireless_serial(self.serial)
+                and self._is_device_lost_error(stderr)
+                and self._try_reconnect_wireless()
+            ):
+                return self._run_cmd_impl(args, timeout=timeout, allow_reconnect=False)
+            raise RuntimeError(f"ADB command failed ({' '.join(cmd)}): {stderr}") from e
         except subprocess.TimeoutExpired as e:
             raise TimeoutError(f"ADB command timed out ({' '.join(cmd)}) after {timeout}s") from e
 
@@ -176,7 +197,11 @@ class ADBClient:
             return []
 
     def _save_wireless_endpoint(
-        self, serial: str, ip: str | None = None, port: int | None = None
+        self,
+        serial: str,
+        ip: str | None = None,
+        port: int | None = None,
+        device_id: str | None = None,
     ) -> None:
         if not ip:
             m = re.match(r"^(\d+\.\d+\.\d+\.\d+):(\d+)$", serial)
@@ -187,9 +212,21 @@ class ADBClient:
             return
         path = self._get_wireless_cache_path()
         entries = self._load_wireless_cache()
-        updated = [e for e in entries if e.get("ip") != ip]
+        resolved_id = device_id or self.device_id
+        updated = [
+            e
+            for e in entries
+            if e.get("ip") != ip and (not resolved_id or e.get("device_id") != resolved_id)
+        ]
         updated.insert(
-            0, {"ip": ip, "port": port or 5555, "serial": serial, "ts": int(time.time())}
+            0,
+            {
+                "ip": ip,
+                "port": port or 5555,
+                "serial": serial,
+                "device_id": resolved_id,
+                "ts": int(time.time()),
+            },
         )
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -197,34 +234,97 @@ class ADBClient:
         except Exception as e:
             logger.debug(f"Could not save wireless cache: {e}")
 
-    @staticmethod
-    def parse_mdns_services_output(out: str) -> list[str]:
-        return ADBClient._parse_mdns_services_output(out)
+    def _lookup_cached_device_id(self, serial: str) -> str | None:
+        for entry in self._load_wireless_cache():
+            if entry.get("serial") == serial and isinstance(entry.get("device_id"), str):
+                return str(entry["device_id"])
+        return None
+
+    def _query_device_id(self) -> str | None:
+        """Queries the stable hardware serial (`ro.serialno`) for the active device."""
+        if not self.serial:
+            return None
+        try:
+            out = self.run_cmd(["shell", "getprop", "ro.serialno"], timeout=4).strip()
+        except Exception as e:
+            logger.debug(f"Could not query ro.serialno for {self.serial}: {e}")
+            return None
+        return out or None
 
     @staticmethod
-    def _parse_mdns_services_output(out: str) -> list[str]:
-        """Parses `adb mdns services` output into connectable endpoints."""
-        endpoints: list[str] = []
+    def _is_device_lost_error(msg: str) -> bool:
+        lower = msg.lower()
+        return any(
+            token in lower
+            for token in (
+                "device offline",
+                "not found",
+                "no devices/emulators found",
+                "protocol fault",
+                "closed",
+            )
+        )
+
+    def _cleanup_offline_wireless(self, devices: list[dict[str, Any]]) -> None:
+        """Disconnects stale `offline` wireless entries left after a phone reboot."""
+        for dev in devices:
+            serial = str(dev.get("serial", ""))
+            if dev.get("status") == "offline" and self._is_wireless_serial(serial):
+                try:
+                    self.run_cmd(["disconnect", serial], timeout=3)
+                except Exception as e:
+                    logger.debug(f"Failed to disconnect stale wireless {serial}: {e}")
+
+    @staticmethod
+    def parse_mdns_services_output(
+        out: str, service_type: str = "_adb-tls-connect._tcp"
+    ) -> list[str]:
+        return ADBClient._parse_mdns_services_output(out, service_type=service_type)
+
+    @staticmethod
+    def _parse_mdns_services_entries(
+        out: str, service_type: str = "_adb-tls-connect._tcp"
+    ) -> list[tuple[str, str]]:
+        """Parses `adb mdns services` output into `(instance_name, endpoint)` tuples."""
+        entries: list[tuple[str, str]] = []
+        seen: set[str] = set()
         for raw_line in out.splitlines():
             line = raw_line.strip()
             if not line or line.lower().startswith("list of "):
                 continue
             parts = line.split()
-            if len(parts) >= 3 and "_adb-tls-connect._tcp" in parts[1]:
+            if len(parts) >= 3 and service_type in parts[1]:
+                instance = parts[0].strip()
                 endpoint = parts[-1].strip()
-                if endpoint and endpoint not in endpoints:
-                    endpoints.append(endpoint)
-        return endpoints
+                if endpoint and endpoint not in seen:
+                    seen.add(endpoint)
+                    entries.append((instance, endpoint))
+        return entries
 
     @staticmethod
-    def _browse_macos_bonjour_wireless(timeout_s: float = 0.7) -> list[str]:
+    def _parse_mdns_services_output(
+        out: str, service_type: str = "_adb-tls-connect._tcp"
+    ) -> list[str]:
+        """Parses `adb mdns services` output into connectable endpoints."""
+        return [
+            endpoint
+            for _, endpoint in ADBClient._parse_mdns_services_entries(
+                out, service_type=service_type
+            )
+        ]
+
+    @staticmethod
+    def _browse_macos_bonjour_wireless(
+        timeout_s: float = 0.7, service_type: str = "_adb-tls-connect._tcp"
+    ) -> list[str]:
         """Discovers Android Wireless Debugging endpoints via macOS Bonjour (`dns-sd`)."""
         if sys.platform != "darwin":
             return []
         instances: list[str] = []
+        marker = f"{service_type}."
         try:
             proc = subprocess.Popen(
-                ["dns-sd", "-B", "_adb-tls-connect._tcp", "local."],
+                ["dns-sd", "-B", service_type, "local."],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -234,8 +334,8 @@ class ADBClient:
             proc.terminate()
             out, _ = proc.communicate(timeout=1.0)
             for line in out.splitlines():
-                if " Add " in line and "_adb-tls-connect._tcp." in line:
-                    inst = line.split("_adb-tls-connect._tcp.")[-1].strip()
+                if " Add " in line and marker in line:
+                    inst = line.split(marker)[-1].strip()
                     if inst and inst not in instances:
                         instances.append(inst)
         except Exception as e:
@@ -244,16 +344,18 @@ class ADBClient:
 
         endpoints: list[str] = []
         for inst in instances:
-            endpoint = ADBClient._lookup_bonjour_instance(inst)
+            endpoint = ADBClient._lookup_bonjour_instance(inst, service_type=service_type)
             if endpoint and endpoint not in endpoints:
                 endpoints.append(endpoint)
         return endpoints
 
     @staticmethod
-    def _lookup_bonjour_instance(inst: str) -> str | None:
+    def _lookup_bonjour_instance(
+        inst: str, service_type: str = "_adb-tls-connect._tcp"
+    ) -> str | None:
         try:
             proc_l = subprocess.Popen(
-                ["dns-sd", "-L", inst, "_adb-tls-connect._tcp", "local."],
+                ["dns-sd", "-L", inst, service_type, "local."],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -286,6 +388,7 @@ class ADBClient:
         """Lists connected devices with their serial, model, and status."""
         devices = self._parse_devices_output(self.run_cmd(["devices", "-l"]))
         if discover_wireless:
+            self._cleanup_offline_wireless(devices)
             has_wireless = any(
                 d["status"] == "device" and self._is_wireless_serial(d["serial"]) for d in devices
             )
@@ -397,6 +500,139 @@ class ADBClient:
         self.probe_and_connect_wireless()
         return out
 
+    def discover_pairing_endpoints(self, timeout_s: float = 0.7) -> list[tuple[str, str]]:
+        """Discovers active `_adb-tls-pairing._tcp` endpoints as `(instance, ip:port)` pairs."""
+        entries: list[tuple[str, str]] = []
+        try:
+            mdns_out = self.run_cmd(["mdns", "services"], timeout=3)
+            entries.extend(
+                self._parse_mdns_services_entries(mdns_out, service_type="_adb-tls-pairing._tcp")
+            )
+        except Exception as e:
+            logger.debug(f"adb mdns pairing discovery unavailable: {e}")
+        if not entries and sys.platform == "darwin":
+            entries.extend(
+                ("", ep)
+                for ep in self._browse_macos_bonjour_wireless(
+                    timeout_s=timeout_s, service_type="_adb-tls-pairing._tcp"
+                )
+            )
+        return entries
+
+    def pair_wireless_auto(self, pairing_code: str, *, wait_timeout_s: float = 15.0) -> str:
+        """Auto-discovers the pairing endpoint via mDNS and pairs using only the 6-digit code."""
+        code = pairing_code.strip()
+        if not code:
+            raise ValueError("Pairing code must not be empty.")
+        deadline = time.monotonic() + wait_timeout_s
+        while True:
+            entries = self.discover_pairing_endpoints()
+            if entries:
+                last_err: Exception | None = None
+                for _, endpoint in entries:
+                    try:
+                        return self.pair_wireless(endpoint, code)
+                    except Exception as e:
+                        last_err = e
+                if last_err is not None:
+                    raise last_err
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    "No Wireless Debugging pairing service found on the local network. "
+                    "Open 'Pair device with pairing code' on your phone and retry."
+                )
+            time.sleep(0.8)
+
+    @staticmethod
+    def build_wireless_qr_payload(
+        service_name: str | None = None, password: str | None = None
+    ) -> tuple[str, str, str]:
+        """Generates `(service_name, password, qr_payload)` for Android Wireless Debugging QR pairing."""
+        svc = service_name or f"ADB_WIFI_{secrets.token_hex(4)}"
+        pwd = password or secrets.token_hex(6)
+        payload = f"WIFI:T:ADB;S:{svc};P:{pwd};;"
+        return svc, pwd, payload
+
+    @staticmethod
+    def render_qr_terminal(payload: str) -> str:
+        """Renders a compact Unicode block QR code suitable for terminal display."""
+        buf = io.StringIO()
+        segno.make(payload).terminal(out=buf, compact=True)
+        return buf.getvalue()
+
+    def pair_wireless_qr(
+        self,
+        service_name: str,
+        password: str,
+        *,
+        timeout_s: float = 60.0,
+        poll_interval_s: float = 0.8,
+    ) -> str:
+        """Waits for the phone to scan the QR code, then pairs and connects automatically."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            entries = self.discover_pairing_endpoints()
+            matched = [ep for inst, ep in entries if service_name in inst] or [
+                ep for _, ep in entries
+            ]
+            for endpoint in matched:
+                try:
+                    return self.pair_wireless(endpoint, password)
+                except Exception as e:
+                    logger.debug(f"QR pairing attempt on {endpoint} failed: {e}")
+            time.sleep(poll_interval_s)
+        raise TimeoutError("Timed out waiting for phone to scan the Wireless Debugging QR code.")
+
+    def enable_wifi_from_usb(self, port: int = 5555) -> str:
+        """Switches a USB-connected phone to ADB over TCP/IP and connects wirelessly."""
+        devices = self.list_devices(discover_wireless=False)
+        usb_dev = next(
+            (
+                d
+                for d in devices
+                if d["status"] == "device"
+                and not self._is_emulator_serial(str(d["serial"]))
+                and not self._is_wireless_serial(str(d["serial"]))
+            ),
+            None,
+        )
+        if usb_dev is None:
+            raise RuntimeError("No USB Android device detected. Plug in your phone via USB first.")
+        usb_serial = str(usb_dev["serial"])
+        self.serial = usb_serial
+        ip = self._query_usb_wifi_ip()
+        if not ip:
+            raise RuntimeError(
+                "Could not determine phone Wi-Fi IP. Ensure the phone is connected to Wi-Fi."
+            )
+        self.run_cmd(["tcpip", str(port)], timeout=10)
+        endpoint = f"{ip}:{port}"
+        last_err: Exception | None = None
+        for _ in range(4):
+            time.sleep(1.0)
+            try:
+                return self.connect_device(endpoint)
+            except Exception as e:
+                last_err = e
+        raise RuntimeError(
+            f"Enabled tcpip {port} on {usb_serial} but failed to connect to {endpoint}: {last_err}"
+        )
+
+    def _query_usb_wifi_ip(self) -> str | None:
+        for cmd in (
+            ["shell", "ip", "-f", "inet", "addr", "show", "wlan0"],
+            ["shell", "ip", "route"],
+        ):
+            try:
+                out = self.run_cmd(cmd, timeout=4)
+            except Exception as e:
+                logger.debug(f"Wi-Fi IP probe failed for {cmd}: {e}")
+                continue
+            m = re.search(r"(?:inet|src)\s+(\d+\.\d+\.\d+\.\d+)", out)
+            if m and not m.group(1).startswith("127."):
+                return m.group(1)
+        return None
+
     def connect_device(self, serial: str) -> str:
         """Connects to an explicit serial (auto-running `adb connect` for wireless IP:port targets)."""
         if self._is_wireless_serial(serial):
@@ -405,8 +641,10 @@ class ADBClient:
                 res = self.run_cmd(["connect", serial], timeout=5)
                 if "connected" not in res.lower():
                     raise RuntimeError(f"Unable to connect to wireless device {serial}: {res}")
-            self._save_wireless_endpoint(serial)
         self.serial = serial
+        if self._is_wireless_serial(serial):
+            self.device_id = self._query_device_id() or self.device_id
+            self._save_wireless_endpoint(serial, device_id=self.device_id)
         self.get_screen_size(force_refresh=True)
         return serial
 
@@ -444,11 +682,17 @@ class ADBClient:
 
         # Selection priority:
         # 1. Explicit preferred serial from config if online
-        # 2. Physical device (USB or Wi-Fi phone on LAN) over localhost emulator
-        # 3. First authorized device
+        # 2. Same physical device (matched by ro.serialno) if its IP/port changed after reboot
+        # 3. Physical device (USB or Wi-Fi phone on LAN) over localhost emulator
+        # 4. First authorized device
+        preferred_device_id = self.device_id or (
+            self._lookup_cached_device_id(preferred_serial) if preferred_serial else None
+        )
         chosen = None
         if preferred_serial:
             chosen = next((d for d in authorized if d["serial"] == preferred_serial), None)
+        if chosen is None and preferred_device_id:
+            chosen = self._match_device_by_id(authorized, preferred_device_id)
         if chosen is None:
             chosen = next(
                 (d for d in authorized if not self._is_emulator_serial(str(d["serial"]))),
@@ -457,9 +701,63 @@ class ADBClient:
 
         self.serial = str(chosen["serial"])
         if self._is_wireless_serial(self.serial):
-            self._save_wireless_endpoint(self.serial)
+            self.device_id = self._query_device_id() or preferred_device_id
+            self._save_wireless_endpoint(self.serial, device_id=self.device_id)
         self.get_screen_size(force_refresh=True)
         return self.serial
+
+    def _match_device_by_id(
+        self, authorized: list[dict[str, Any]], target_device_id: str
+    ) -> dict[str, Any] | None:
+        prev_serial = self.serial
+        try:
+            for dev in authorized:
+                serial = str(dev["serial"])
+                if not self._is_wireless_serial(serial):
+                    continue
+                self.serial = serial
+                if self._query_device_id() == target_device_id:
+                    return dev
+        finally:
+            self.serial = prev_serial
+        return None
+
+    def _try_reconnect_wireless(self) -> bool:
+        """Attempts to rediscover and rebind a rebooted/disconnected wireless device."""
+        if self._reconnecting or not self.serial or not self._is_wireless_serial(self.serial):
+            return False
+        self._reconnecting = True
+        old_serial = self.serial
+        target_id = self.device_id or self._lookup_cached_device_id(old_serial)
+        try:
+            self._close_shell()
+            with contextlib.suppress(Exception):
+                self.run_cmd(["disconnect", old_serial], timeout=3)
+            self.probe_and_connect_wireless()
+            devices = self.list_devices(discover_wireless=False)
+            wireless_online = [
+                d
+                for d in devices
+                if d["status"] == "device" and self._is_wireless_serial(str(d["serial"]))
+            ]
+            if not wireless_online:
+                return False
+            chosen = (
+                self._match_device_by_id(wireless_online, target_id) if target_id else None
+            ) or wireless_online[0]
+            self.serial = str(chosen["serial"])
+            self.device_id = self._query_device_id() or target_id
+            self._save_wireless_endpoint(self.serial, device_id=self.device_id)
+            self._screen_size = None
+            logger.info(f"Reconnected wireless device {old_serial} -> {self.serial}")
+        except Exception as e:
+            logger.debug(f"Wireless reconnect failed for {old_serial}: {e}")
+            self.serial = old_serial
+            return False
+        else:
+            return True
+        finally:
+            self._reconnecting = False
 
     def get_screen_size(self, force_refresh: bool = False) -> tuple[int, int]:
         """Returns (width, height) of the device screen."""
@@ -595,6 +893,9 @@ class ADBClient:
 
     def screencap(self) -> np.ndarray:
         """Captures device screen directly into an OpenCV BGR image without disk I/O."""
+        return self._screencap_impl(allow_reconnect=True)
+
+    def _screencap_impl(self, *, allow_reconnect: bool = True) -> np.ndarray:
         # Fast raw screencap (up to 3x faster than PNG compression on mobile CPU)
         try:
             cmd = self._build_cmd(["exec-out", "screencap"])
@@ -626,9 +927,16 @@ class ADBClient:
         cmd = self._build_cmd(["exec-out", "screencap", "-p"])
         proc = subprocess.run(cmd, capture_output=True, env=sanitize_process_env(), check=False)
         if proc.returncode != 0 or not proc.stdout:
-            raise RuntimeError(
-                f"Screen capture failed: {proc.stderr.decode('utf-8', errors='ignore')}"
-            )
+            stderr = proc.stderr.decode("utf-8", errors="ignore")
+            if (
+                allow_reconnect
+                and self.serial
+                and self._is_wireless_serial(self.serial)
+                and self._is_device_lost_error(stderr)
+                and self._try_reconnect_wireless()
+            ):
+                return self._screencap_impl(allow_reconnect=False)
+            raise RuntimeError(f"Screen capture failed: {stderr}")
 
         # Decode raw PNG bytes to OpenCV image
         img_array = np.frombuffer(proc.stdout, dtype=np.uint8)

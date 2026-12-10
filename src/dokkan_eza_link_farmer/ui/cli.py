@@ -436,6 +436,37 @@ class TerminalCLI:
             on_select_stage=self._select_challenge_boss_stage,
         )
 
+    def _dispatch_connect(self, cmd_args: list[str]) -> None:
+        sub = cmd_args[0].lower() if cmd_args else ""
+        try:
+            if sub == "pair":
+                if len(cmd_args) >= 3:
+                    self.engine.adb.pair_wireless(cmd_args[1], cmd_args[2])
+                elif len(cmd_args) == 2:
+                    self.engine.adb.pair_wireless_auto(cmd_args[1])
+                else:
+                    code = self.console.input("[cyan]Pairing code (6 digits): [/cyan]").strip()
+                    self.engine.adb.pair_wireless_auto(code)
+                self.engine.connect()
+            elif sub == "qr":
+                svc, pwd, payload = self.engine.adb.build_wireless_qr_payload()
+                qr_art = self.engine.adb.render_qr_terminal(payload)
+                self.console.print(
+                    "[bold cyan]Scan this QR code from Android Wireless Debugging "
+                    "(Pair device with QR code):[/bold cyan]"
+                )
+                self.console.print(qr_art, highlight=False)
+                self.engine.adb.pair_wireless_qr(svc, pwd)
+                self.engine.connect()
+            elif sub in ("wifi", "usb-wifi"):
+                serial = self.engine.adb.enable_wifi_from_usb()
+                self.console.print(f"[green]Switched USB device to Wi-Fi: {serial}[/green]")
+            else:
+                serial = cmd_args[0] if cmd_args else None
+                self.engine.connect(serial)
+        except Exception as e:
+            self.console.print(f"[bold red]{t('cli.devices.connect_error', error=str(e))}[/]")
+
     def run(self, args: list[str] | None = None, interactive: bool | None = None) -> None:
         """Runs the CLI: executes declarative flags, monitors running tasks, or runs interactive shell."""
         effective_args = args if args is not None else getattr(self, "cli_args", [])
@@ -483,17 +514,7 @@ class TerminalCLI:
                 elif cmd == "lang":
                     self._dispatch_lang(cmd_args)
                 elif cmd == "connect":
-                    try:
-                        if len(cmd_args) >= 3 and cmd_args[0].lower() == "pair":
-                            self.engine.adb.pair_wireless(cmd_args[1], cmd_args[2])
-                            self.engine.connect()
-                        else:
-                            serial = cmd_args[0] if cmd_args else None
-                            self.engine.connect(serial)
-                    except Exception as e:
-                        self.console.print(
-                            f"[bold red]{t('cli.devices.connect_error', error=str(e))}[/]"
-                        )
+                    self._dispatch_connect(cmd_args)
                 elif cmd == "scrcpy":
                     self.engine.start_scrcpy()
                 elif cmd == "scrcpy-stop":

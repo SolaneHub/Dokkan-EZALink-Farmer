@@ -672,6 +672,226 @@ class TestADBWirelessDiscovery:
             mock_run.assert_called_once_with(["pair", "192.168.1.169:33055", "599596"], timeout=15)
             mock_probe.assert_called_once()
 
+    def test_auto_connect_matches_rebooted_phone_by_device_id_when_ip_port_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        cache_path = tmp_path / "wireless_devices.json"
+        cache_path.write_text(
+            json.dumps(
+                [
+                    {
+                        "ip": "192.168.1.169",
+                        "port": 46879,
+                        "serial": "192.168.1.169:46879",
+                        "device_id": "RZCTB0ETG9L",
+                        "ts": 1000,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            _ = timeout
+            if args == ["devices", "-l"]:
+                return (
+                    "List of devices attached\n"
+                    "192.168.1.201:39001 device product:other model:Pixel\n"
+                    "192.168.1.205:41234 device product:a53x model:SM_A536B\n"
+                )
+            if args == ["shell", "getprop", "ro.serialno"]:
+                return "OTHER123" if client.serial == "192.168.1.201:39001" else "RZCTB0ETG9L"
+            if args == ["shell", "wm", "size"]:
+                return "Physical size: 1080x2400"
+            return ""
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        chosen = client.auto_connect()
+        assert chosen == "192.168.1.205:41234"
+        assert client.device_id == "RZCTB0ETG9L"
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        assert len(cache) == 1
+        assert cache[0]["ip"] == "192.168.1.205"
+        assert cache[0]["port"] == 41234
+        assert cache[0]["device_id"] == "RZCTB0ETG9L"
+
+    def test_list_devices_disconnects_stale_offline_wireless(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        client = ADBClient(adb_path="adb")
+        disconnected: list[str] = []
+        reconnected = False
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            nonlocal reconnected
+            _ = timeout
+            if args == ["devices", "-l"]:
+                if not reconnected:
+                    return "List of devices attached\n192.168.1.169:46879 offline transport_id:1\n"
+                return (
+                    "List of devices attached\n"
+                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
+                )
+            if args[0] == "disconnect":
+                disconnected.append(args[1])
+                return f"disconnected {args[1]}"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
+            if args == ["connect", "192.168.1.169:49999"]:
+                reconnected = True
+                return "connected to 192.168.1.169:49999"
+            return ""
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        devices = client.list_devices(discover_wireless=True)
+        assert disconnected == ["192.168.1.169:46879"]
+        assert [d["serial"] for d in devices] == ["192.168.1.169:49999"]
+
+    def test_run_cmd_hot_reconnects_when_wireless_device_reboots(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import subprocess
+
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
+        client.device_id = "RZCTB0ETG9L"
+        reconnected = False
+
+        def fake_subprocess_run(
+            cmd: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            nonlocal reconnected
+            if "-s" in cmd and "192.168.1.169:46879" in cmd:
+                raise subprocess.CalledProcessError(
+                    1, cmd, stderr="error: device '192.168.1.169:46879' not found"
+                )
+            if cmd[1:] == ["disconnect", "192.168.1.169:46879"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="disconnected\n", stderr="")
+            if cmd[1:] == ["mdns", "services"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    stdout="adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n",
+                    stderr="",
+                )
+            if cmd[1:] == ["connect", "192.168.1.169:49999"]:
+                reconnected = True
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="connected to 192.168.1.169:49999\n", stderr=""
+                )
+            if cmd[1:] == ["devices", "-l"]:
+                out = (
+                    "List of devices attached\n"
+                    "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
+                    if reconnected
+                    else "List of devices attached\n"
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+            if "-s" in cmd and "192.168.1.169:49999" in cmd:
+                if cmd[-2:] == ["getprop", "ro.serialno"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="RZCTB0ETG9L\n", stderr="")
+                if cmd[-2:] == ["wm", "size"]:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, stdout="Physical size: 1080x2400\n", stderr=""
+                    )
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+        out = client.run_cmd(["shell", "wm", "size"])
+        assert out == "Physical size: 1080x2400"
+        assert client.serial == "192.168.1.169:49999"
+
+    def test_pair_wireless_auto_discovers_mdns_endpoint(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = ADBClient(adb_path="adb")
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            _ = timeout
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
+            return ""
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        with patch.object(
+            client, "pair_wireless", return_value="Successfully paired to 192.168.1.169:33055"
+        ) as mock_pair:
+            out = client.pair_wireless_auto("599596")
+            assert "Successfully paired" in out
+            mock_pair.assert_called_once_with("192.168.1.169:33055", "599596")
+
+    def test_build_and_pair_wireless_qr(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        svc, pwd, payload = ADBClient.build_wireless_qr_payload("ADB_WIFI_test123", "secretpw")
+        assert payload == "WIFI:T:ADB;S:ADB_WIFI_test123;P:secretpw;;"
+        qr_art = ADBClient.render_qr_terminal(payload)
+        assert len(qr_art.splitlines()) > 5
+
+        client = ADBClient(adb_path="adb")
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            _ = timeout
+            if args == ["mdns", "services"]:
+                return "ADB_WIFI_test123\t_adb-tls-pairing._tcp.\t192.168.1.169:37777\n"
+            return ""
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        with patch.object(
+            client, "pair_wireless", return_value="Successfully paired to 192.168.1.169:37777"
+        ) as mock_pair:
+            out = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
+            assert "Successfully paired" in out
+            mock_pair.assert_called_once_with("192.168.1.169:37777", "secretpw")
+
+    def test_enable_wifi_from_usb(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from dokkan_eza_link_farmer.core.system_tools import AppPaths
+
+        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+
+        def fake_sleep(_seconds: float) -> None:
+            return None
+
+        monkeypatch.setattr(time, "sleep", fake_sleep)
+        client = ADBClient(adb_path="adb")
+        wifi_connected = False
+
+        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+            nonlocal wifi_connected
+            _ = timeout
+            if args == ["devices", "-l"]:
+                base = "List of devices attached\nRZCTB0ETG9L device product:a53x model:SM_A536B\n"
+                if wifi_connected:
+                    base += "192.168.1.169:5555 device product:a53x model:SM_A536B\n"
+                return base
+            if args == ["shell", "ip", "-f", "inet", "addr", "show", "wlan0"]:
+                return "26: wlan0: <BROADCAST,MULTICAST,UP>\n    inet 192.168.1.169/24 brd 192.168.1.255 scope global wlan0\n"
+            if args == ["tcpip", "5555"]:
+                return "restarting in TCP mode port: 5555"
+            if args == ["connect", "192.168.1.169:5555"]:
+                wifi_connected = True
+                return "connected to 192.168.1.169:5555"
+            if args == ["shell", "getprop", "ro.serialno"]:
+                return "RZCTB0ETG9L"
+            if args == ["shell", "wm", "size"]:
+                return "Physical size: 1080x2400"
+            return ""
+
+        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        serial = client.enable_wifi_from_usb()
+        assert serial == "192.168.1.169:5555"
+        assert client.serial == "192.168.1.169:5555"
+
 
 class TestHomogeneousAgedMeatRefill:
     """Verifies balanced/homogeneous S (20), M (60), L (100) Aged Meat consumption and meat flag."""
