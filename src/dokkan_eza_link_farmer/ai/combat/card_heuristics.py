@@ -245,7 +245,8 @@ def _survives_phase_requirements(
         if p_dodge >= 100 and not is_orb_dependent:
             return True
         if not p_guard and p_dr >= 75:
-            return True
+            eff_sa = max(phase_sa, max_boss_sa)
+            return p_dr >= 88 if eff_sa >= 4_500_000 else True
         if not p_guard or has_unshielded_hit_gate or has_on_hit_fragility:
             return False
         return bool(
@@ -255,6 +256,7 @@ def _survives_phase_requirements(
                 prof.has_revive
                 and prof.guard_turns_limit is None
                 and not prof.has_domain_only_guard
+                and max(phase_sa, max_boss_sa) < 3_500_000
             )
         )
 
@@ -360,7 +362,15 @@ def is_slot1_viable(
     if is_long_event and prof.dr_turns_limit and prof.dr_turns_limit <= 6 and dr < 50:
         dr = 0
 
-    dodge = 0 if cancels_dodge else max(prof.dodge_chance_percent, int(team_def.get("dodge", 0)))
+    has_passive_txt = bool((getattr(card, "passive_skill", "") or "").strip())
+    dodge = (
+        0
+        if cancels_dodge
+        else max(
+            prof.base_dodge if has_passive_txt else prof.dodge_chance_percent,
+            int(team_def.get("dodge", 0)),
+        )
+    )
 
     has_slot1_trigger = prof.has_slot1_def_text_clause or prof.has_slot_1_buff
     has_slot1_def = prof.has_slot1_guard_text or prof.slot_1_dr > 0
@@ -385,18 +395,21 @@ def is_slot1_viable(
             dodge = max(dodge, prof.enemy_conditional_dodge)
 
     max_boss_sa = max(
-        ((getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3)) for p in phases),
+        (
+            max(
+                getattr(p, "peak_sa_damage", 0) or 0,
+                getattr(p, "estimated_sa_damage", 0) or (getattr(p, "atk", 0) * 3),
+            )
+            for p in phases
+        ),
         default=0,
     )
-    slot1_has_guard = has_guard or (
-        slot1_exclusive and (prof.has_slot1_guard_text or prof.has_slot_1_only_guard)
-    )
+    slot1_has_guard = has_guard or (slot1_exclusive and prof.has_slot_1_only_guard)
 
     if (prof.has_pre_attack_only_dr or prof.pre_attack_ki_req is not None) and not slot1_has_guard:
         return False
 
     is_orb_dependent = prof.has_orb_conditional_defense
-    has_passive_txt = bool((getattr(card, "passive_skill", "") or "").strip())
     base_uncond_dodge = (
         0
         if cancels_dodge
@@ -435,7 +448,10 @@ def is_slot1_viable(
                 p_dr = max(p_dr, int(team_def["dr"]))
             if team_bypass and bool(team_def.get("guard")):
                 p_guard = True
-            phase_sa = getattr(phase, "estimated_sa_damage", 0) or (getattr(phase, "atk", 0) * 3)
+            phase_sa = max(
+                getattr(phase, "peak_sa_damage", 0) or 0,
+                getattr(phase, "estimated_sa_damage", 0) or (getattr(phase, "atk", 0) * 3),
+            )
             if not _survives_phase_requirements(
                 prof,
                 p_dr,
@@ -535,11 +551,18 @@ def evaluate_kit_power(
             breakdown["composite_timed_dodge"] = 16.0
 
     mech_score = 0.0
+    m = prof.mechanics
     for enabled, pts, key in (
         (prof.has_revive, 10.0, "revive"),
         (prof.has_standby, 8.0, "standby"),
         (prof.has_target_taunt, 10.0, "taunt"),
         (prof.has_domain, 6.0, "domain"),
+        (m.has_scouter, 6.0, "scouter"),
+        (m.has_ally_cover, 6.0, "ally_cover"),
+        (m.has_sa_nullify or m.has_ki_blast_absorb, 6.0, "sa_nullify"),
+        (m.has_survive_ko, 5.0, "survive_ko"),
+        (m.has_action_break, 4.0, "action_break"),
+        (m.has_giant_form, 4.0, "giant_form"),
     ):
         if enabled:
             mech_score += pts
@@ -549,19 +572,39 @@ def evaluate_kit_power(
     if prof.has_support:
         util_score += 8.0
         breakdown["support"] = 8.0
+    if m.ally_support_dr_pct > 0:
+        dr_sup_pts = min(8.0, m.ally_support_dr_pct * 0.5)
+        util_score += dr_sup_pts
+        breakdown["ally_dr_support"] = dr_sup_pts
+    if m.ally_support_turns >= 2 and (m.ally_support_def_pct >= 30 or m.ally_support_atk_pct >= 30):
+        util_score += 4.0
+        breakdown["multi_turn_support"] = 4.0
     if prof.has_orb_changing:
         util_score += 6.0
         breakdown["orb_changing"] = 6.0
+    if m.has_heal and m.heal_hp_pct > 0:
+        heal_pts = min(5.0, max(2.0, m.heal_hp_pct * 0.1))
+        util_score += heal_pts
+        breakdown["heal"] = heal_pts
+    if m.has_guaranteed_hit or m.cancels_enemy_evasion:
+        util_score += 3.0
+        breakdown["guaranteed_hit"] = 3.0
 
     atk_score = 0.0
     for enabled, pts, key in (
         (prof.has_additionals_or_crit, 6.0, "additionals_crit"),
         (prof.has_stacking_atk, 4.0, "stack_atk"),
         (prof.has_active_skill, 4.0, "active_skill"),
+        (m.has_counter, 6.0, "counter"),
+        (m.is_effective_all_types, 3.0, "effective_all_types"),
     ):
         if enabled:
             atk_score += pts
             breakdown[key] = pts
+    if m.additional_sa_count >= 1:
+        add_sa_pts = min(6.0, m.additional_sa_count * 3.0)
+        atk_score += add_sa_pts
+        breakdown["additional_sa"] = add_sa_pts
 
     tier_score = 0.0
     if getattr(card, "is_lr", False):

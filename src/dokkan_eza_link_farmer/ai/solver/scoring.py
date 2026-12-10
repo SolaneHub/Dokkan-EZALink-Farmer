@@ -12,10 +12,7 @@ from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     is_covered_by_leader,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.combat.damage_engine import (
-    calculate_damage_taken,
-    check_type_matchup,
-)
+from dokkan_eza_link_farmer.ai.combat.damage_engine import calculate_damage_taken
 from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
 from dokkan_eza_link_farmer.ai.combat.stats_engine import (
     StructuredCardMechanics,
@@ -24,7 +21,6 @@ from dokkan_eza_link_farmer.ai.combat.stats_engine import (
     compute_defense_profile,
     compute_multi_form_profiles,
 )
-from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import score_structured_mechanics
 from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
@@ -36,12 +32,15 @@ from dokkan_eza_link_farmer.ai.solver.gimmicks import (
     PhaseSnapshot,
     SolveEvalCache,
     StageContext,
+    apply_team_def_multiplier,
     build_stage_context,
     classify_defensive_tier,
     evaluate_boss_gimmicks,
     get_base_form_name,
     get_phase_matchup_and_class,
     resolve_enemy_cond,
+    score_card_structured_mechanics,
+    score_team_and_transformation_synergy,
 )
 
 if TYPE_CHECKING:
@@ -152,8 +151,7 @@ def has_sufficient_combined_lead(boost_l: float, boost_f: float) -> bool:
 
 def _try_structured_profile(card: DokkanCard, lead_pct: float) -> StructuredDefenseProfile | None:
     """Best-effort lookup of 55% HiPo / Link Lv.10 structured defense profile."""
-    cid = int(getattr(card, "id", 0) or 0)
-    if cid <= 0:
+    if (cid := int(getattr(card, "id", 0) or 0)) <= 0:
         return None
     try:
         prof = compute_defense_profile(cid, lead_pct=lead_pct, cache_only=True)
@@ -164,8 +162,7 @@ def _try_structured_profile(card: DokkanCard, lead_pct: float) -> StructuredDefe
 
 def _try_card_mechanics(card: DokkanCard) -> StructuredCardMechanics | None:
     """Best-effort lookup of cached structured Active Skill, Domain, Standby, and transform IDs."""
-    cid = int(getattr(card, "id", 0) or 0)
-    if cid <= 0:
+    if (cid := int(getattr(card, "id", 0) or 0)) <= 0:
         return None
     try:
         return compute_card_mechanics(cid, cache_only=True)
@@ -321,6 +318,7 @@ def _score_slot_and_kit_components(
     lead_pct: float,
     base_s1: bool,
     team_def: dict[str, Any],
+    selected_team: list[DokkanCard] | None,
     boss_stage: BossStage | None,
     ctx: StageContext | None,
     eval_cache: SolveEvalCache | None,
@@ -364,7 +362,7 @@ def _score_slot_and_kit_components(
         counter_points.append(
             "Slot 2 Anchor Specialist: Guaranteed Guard when attacking 2nd/3rd, safely protected from pre-attack Slot 1 Super Attacks"
         )
-    if prof.has_pre_attack_only_dr:
+    if prof.has_pre_attack_only_dr and int(team_def.get("post_attack_dr", 0) or 0) < 30:
         pre_at_dr = prof.pre_attack_dr or 50
         ki_req = prof.pre_attack_ki_req
         score -= 20.0
@@ -429,90 +427,11 @@ def _score_slot_and_kit_components(
     score += gimmick_delta
     counter_points.extend(g_counters)
     penalty_points.extend(g_penalties)
-
-    if card.transformations:
-        for form in card.transformations:
-            if form.min_turn >= 4:
-                t_score = 0.0
-                pt = form.passive_tags
-                if pt.has_guard:
-                    t_score += 10.0
-                if pt.dr_base_percent >= 40:
-                    t_score += 10.0
-                if pt.has_revive or pt.has_taunt:
-                    t_score += 12.0
-                if form.sa_tags.stacks_def:
-                    t_score += 8.0
-                if ctx is not None:
-                    target_phases = ctx.phases[1:] if ctx.num_phases >= 3 else ctx.phases
-                    if any(
-                        not ps.is_rainbow and check_type_matchup(form.element, ps.element) > 0
-                        for ps in target_phases
-                    ):
-                        t_score += 12.0
-                score += t_score * 0.5
-                counter_points.append(
-                    f"Transformation '{form.form_name}' (Turn {form.min_turn}+) adds late-game power (+{t_score * 0.5:.1f} pts)"
-                )
-            elif form.min_turn > 1:
-                t_score = (6.0 if form.passive_tags.has_guard else 0.0) + (
-                    6.0 if form.passive_tags.dr_base_percent >= 40 else 0.0
-                )
-                if ctx is not None:
-                    target_phases = ctx.phases[:2] if ctx.num_phases >= 2 else ctx.phases
-                    if any(
-                        not ps.is_rainbow and check_type_matchup(form.element, ps.element) > 0
-                        for ps in target_phases
-                    ):
-                        t_score += 8.0
-                score += t_score * 0.3
+    score += score_team_and_transformation_synergy(
+        card, prof, team_def, selected_team, ctx, counter_points
+    )
 
     return score
-
-
-def _score_structured_mechanics_component(
-    card: DokkanCard,
-    prof: Any,
-    lead_cls: str,
-    selected_team: list[DokkanCard] | None,
-    card_mech: Any,
-    form_profiles: dict[int, Any],
-    counter_points: list[str],
-    penalty_points: list[str],
-) -> float:
-    """Scores structured active/domain/standby mechanics when available."""
-    if card_mech is None:
-        return 0.0
-    has_act = bool((card.active_skill_name or card.active_skill_effect or "").strip())
-    has_stb = bool((card.standby_skill_name or card.standby_skill_effect or "").strip())
-    has_dom = bool(prof.has_domain or has_act)
-    has_dom_conflict = bool(
-        has_dom
-        and card_mech.domain is not None
-        and selected_team
-        and any(
-            m.id != card.id
-            and (m.has_domain or ((mm := _try_card_mechanics(m)) and mm.domain is not None))
-            for m in selected_team
-        )
-    )
-    st_prof = (
-        form_profiles.get(card_mech.standby.standby_form_id)
-        if (has_stb and card_mech.standby)
-        else None
-    )
-    m_delta, m_counters, m_penalties = score_structured_mechanics(
-        active=card_mech.active if has_act else None,
-        domain=card_mech.domain if has_dom else None,
-        standby=card_mech.standby if has_stb else None,
-        leader_class=lead_cls,
-        standby_dr=st_prof.pre_hit_dr if st_prof is not None else 0.0,
-        standby_guard=st_prof.pre_hit_guard if st_prof is not None else False,
-        has_team_domain_conflict=has_dom_conflict,
-    )
-    counter_points.extend(m_counters)
-    penalty_points.extend(m_penalties)
-    return m_delta
 
 
 def _score_phase_simulation_outcomes(
@@ -523,6 +442,7 @@ def _score_phase_simulation_outcomes(
     enemy_matched: bool,
     struct_prof: Any,
     team_dr: int,
+    team_post_dr: int,
     team_guard: bool,
     team_dodge: int,
     cached_sim: tuple[Any, ...],
@@ -562,7 +482,7 @@ def _score_phase_simulation_outcomes(
     post_attack_dr = prof.post_attack_dr_percent
     if struct_prof is not None:
         pre_hit_dr = max(round(struct_prof.pre_hit_dr), team_dr)
-        post_attack_dr = max(round(struct_prof.post_attack_dr), team_dr)
+        post_attack_dr = max(round(struct_prof.post_attack_dr), team_post_dr)
         dodge_pct = max(round(struct_prof.dodge_chance), team_dodge)
         has_pass_guard = bool(struct_prof.pre_hit_guard) or team_guard
         incremental_post_dr = max(0, post_attack_dr - pre_hit_dr)
@@ -698,7 +618,13 @@ def _try_cached_or_ineligible_evaluation(
 ) -> CandidateEvaluation | None:
     """Returns a cached or leader-ineligible CandidateEvaluation if evaluation can short-circuit."""
     if eval_cache is not None and not (
-        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
+        selected_team
+        and (
+            prof.team_conditional_buffs
+            or prof.has_team_exchange_condition
+            or prof.has_reversible_exchange
+            or card.unit_super_attacks
+        )
     ):
         pair_key = (id(card), id(leader), lead_pct)
         cached_base: CandidateEvaluation | None = eval_cache.base_eval_by_pair.get(pair_key)
@@ -829,7 +755,13 @@ def evaluate_card(
         else {}
     )
     if eval_cache is not None and not (
-        selected_team and (prof.team_conditional_buffs or prof.exchange_unlock_categories)
+        selected_team
+        and (
+            prof.team_conditional_buffs
+            or prof.has_team_exchange_condition
+            or prof.has_reversible_exchange
+            or card.unit_super_attacks
+        )
     ):
         base_s1 = eval_cache.base_slot1(card, boss_stage)
     else:
@@ -846,6 +778,7 @@ def evaluate_card(
         lead_pct,
         base_s1,
         team_def,
+        selected_team,
         boss_stage,
         ctx,
         eval_cache,
@@ -868,32 +801,38 @@ def evaluate_card(
     struct_prof = _try_structured_profile(card, lead_pct)
     card_mech = _try_card_mechanics(card)
     form_profiles = _try_multi_form_profiles(card, lead_pct, card_mech)
-    score += _score_structured_mechanics_component(
+    score += score_card_structured_mechanics(
         card,
         prof,
         lead_cls,
         selected_team,
         card_mech,
         form_profiles,
+        ctx,
         counter_points,
         penalty_points,
+        _try_card_mechanics,
     )
 
     if eval_cache is not None and (id(card), lead_pct) in eval_cache.sot_def_by_key:
-        est_sot_def = eval_cache.sot_def_by_key[(id(card), lead_pct)]
+        base_est_sot_def = eval_cache.sot_def_by_key[(id(card), lead_pct)]
     else:
-        est_sot_def = (
+        base_est_sot_def = (
             int(struct_prof.pre_attack_def)
             if (struct_prof is not None and struct_prof.pre_attack_def > 0)
             else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof)
         )
         if eval_cache is not None:
-            eval_cache.sot_def_by_key[(id(card), lead_pct)] = est_sot_def
-    est_post_sa_def = (
+            eval_cache.sot_def_by_key[(id(card), lead_pct)] = base_est_sot_def
+    base_est_post_sa_def = (
         int(struct_prof.post_attack_def)
         if (struct_prof is not None and struct_prof.post_attack_def > 0)
-        else int(est_sot_def * (1.5 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0))
+        else int(
+            base_est_sot_def * (1.5 if (prof.raises_def_on_sa or prof.has_stacking_def) else 1.0)
+        )
     )
+    est_sot_def = apply_team_def_multiplier(base_est_sot_def, prof, team_def)
+    est_post_sa_def = apply_team_def_multiplier(base_est_post_sa_def, prof, team_def)
 
     enemy_matched = (
         resolve_enemy_cond(card, prof, ctx, eval_cache)[0]
@@ -901,12 +840,21 @@ def evaluate_card(
         else False
     )
     team_dr = int(team_def.get("dr", 0) or 0) if team_def else 0
+    team_post_dr = int(team_def.get("post_attack_dr", team_dr) or 0) if team_def else 0
+    team_def_bonus = int(team_def.get("def_pct_bonus", 0) or 0) if team_def else 0
     team_guard = bool(team_def.get("guard", False)) if team_def else False
     team_dodge = int(team_def.get("dodge", 0) or 0) if team_def else 0
-    sim_cache_key = (hash((id(card), lead_pct, team_dr, team_guard, team_dodge)), lead_pct)
-    has_team_rev_cond = bool(prof.exchange_unlock_categories and selected_team)
+    sim_cache_key = (
+        hash((id(card), lead_pct, team_dr, team_post_dr, team_def_bonus, team_guard, team_dodge)),
+        lead_pct,
+    )
+    has_team_rev_cond = bool(
+        (prof.has_team_exchange_condition or prof.has_reversible_exchange) and selected_team
+    )
     exchange_unlocked_t1 = (
-        resolve_exchange_unlock_turn(card, prof, selected_team) == 1 if has_team_rev_cond else False
+        resolve_exchange_unlock_turn(card, prof, selected_team) < (prof.exchange_unlock_turn or 99)
+        if has_team_rev_cond
+        else False
     )
     cached_sim = (
         eval_cache.phase_sim_by_key.get(sim_cache_key)
@@ -938,6 +886,7 @@ def evaluate_card(
         enemy_matched,
         struct_prof,
         team_dr,
+        team_post_dr,
         team_guard,
         team_dodge,
         cached_sim,

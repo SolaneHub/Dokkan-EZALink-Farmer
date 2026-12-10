@@ -10,7 +10,15 @@ from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
     is_slot1_viable,
 )
 from dokkan_eza_link_farmer.ai.combat.damage_engine import check_type_matchup
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
+from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import score_structured_mechanics
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+    calculate_team_conditional_defense,
+    get_defense_profile,
+)
+from dokkan_eza_link_farmer.ai.solver.mechanics_scoring import (
+    score_generalized_mechanics,
+)
 
 if TYPE_CHECKING:
     from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
@@ -580,6 +588,11 @@ def evaluate_boss_gimmicks(
                 f"Enemy Condition Satisfied: ({req_desc}) present across all phases, granting full conditional defense (+20.0)"
             )
 
+    gen_delta, gen_counters, gen_penalties = score_generalized_mechanics(prof, ctx)
+    delta += gen_delta
+    counters.extend(gen_counters)
+    penalties.extend(gen_penalties)
+
     if eval_cache is not None:
         eval_cache.gimmicks_by_id[id(card)] = (delta, list(counters), list(penalties))
     return delta, counters, penalties
@@ -705,19 +718,232 @@ def select_mission_and_flex_subs(
     return picked[:5]
 
 
+def score_card_structured_mechanics(
+    card: DokkanCard,
+    prof: Any,
+    lead_cls: str,
+    selected_team: list[DokkanCard] | None,
+    card_mech: Any,
+    form_profiles: dict[int, Any],
+    ctx: StageContext | None,
+    counter_points: list[str],
+    penalty_points: list[str],
+    mech_lookup: Any,
+) -> float:
+    """Scores structured active/domain/standby/finish/unit-SA/EX-SA mechanics when available."""
+    unit_sas = card.unit_super_attacks or (card_mech.unit_super_attacks if card_mech else ())
+    ex_sa = card.ex_super_attack or (card_mech.ex_super_attack if card_mech else None)
+    if card_mech is None and not unit_sas and ex_sa is None:
+        return 0.0
+    has_act = bool((card.active_skill_name or card.active_skill_effect or "").strip())
+    has_stb = bool((card.standby_skill_name or card.standby_skill_effect or "").strip())
+    has_dom = bool(prof.has_domain or has_act)
+    has_dom_conflict = bool(
+        has_dom
+        and card_mech is not None
+        and card_mech.domain is not None
+        and selected_team
+        and any(
+            m.id != card.id and (m.has_domain or ((mm := mech_lookup(m)) and mm.domain is not None))
+            for m in selected_team
+        )
+    )
+    st_obj = card_mech.standby if (card_mech and has_stb) else None
+    st_prof = form_profiles.get(st_obj.standby_form_id) if st_obj else None
+    m_delta, m_counters, m_penalties = score_structured_mechanics(
+        active=card_mech.active if (card_mech and has_act) else None,
+        domain=card_mech.domain if (card_mech and has_dom) else None,
+        standby=st_obj,
+        leader_class=lead_cls,
+        standby_dr=st_prof.pre_hit_dr if st_prof is not None else 0.0,
+        standby_guard=st_prof.pre_hit_guard if st_prof is not None else False,
+        has_team_domain_conflict=has_dom_conflict,
+        unit_super_attacks=unit_sas,
+        ex_super_attack=ex_sa,
+        self_card=card,
+        selected_team=selected_team,
+        base_stacks_def=bool(prof.has_stacking_def),
+        has_multi_enemy_phase=bool(ctx and any(ps.is_multi_enemy for ps in ctx.phases)),
+    )
+    counter_points.extend(m_counters)
+    penalty_points.extend(m_penalties)
+    return m_delta
+
+
+@dataclass(frozen=True, slots=True)
+class _FormTeamProxy:
+    """Lightweight duck-typed card proxy for evaluating a sub-form's team-conditional passive."""
+
+    id: int
+    element: int
+    categories: tuple[str, ...]
+    passive_skill: str
+    super_attack: str = ""
+    active_skill_effect: str = ""
+
+
+def evaluate_form_team_defense(
+    form: Any,
+    base_card: Any,
+    selected_team: Any,
+) -> dict[str, Any]:
+    """Evaluates calculate_team_conditional_defense for a transformed/exchange CardForm."""
+    p_txt = str(getattr(form, "passive_skill_text", "") or "").strip()
+    if not p_txt or not selected_team:
+        return {}
+    proxy = _FormTeamProxy(
+        id=int(getattr(form, "form_id", 0) or getattr(base_card, "id", 0) or 0),
+        element=int(getattr(form, "element", 0) or getattr(base_card, "element", 0) or 0),
+        categories=tuple(getattr(base_card, "categories", None) or ()),
+        passive_skill=p_txt,
+        super_attack=str(getattr(form, "super_attack_text", "") or ""),
+    )
+    return calculate_team_conditional_defense(proxy, list(selected_team))
+
+
+def apply_team_def_multiplier(base_def: int, prof: Any, team_def: dict[str, Any] | None) -> int:
+    """Applies active team-conditional DEF% bonuses (on-receive multiplicative + SOT additive) to DEF."""
+    if not team_def or base_def <= 0:
+        return base_def
+    total_bonus = int(team_def.get("def_pct_bonus", 0) or 0)
+    if total_bonus <= 0:
+        return base_def
+    on_recv = int(team_def.get("on_receive_def_pct", 0) or 0)
+    sot_add = max(0, total_bonus - on_recv)
+    sot_denom = 100.0 + max(float(getattr(prof, "sot_def_pct", 0) or 0), 100.0)
+    sot_mult = 1.0 + (sot_add / sot_denom) if sot_add > 0 else 1.0
+    recv_mult = min(3.5, 1.0 + (on_recv / 100.0)) if on_recv > 0 else 1.0
+    return int(base_def * sot_mult * recv_mult)
+
+
+def score_team_and_transformation_synergy(
+    card: Any,
+    prof: Any,
+    team_def: dict[str, Any],
+    selected_team: Any,
+    ctx: StageContext | None,
+    counter_points: list[str],
+) -> float:
+    """Scores team-unlocked orb/Ki/AA/Support extras and transformations / Reversible Exchange forms."""
+    delta = 0.0
+    if team_def:
+        ki_orb = int(team_def.get("ki_with_orb_bonus", 0) or 0)
+        if ki_orb >= 3:
+            ki_pts = round(min(6.0, ki_orb * 0.55), 1)
+            delta += ki_pts
+            counter_points.append(
+                f"Orb Ki Burst: +{ki_orb} Ki with >=1 Ki Sphere obtained guarantees 18-24 Ki threshold (+{ki_pts})"
+            )
+        if team_def.get("grants_additional_sa", False):
+            delta += 4.0
+            counter_points.append(
+                "Team/Orb Milestone: unlocks guaranteed Additional Super Attack (+4.0)"
+            )
+        sup_pct = int(team_def.get("ally_support_pct", 0) or 0)
+        if sup_pct >= 20:
+            sup_pts = round(min(8.0, sup_pct * 0.16), 1)
+            delta += sup_pts
+            counter_points.append(
+                f"Team/Orb Support Milestone: unlocks +{sup_pct}% allies' ATK & DEF support (+{sup_pts})"
+            )
+
+    if not card.transformations:
+        return delta
+
+    rev_unlock_turn = (
+        resolve_exchange_unlock_turn(card, prof, selected_team)
+        if prof.has_reversible_exchange
+        else 99
+    )
+    for form in card.transformations:
+        pt = form.passive_tags
+        f_tdef = (
+            evaluate_form_team_defense(form, card, selected_team)
+            if (selected_team and (pt.team_conditional_buffs or prof.has_reversible_exchange))
+            else {}
+        )
+        eff_guard = bool(
+            f_tdef.get("guard", False)
+            or pt.pre_hit_guard
+            or pt.is_guard_unconditional
+            or (pt.has_guard and not pt.has_orb_conditional_guard and not pt.team_conditional_buffs)
+        )
+        eff_dr = max(int(pt.dr_base_percent), int(f_tdef.get("dr", 0) or 0))
+        eff_dodge = max(int(pt.dodge_chance_percent), int(f_tdef.get("dodge", 0) or 0))
+        eff_sup = int(f_tdef.get("ally_support_pct", 0) or 0)
+        eff_ki_orb = int(f_tdef.get("ki_with_orb_bonus", 0) or 0)
+        eff_turn = rev_unlock_turn if prof.has_reversible_exchange else int(form.min_turn)
+
+        if prof.has_reversible_exchange and f_tdef and (eff_dr >= 40 or eff_dodge >= 70):
+            r_score = (10.0 if eff_guard else 0.0) + (12.0 if eff_dr >= 40 else 0.0)
+            if eff_dodge >= 70:
+                r_score += 8.0
+            if eff_sup >= 20:
+                r_score += min(8.0, eff_sup * 0.15)
+            if eff_ki_orb >= 3:
+                r_score += min(4.0, eff_ki_orb * 0.4)
+            weight = 0.75 if eff_turn <= 1 else (0.55 if eff_turn <= 3 else 0.45)
+            pts = round(r_score * weight, 1)
+            delta += pts
+            counter_points.append(
+                f"Reversible Exchange '{form.form_name}' (Turn {eff_turn}+) activates team kit ({eff_dr}% DR"
+                f"{', Guard' if eff_guard else ''}"
+                f"{f', {eff_dodge}% Dodge' if eff_dodge >= 50 else ''}"
+                f"{f', +{eff_sup}% Support' if eff_sup >= 20 else ''}) (+{pts} pts)"
+            )
+            continue
+
+        if form.min_turn >= 4:
+            t_score = 0.0
+            if eff_guard:
+                t_score += 10.0
+            if eff_dr >= 40:
+                t_score += 10.0
+            if pt.has_revive or pt.has_taunt:
+                t_score += 12.0
+            if form.sa_tags.stacks_def:
+                t_score += 8.0
+            if ctx is not None:
+                target_phases = ctx.phases[1:] if ctx.num_phases >= 3 else ctx.phases
+                if any(
+                    not ps.is_rainbow and check_type_matchup(form.element, ps.element) > 0
+                    for ps in target_phases
+                ):
+                    t_score += 12.0
+            delta += t_score * 0.5
+            counter_points.append(
+                f"Transformation '{form.form_name}' (Turn {form.min_turn}+) adds late-game power (+{t_score * 0.5:.1f} pts)"
+            )
+        elif form.min_turn > 1:
+            t_score = (6.0 if eff_guard else 0.0) + (6.0 if eff_dr >= 40 else 0.0)
+            if ctx is not None:
+                target_phases = ctx.phases[:2] if ctx.num_phases >= 2 else ctx.phases
+                if any(
+                    not ps.is_rainbow and check_type_matchup(form.element, ps.element) > 0
+                    for ps in target_phases
+                ):
+                    t_score += 8.0
+            delta += t_score * 0.3
+    return delta
+
+
 __all__ = [
     "PhaseSnapshot",
     "SolveEvalCache",
     "StageContext",
     "_compress_unit_surplus",
     "apply_self_orb_changer_credit",
+    "apply_team_def_multiplier",
     "build_stage_context",
     "classify_defensive_tier",
     "compute_domain_clash_penalty",
     "compute_weakest_link_penalty",
     "evaluate_boss_gimmicks",
+    "evaluate_form_team_defense",
     "get_base_form_name",
     "get_phase_matchup_and_class",
     "resolve_enemy_cond",
+    "score_card_structured_mechanics",
+    "score_team_and_transformation_synergy",
     "select_mission_and_flex_subs",
 ]

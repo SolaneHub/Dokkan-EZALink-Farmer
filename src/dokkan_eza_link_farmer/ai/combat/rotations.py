@@ -32,13 +32,17 @@ if TYPE_CHECKING:
 
 
 def evaluate_rotation_pair(
-    card_a: DokkanCard, card_b: DokkanCard, boss_stage: Any = None
+    card_a: DokkanCard,
+    card_b: DokkanCard,
+    boss_stage: Any = None,
+    *,
+    team: list[DokkanCard] | None = None,
 ) -> RotationPair:
     """Determines who should be in Slot 1 (tank/defensive anchor) and Slot 2 (damage/link partner)."""
     score, shared, shared_ki = calculate_link_synergy(card_a, card_b)
 
-    a_def_priority = calculate_slot1_def_priority(card_a, boss_stage=boss_stage)
-    b_def_priority = calculate_slot1_def_priority(card_b, boss_stage=boss_stage)
+    a_def_priority = calculate_slot1_def_priority(card_a, boss_stage=boss_stage, team=team)
+    b_def_priority = calculate_slot1_def_priority(card_b, boss_stage=boss_stage, team=team)
 
     kit_a, _ = evaluate_kit_power(card_a)
     kit_b, _ = evaluate_kit_power(card_b)
@@ -46,8 +50,8 @@ def evaluate_rotation_pair(
     a_locked = getattr(card_a, "id", None) in SLOT_2_3_LOCKED_IDS
     b_locked = getattr(card_b, "id", None) in SLOT_2_3_LOCKED_IDS
 
-    a_s1_viable = is_slot1_viable(card_a, boss_stage)
-    b_s1_viable = is_slot1_viable(card_b, boss_stage)
+    a_s1_viable = is_slot1_viable(card_a, boss_stage, team=team)
+    b_s1_viable = is_slot1_viable(card_b, boss_stage, team=team)
 
     if not a_s1_viable and not b_s1_viable:
         phases: list[Any] = getattr(boss_stage, "phases", None) or []
@@ -97,7 +101,7 @@ def evaluate_rotation_pair(
 
     if (
         shared
-        and is_slot1_viable(slot1, boss_stage)
+        and is_slot1_viable(slot1, boss_stage, team=team)
         and (
             getattr(slot2, "has_stacking_def", False)
             or getattr(slot2, "has_on_hit_defense", False)
@@ -158,9 +162,13 @@ def optimize_rotations_for_team(
     locks_slots_any = has_coercion_lock(boss_stage)
     s1_map = {
         id(c): (
-            eval_cache.base_slot1(c, boss_stage)
-            if eval_cache is not None
-            else is_slot1_viable(c, boss_stage)
+            is_slot1_viable(c, boss_stage, team=cards)
+            if get_defense_profile(c).team_conditional_buffs
+            else (
+                eval_cache.base_slot1(c, boss_stage)
+                if eval_cache is not None
+                else is_slot1_viable(c, boss_stage)
+            )
         )
         for c in cards
     }
@@ -201,14 +209,29 @@ def optimize_rotations_for_team(
                 if ev.estimated_damage_taken is not None:
                     ev_dmg_map[id(c)] = ev.estimated_damage_taken
     team_s1_count = sum(1 for c in cards if s1_map[id(c)])
-    s1_anchor_map = {id(c): calculate_slot1_anchor_weight(c, boss_stage=boss_stage) for c in cards}
+    s1_anchor_map: dict[int, float] = {}
+    for c in cards:
+        w = calculate_slot1_anchor_weight(c, boss_stage=boss_stage, team=cards)
+        if w <= 0.0 and team_s1_count < 2 and c.id not in SLOT_2_3_LOCKED_IDS:
+            c_prof = get_defense_profile(c)
+            if not (
+                c_prof.has_post_attack_dr
+                or c_prof.has_pre_attack_only_dr
+                or c_prof.has_slot_2_3_guard
+                or c_prof.has_orb_conditional_defense
+            ):
+                w = (
+                    max(0.0, calculate_slot1_def_priority(c, boss_stage=boss_stage, team=cards))
+                    * 0.9
+                )
+        s1_anchor_map[id(c)] = w
     s2_partner_map = {
         id(c): calculate_slot2_partner_weight(c, boss_stage=boss_stage) for c in cards
     }
 
     n = len(cards)
     pair_cache: dict[tuple[int, int], RotationPair] = {
-        (i, j): evaluate_rotation_pair(cards[i], cards[j], boss_stage=boss_stage)
+        (i, j): evaluate_rotation_pair(cards[i], cards[j], boss_stage=boss_stage, team=cards)
         for i in range(n)
         for j in range(i + 1, n)
     }
@@ -253,11 +276,17 @@ def optimize_rotations_for_team(
         fl_is_fragile = fragile_normal_map[fid] or (
             fid in ev_score_map and ev_score_map[fid] < 20.0
         )
-        delta = (
-            -25.0
-            if ((fid in ev_dmg_map and ev_dmg_map[fid] <= 350_000) or (s1_map[fid] and fl_stacks))
-            else 0.0
+        fl_is_pure_support = (
+            bool(getattr(fl, "has_support", False)) and not s1_map[fid] and not fl_stacks
         )
+        if s1_map[fid] and fl_stacks:
+            delta = -25.0
+        elif fid in ev_dmg_map and ev_dmg_map[fid] <= 350_000:
+            delta = -8.0 if fl_is_pure_support else -20.0
+        elif s1_map[fid] and fid in ev_dmg_map and ev_dmg_map[fid] <= 500_000:
+            delta = -14.0
+        else:
+            delta = 0.0
         if fl_has_slot3 or fl_slot1_or_3:
             delta += 12.0
         elif getattr(fl, "has_slot_1_only_guard", False) or (
@@ -295,9 +324,16 @@ def optimize_rotations_for_team(
         if (u1_id is not None and u1_id == u2_id) or (u1_name and u1_name == u2_name):
             p_tot -= 50.0
         ki_count = len(rot.shared_ki_links)
+        n_shared = len(rot.shared_links)
         if ki_count >= 2:
-            p_tot += 8.0
-        elif ki_count == 0:
+            p_tot += 12.0
+        elif ki_count == 1:
+            p_tot += 4.0
+        else:
+            p_tot -= 22.0
+        if n_shared == 0 and u1_id != u2_id and u1_name != u2_name:
+            p_tot -= 28.0
+        elif n_shared == 1:
             p_tot -= 16.0
         u1_h, u2_h = hungry_map[id(u1)], hungry_map[id(u2)]
         if (u1_h and rb_changer_map[id(u2)]) or (u2_h and rb_changer_map[id(u1)]):

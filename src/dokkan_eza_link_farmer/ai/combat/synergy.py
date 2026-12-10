@@ -24,30 +24,109 @@ from dokkan_eza_link_farmer.ai.combat.damage_engine import (
 from dokkan_eza_link_farmer.ai.combat.damage_engine import (
     check_type_matchup as _engine_check_type_matchup,
 )
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
+from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import unit_sa_partner_matches
+from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+    calculate_team_conditional_defense,
+    get_defense_profile,
+)
 
 KI_LINKS = {
-    "Prepared for Battle",
-    "Over in a Flash",
-    "Shocking Speed",
-    "Fused Fighter",
-    "Tournament of Power",
-    "GT",
+    "Android Assault",
+    "Attack of the Clones",
+    "Battlefield Diva",
+    "Champion's Strength",
+    "Cooler's Underling",
+    "Courage",
+    "Coward",
+    "Demonic Ways",
+    "Dismal Future",
+    "Dodon Ray",
+    "Energy Absorption",
+    "Evil Autocrats",
+    "Family Ties",
     "Fear and Faith",
-    "Strongest Clan in Space",
+    "Flee",
+    "Fortuneteller Baba's Fighter",
+    "Fused Fighter",
+    "Fusion",
+    "GT",
+    "Galactic Warriors",
+    "Gaze of Respect",
+    "Gentleman",
+    "Golden Warrior",
+    "Golden Z-Fighter",
+    "Hardened Grudge",
+    "Hatred of Saiyans",
+    "High Compatibility",
+    "Infinite Energy",
+    "Infinite Regeneration",
+    "Loyalty",
+    "Majin",
+    "Majin Resurrection Plan",
+    "Mechanical Menaces",
+    "Money Money Money",
+    "Organic Upgrade",
+    "Over in a Flash",
+    "Patrol",
+    "Prepared for Battle",
+    "Resurrection 'F'",
+    "Revival",
     "Royal Lineage",
+    "Scientist",
+    "Shattering the Limit",
+    "Shocking Speed",
+    "Signature Pose",
+    "Soul vs Soul",
+    "Strength in Unity",
+    "Strongest Clan in Space",
+    "Supreme Warrior",
+    "Team Bardock",
+    "Team Turles",
+    "Telepathy",
+    "The Hera Clan",
+    "The Incredible Adventure",
+    "The Saiyan Lineage",
+    "Tournament of Power",
+    "Transform",
+    "Turtle School",
+    "Twin Terrors",
+    "Ultimate Lifeform",
+    "Warriors of Universe 6",
+    "World Tournament Champion",
 }
 
 TOP_TIER_STAT_LINKS = {
+    "All in the Family",
     "Big Bad Bosses",
+    "Brainiacs",
+    "Cold Judgment",
+    "Experienced Fighters",
     "Fierce Battle",
+    "Guidance of the Dragon Balls",
     "Legendary Power",
-    "Super Saiyan",
-    "Warrior Gods",
-    "Saiyan Roar",
     "Majin",
+    "Metamorphosis",
     "Power Bestowed by God",
+    "Saiyan Roar",
+    "Super Saiyan",
+    "Tough as Nails",
+    "Warrior Gods",
 }
+
+
+def _score_raw_link_sets(
+    links_a: set[str], links_b: set[str]
+) -> tuple[float, list[str], list[str]]:
+    shared = sorted(links_a.intersection(links_b))
+    shared_ki = [lnk for lnk in shared if lnk.strip() in KI_LINKS]
+    score = float(len(shared)) * 1.5 + float(len(shared_ki)) * 2.5
+    for lnk in shared:
+        clean = lnk.strip()
+        if clean in TOP_TIER_STAT_LINKS:
+            score += 1.5
+        if clean == "Big Bad Bosses":
+            score += 2.0
+    return score, shared, shared_ki
 
 
 def calculate_link_synergy(
@@ -67,23 +146,34 @@ def calculate_link_synergy(
         # If neither is transformed yet, links are inactive (score = 0)
         return 0.0, [], []
 
-    links_a = set(card_a.links or [])
-    links_b = set(card_b.links or [])
-    shared = sorted(links_a.intersection(links_b))
-    shared_ki = [lnk for lnk in shared if lnk in KI_LINKS]
+    links_a = {lnk.strip() for lnk in (card_a.links or []) if lnk}
+    links_b = {lnk.strip() for lnk in (card_b.links or []) if lnk}
+    score, shared, shared_ki = _score_raw_link_sets(links_a, links_b)
 
-    score = float(len(shared)) * 1.5
-    score += float(len(shared_ki)) * 2.0
-
-    for lnk in shared:
-        if lnk in TOP_TIER_STAT_LINKS:
-            score += 1.5
-        if lnk == "Big Bad Bosses":
-            score += 2.0
+    # Reversible Exchange bridge bonus: credit blended synergy when Side B links better
+    best_alt_score = score
+    if getattr(card_a, "has_reversible_exchange", False) and card_a.transformations:
+        alt_a = {lnk.strip() for lnk in (card_a.transformations[0].links or []) if lnk}
+        if alt_a:
+            best_alt_score = max(best_alt_score, _score_raw_link_sets(alt_a, links_b)[0])
+    if getattr(card_b, "has_reversible_exchange", False) and card_b.transformations:
+        alt_b = {lnk.strip() for lnk in (card_b.transformations[0].links or []) if lnk}
+        if alt_b:
+            best_alt_score = max(best_alt_score, _score_raw_link_sets(links_a, alt_b)[0])
+    if best_alt_score > score:
+        score += (best_alt_score - score) * 0.45
 
     # Bonus if at least one card in the pair is a verified Slot 1 defensive tank
     if is_slot1_viable(card_a) or is_slot1_viable(card_b):
         score += 2.5
+
+    # Unit Super Attack same-turn partner activation bonus
+    usa_a = getattr(card_a, "unit_super_attacks", ()) or ()
+    usa_b = getattr(card_b, "unit_super_attacks", ()) or ()
+    if any(unit_sa_partner_matches(u, card_a, card_b) for u in usa_a) or any(
+        unit_sa_partner_matches(u, card_b, card_a) for u in usa_b
+    ):
+        score += 6.0
 
     # Exact Link Lv.10 defensive bonus when both cards expose numeric link_ids
     raw_ids_a: list[int] = getattr(card_a, "link_ids", None) or []
@@ -109,9 +199,19 @@ def calculate_link_synergy(
     return score, shared, shared_ki
 
 
-def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> float:
-    """Evaluates defensive priority for Slot 1 anchor: Permanent Guard > Permanent DR > Taunt/Revive > Infinite DEF Stack.
-    Strictly penalizes units that rely on on-hit defense (receiving attacks first) or once-only DR.
+def calculate_slot1_def_priority(
+    card: DokkanCard,
+    boss_stage: Any = None,
+    *,
+    team: list[DokkanCard] | None = None,
+) -> float:
+    """Evaluates defensive priority for Slot 1 anchor across all card archetypes.
+
+    Hierarchy:
+    1. Turn-1 Pre-Hit Guard reliability (Permanent Unconditional > Turn-1 Multi-Turn Entrance > Domain-gated).
+    2. Every-turn Pre-Hit Damage Reduction (including active team-conditional DR).
+    3. Verified Slot 1 pre-attack safety + hit-receiving buildup synergy for already-safe tanks.
+    4. Once-per-battle Revival safety net as a secondary tie-breaker (Target Focus/Taunt is slot-agnostic 1/2/3 and excluded).
     """
     priority = 0.0
     cancels_dodge = False
@@ -122,34 +222,52 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
         is_long_event = len(phases) >= 3 or getattr(boss_stage, "is_multi_battle", False)
 
     prof = get_defense_profile(card)
-    pre_hit_guard = prof.pre_hit_guard
-    pre_hit_dr = prof.pre_hit_dr
+    tdef = (
+        calculate_team_conditional_defense(card, team)
+        if (team and prof.team_conditional_buffs)
+        else {}
+    )
+    team_guard = bool(tdef.get("guard", False))
+    team_dr = int(tdef.get("dr", 0) or 0)
+    team_dodge = int(tdef.get("dodge", 0) or 0)
+
+    pre_hit_guard = prof.pre_hit_guard or team_guard
+    pre_hit_dr = max(prof.pre_hit_dr, team_dr)
     has_on_hit_guard = prof.has_on_hit_guard
     has_on_hit_dr = prof.has_on_hit_dr
     is_once_only_dr = prof.is_once_only_dr
 
-    has_guard = prof.has_guard
+    has_guard = prof.has_guard or team_guard
     guard_limit = prof.guard_turns_limit
 
-    # 1. Guard Priority: only genuine pre-hit guard gets top priority
-    if prof.is_guard_permanent and prof.is_guard_unconditional and pre_hit_guard:
-        priority += 50.0
+    # 1. Guard Priority stratified by Turn-1 availability & permanence
+    if (prof.is_guard_permanent and prof.is_guard_unconditional and pre_hit_guard) or (
+        team_guard and not guard_limit
+    ):
+        priority += 45.0
     elif has_guard and not has_on_hit_guard:
-        if is_long_event and guard_limit and guard_limit <= 6:
-            priority += 5.0
+        if prof.has_domain_only_guard and not team_guard:
+            # Inactive on Turn 1 until Domain is popped mid-fight
+            priority += 6.0
+        elif prof.has_pre_attack_only_guard:
+            priority += 14.0
+        elif is_long_event and guard_limit and guard_limit <= 6:
+            priority += 18.0 if guard_limit >= 5 else 10.0
         else:
-            priority += 20.0
+            priority += 28.0 if (not guard_limit or guard_limit >= 5) else 22.0
 
-    # 2. Damage Reduction: only genuine pre-hit persistent DR gets full priority
+    # 2. Every-turn Pre-Hit Damage Reduction (including additive Slot-1 DR bonus)
     perm_dr = pre_hit_dr if pre_hit_dr > 0 else prof.permanent_dr
-    if is_once_only_dr or has_on_hit_dr:
+    if is_once_only_dr or (has_on_hit_dr and team_dr <= 0):
         perm_dr = pre_hit_dr
+    if prof.slot_1_dr > 0 and not has_on_hit_dr and not is_once_only_dr:
+        perm_dr = min(100, (perm_dr + prof.slot_1_dr) if perm_dr > 0 else prof.slot_1_dr)
 
-    if perm_dr > 0 and not prof.has_pre_attack_only_dr:
+    if perm_dr > 0 and (not prof.has_pre_attack_only_dr or team_dr >= perm_dr):
         priority += float(perm_dr) * 1.0
 
     dr_limit = prof.dr_turns_limit
-    dr_percent = prof.max_dr
+    dr_percent = max(prof.max_dr, team_dr)
     if dr_limit and dr_limit <= 6 and is_long_event:
         priority += 2.0
     elif dr_limit and dr_limit <= 3:
@@ -157,24 +275,40 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
     elif dr_percent >= 40 and not perm_dr and not has_on_hit_dr and not is_once_only_dr:
         priority += 15.0
 
-    if prof.has_target_taunt:
-        priority += 35.0
+    # 3. Once-per-battle Revival tie-breaker (Taunt is slot-agnostic across Slots 1/2/3 and intentionally unscored here)
     if prof.has_revive:
-        priority += 30.0
+        priority += 10.0
 
     if prof.has_stacking_def:
         priority += 10.0 if getattr(boss_stage, "is_multi_battle", False) else 20.0
 
     if not cancels_dodge:
-        dodge = prof.dodge_chance_percent
+        dodge = max(prof.dodge_chance_percent, team_dodge)
         if dodge >= 70:
             priority += 15.0
         elif dodge >= 50:
             priority += 10.0
 
-    is_s1 = is_slot1_viable(card, boss_stage)
+    is_s1 = is_slot1_viable(card, boss_stage, team=team)
     if is_s1:
         priority += 25.0
+        if prof.has_on_hit_def and not has_on_hit_dr and not has_on_hit_guard:
+            # Safe Slot 1 tanks that scale ATK/DEF/Crit upon receiving hits or guarding want Slot 1 exposure
+            priority += 8.0
+        if prof.slot_1_dr > 0 or prof.slot_1_dodge > 0:
+            priority += 18.0
+        if prof.has_slot_1_buff:
+            priority += 16.0
+        if prof.mechanics.has_on_hit_offensive_or_support or prof.mechanics.has_counter:
+            priority += 10.0
+        if (
+            prof.mechanics.has_on_evade_buildup
+            and not cancels_dodge
+            and prof.dodge_chance_percent >= 50
+        ):
+            priority += 8.0
+        if prof.mechanics.has_slot_2_3_orb_or_support and not prof.has_slot_1_buff:
+            priority -= 15.0
     # Severe penalty for units whose defense is on-hit, once-only, or missing required enemy categories:
     # They MUST NOT take Slot 1 over true tanks or safer slot 1 units
     elif prof.has_enemy_conditional_defense:
@@ -184,7 +318,7 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
         else:
             priority -= 40.0
     elif (
-        prof.has_on_hit_defense
+        (prof.has_on_hit_defense and pre_hit_dr < 60)
         or has_on_hit_guard
         or has_on_hit_dr
         or is_once_only_dr
@@ -203,16 +337,23 @@ def calculate_slot1_def_priority(card: DokkanCard, boss_stage: Any = None) -> fl
     return priority
 
 
-def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> float:
+def calculate_slot1_anchor_weight(
+    card: DokkanCard,
+    boss_stage: Any = None,
+    *,
+    team: list[DokkanCard] | None = None,
+) -> float:
     """Assigns rotation anchor fitness bonus: Heavily rewards god-tier permanent tanks in Slot 1."""
     if card.id in SLOT_2_3_LOCKED_IDS:
         return 0.0
 
     prof = get_defense_profile(card)
-    if prof.has_pre_attack_only_dr:
+    if prof.has_pre_attack_only_dr and not (
+        team and prof.team_conditional_buffs and is_slot1_viable(card, boss_stage, team=team)
+    ):
         return 0.0
 
-    if not is_slot1_viable(card, boss_stage):
+    if not is_slot1_viable(card, boss_stage, team=team):
         return 0.0
 
     if prof.has_enemy_conditional_defense:
@@ -222,23 +363,48 @@ def calculate_slot1_anchor_weight(card: DokkanCard, boss_stage: Any = None) -> f
         if not all_match:
             return 0.0
 
-    if prof.has_on_hit_defense:
-        has_solid_guard = prof.is_guard_permanent or prof.has_guard or prof.pre_hit_guard
-        has_high_dr = prof.pre_hit_dr >= 40 or prof.slot_1_dr >= 40
-        has_high_dodge = prof.base_dodge >= 50 or prof.slot_1_dodge >= 40
-        if not (has_solid_guard and (has_high_dr or has_high_dodge)):
-            return 0.0
+    tdef = (
+        calculate_team_conditional_defense(card, team)
+        if (team and prof.team_conditional_buffs)
+        else {}
+    )
+    team_guard = bool(tdef.get("guard", False))
+    team_dr = int(tdef.get("dr", 0) or 0)
+    team_dodge = int(tdef.get("dodge", 0) or 0)
+
+    eff_dr = max(prof.pre_hit_dr, prof.slot_1_dr, team_dr)
+    eff_dodge = max(prof.base_dodge, prof.slot_1_dodge, team_dodge)
+    has_active_team_guard = team_guard or not (team and prof.team_conditional_buffs)
+    has_solid_guard = (
+        prof.is_guard_permanent
+        or prof.pre_hit_guard
+        or team_guard
+        or (prof.has_guard and not prof.has_domain_only_guard and has_active_team_guard)
+    )
+
+    if prof.has_on_hit_defense and not (
+        eff_dr >= 70 or (has_solid_guard and (eff_dr >= 40 or eff_dodge >= 50))
+    ):
+        return 0.0
 
     bonus = 0.0
     if (
         prof.is_guard_permanent
-        and (prof.is_guard_unconditional or prof.has_guard)
-        and (prof.pre_hit_guard or prof.has_guard)
-    ):
+        and not prof.has_domain_only_guard
+        and (prof.is_guard_unconditional or has_active_team_guard)
+        and (prof.pre_hit_guard or has_active_team_guard)
+    ) or (team_guard and not prof.guard_turns_limit):
         bonus += 10.0
-    if prof.pre_hit_dr >= 40 or prof.slot_1_dr >= 40:
+    elif (
+        prof.has_guard
+        and not prof.has_domain_only_guard
+        and not prof.has_on_hit_guard
+        and has_active_team_guard
+    ) or team_guard:
+        bonus += 5.0
+    if eff_dr >= 40:
         bonus += 8.0
-    if prof.has_target_taunt or prof.has_revive:
+    if prof.has_revive:
         bonus += 6.0
     if prof.has_slot_1_buff:
         bonus += 12.0

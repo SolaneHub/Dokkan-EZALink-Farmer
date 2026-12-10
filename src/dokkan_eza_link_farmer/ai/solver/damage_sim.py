@@ -11,6 +11,8 @@ from dokkan_eza_link_farmer.ai.solver.gimmicks import (
     PhaseSnapshot,
     StageContext,
     apply_self_orb_changer_credit,
+    apply_team_def_multiplier,
+    evaluate_form_team_defense,
     get_phase_matchup_and_class,
 )
 
@@ -99,10 +101,25 @@ def _resolve_base_defenses(
         base_pre_hit_dr = 0
 
     team_dr = int(team_def.get("dr", 0) or 0) if team_def else 0
+    team_post_dr = (
+        int(
+            team_def.get(
+                "orb_post_attack_dr" if not base_s1 else "post_attack_dr",
+                team_def.get("post_attack_dr", team_dr),
+            )
+            or 0
+        )
+        if team_def
+        else 0
+    )
     team_guard = bool(team_def.get("guard", False)) if team_def else False
     team_dodge = int(team_def.get("dodge", 0) or 0) if team_def else 0
     base_pre_hit_dr = max(base_pre_hit_dr, team_dr)
+    post_dr_val = max(post_dr_val, team_post_dr)
     base_pass_guard = base_pass_guard or team_guard
+    post_guard_val = post_guard_val or team_guard
+    if struct_prof is not None and team_def:
+        post_def_val = apply_team_def_multiplier(post_def_val, prof, team_def)
     base_dodge = max(prof.dodge_chance_percent, team_dodge)
     base_pre_hit_dr, base_pass_guard, est_sot_def = apply_self_orb_changer_credit(
         card, prof, base_pre_hit_dr, base_pass_guard, est_sot_def
@@ -155,7 +172,7 @@ def _resolve_base_defenses(
         post_dr_val,
         post_guard_val,
         sa_def_raise,
-        team_dr,
+        team_post_dr,
         team_guard,
         best_trans,
     )
@@ -241,18 +258,34 @@ def _resolve_phase_effective_stats(
     p_matchup, p_s_vs_e = get_phase_matchup_and_class(active_elem, card.card_class, ps.phase)
     if rev_active and best_trans is not None:
         b_elem = best_trans.element or card.element
-        b_guard = p_guard or bool(best_trans.passive_tags.has_guard)
+        b_pt = best_trans.passive_tags
+        b_tdef = (
+            evaluate_form_team_defense(best_trans, card, selected_team) if selected_team else {}
+        )
+        b_uncond_guard = bool(
+            b_pt.pre_hit_guard
+            or b_pt.is_guard_unconditional
+            or (
+                b_pt.has_guard
+                and not b_pt.has_orb_conditional_guard
+                and not b_pt.team_conditional_buffs
+            )
+        )
+        b_guard = p_guard or b_uncond_guard or bool(b_tdef.get("guard", False))
         b_dr = max(
             p_dr,
-            int(best_trans.passive_tags.permanent_dr_percent),
-            int(best_trans.passive_tags.dr_base_percent),
+            int(b_pt.permanent_dr_percent),
+            int(b_pt.dr_base_percent),
+            int(b_tdef.get("dr", 0) or 0),
         )
-        if b_dr == p_dr and not best_trans.passive_tags.has_guard and best_trans.passive_skill_text:
+        b_dodge = max(p_dodge, int(b_pt.dodge_chance_percent), int(b_tdef.get("dodge", 0) or 0))
+        if b_dr == p_dr and not b_guard and best_trans.passive_skill_text and not b_tdef:
             from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
 
             b_snap = parse_passive_snapshot(best_trans.passive_skill_text)
-            b_guard = b_guard or bool(b_snap.has_guard)
-            b_dr = max(b_dr, int(b_snap.permanent_dr), int(b_snap.max_dr))
+            b_guard = b_guard or bool(b_snap.pre_hit_guard or b_snap.is_guard_unconditional)
+            b_dr = max(b_dr, int(b_snap.permanent_dr))
+        b_def = apply_team_def_multiplier(est_sot_def, prof, b_tdef) if b_tdef else est_sot_def
         b_matchup, _ = get_phase_matchup_and_class(b_elem, card.card_class, ps.phase)
         a_sa_est = calculate_damage_taken(
             enemy_atk=ps.sa_atk,
@@ -268,12 +301,18 @@ def _resolve_phase_effective_stats(
             type_matchup=b_matchup,
             has_passive_guard=b_guard,
             dr_pct=b_dr,
-            def_stat=est_sot_def,
+            def_stat=b_def,
             is_super_vs_extreme=bool(p_s_vs_e),
             enemy_def_debuff_pct=ps.sa_lowers_def_pct,
         )
-        if b_sa_est < a_sa_est:
-            p_dr, p_guard, p_matchup = b_dr, b_guard, b_matchup
+        eff_b_sa_est = (
+            int(b_sa_est * (1.0 - min(0.85, b_dodge / 100.0)))
+            if (b_dodge >= 50 and not ps.phase.cancels_dodge)
+            else b_sa_est
+        )
+        if eff_b_sa_est < a_sa_est:
+            p_dr, p_guard, p_matchup, p_dodge = b_dr, b_guard, b_matchup, b_dodge
+            est_sot_def = max(est_sot_def, b_def)
             if ps.is_final and is_final_present:
                 final_matchup = b_matchup
 
@@ -519,7 +558,7 @@ def simulate_damage_across_phases(
         post_dr_val,
         post_guard_val,
         sa_def_raise,
-        team_dr,
+        team_post_dr,
         team_guard,
         best_trans,
     ) = _resolve_base_defenses(
@@ -594,7 +633,7 @@ def simulate_damage_across_phases(
                 base_s1,
                 base_pre_hit_dr,
                 trans_dr,
-                team_dr,
+                team_post_dr,
                 team_guard,
                 struct_prof,
                 p_matchup,

@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
+from dokkan_eza_link_farmer.ai.parsers.mechanics_extractor import (
+    GeneralizedMechanicsSnapshot,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -42,13 +46,20 @@ class TeamConditionalBuff:
     has_orb_alternative: bool = False
     orb_count: int = 0
     dr_percent: int = 0
+    is_pre_attack_only_dr: bool = False
     has_guard: bool = False
     dodge_percent: int = 0
+    def_percent: int = 0
+    is_on_receive_def: bool = False
+    ki_with_orb_bonus: int = 0
+    grants_additional_sa: bool = False
+    ally_support_pct: int = 0
     per_ally_dr: int = 0
     per_ally_dodge: int = 0
     max_dr: int = 0
     max_dodge: int = 0
     is_pre_attack: bool = True
+    or_group_id: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -62,13 +73,20 @@ class TeamConditionalBuff:
             "has_orb_alternative": self.has_orb_alternative,
             "orb_count": self.orb_count,
             "dr_percent": self.dr_percent,
+            "is_pre_attack_only_dr": self.is_pre_attack_only_dr,
             "has_guard": self.has_guard,
             "dodge_percent": self.dodge_percent,
+            "def_percent": self.def_percent,
+            "is_on_receive_def": self.is_on_receive_def,
+            "ki_with_orb_bonus": self.ki_with_orb_bonus,
+            "grants_additional_sa": self.grants_additional_sa,
+            "ally_support_pct": self.ally_support_pct,
             "per_ally_dr": self.per_ally_dr,
             "per_ally_dodge": self.per_ally_dodge,
             "max_dr": self.max_dr,
             "max_dodge": self.max_dodge,
             "is_pre_attack": self.is_pre_attack,
+            "or_group_id": self.or_group_id,
         }
 
     @classmethod
@@ -89,13 +107,20 @@ class TeamConditionalBuff:
             has_orb_alternative=_safe_bool(data.get("has_orb_alternative"), False),
             orb_count=_safe_int(data.get("orb_count"), 0),
             dr_percent=_safe_int(data.get("dr_percent"), 0),
+            is_pre_attack_only_dr=_safe_bool(data.get("is_pre_attack_only_dr"), False),
             has_guard=_safe_bool(data.get("has_guard"), False),
             dodge_percent=_safe_int(data.get("dodge_percent"), 0),
+            def_percent=_safe_int(data.get("def_percent"), 0),
+            is_on_receive_def=_safe_bool(data.get("is_on_receive_def"), False),
+            ki_with_orb_bonus=_safe_int(data.get("ki_with_orb_bonus"), 0),
+            grants_additional_sa=_safe_bool(data.get("grants_additional_sa"), False),
+            ally_support_pct=_safe_int(data.get("ally_support_pct"), 0),
             per_ally_dr=_safe_int(data.get("per_ally_dr"), 0),
             per_ally_dodge=_safe_int(data.get("per_ally_dodge"), 0),
             max_dr=_safe_int(data.get("max_dr"), 0),
             max_dodge=_safe_int(data.get("max_dodge"), 0),
             is_pre_attack=_safe_bool(data.get("is_pre_attack"), True),
+            or_group_id=_safe_int(data.get("or_group_id"), 0),
         )
 
 
@@ -112,12 +137,19 @@ def team_buffs_from_parsed(items: tuple[ParsedTeamBuff, ...]) -> list[TeamCondit
             has_orb_alternative=b.has_orb_alternative,
             orb_count=b.orb_count,
             dr_percent=b.dr_percent,
+            is_pre_attack_only_dr=b.is_pre_attack_only_dr,
             has_guard=b.has_guard,
             dodge_percent=b.dodge_percent,
+            def_percent=b.def_percent,
+            is_on_receive_def=b.is_on_receive_def,
+            ki_with_orb_bonus=b.ki_with_orb_bonus,
+            grants_additional_sa=b.grants_additional_sa,
+            ally_support_pct=b.ally_support_pct,
             per_ally_dr=b.per_ally_dr,
             per_ally_dodge=b.per_ally_dodge,
             max_dr=b.max_dr,
             max_dodge=b.max_dodge,
+            or_group_id=b.or_group_id,
         )
         for b in items
     ]
@@ -199,10 +231,19 @@ class DefenseProfile:
     has_slot1_guard_text: bool = False
     has_reversible_exchange: bool = False
     exchange_unlock_turn: int | None = None
+    exchange_early_turn: int = 1
     exchange_from_entry_turn: bool = False
     exchange_unlock_categories: tuple[str, ...] = ()
+    exchange_unlock_class: str | None = None
+    exchange_unlock_min_allies: int = 1
     exchange_unlock_min_enemies: int = 0
     team_conditional_buffs: tuple[TeamConditionalBuff, ...] = ()
+    mechanics: GeneralizedMechanicsSnapshot = field(default_factory=GeneralizedMechanicsSnapshot)
+
+    @property
+    def has_team_exchange_condition(self) -> bool:
+        """True when Reversible Exchange unlock turn depends on team categories or class count."""
+        return bool(self.exchange_unlock_categories or self.exchange_unlock_class)
 
     @property
     def permanent_dr_percent(self) -> int:
@@ -491,10 +532,14 @@ def build_defense_profile(
         has_slot1_guard_text=snap.has_slot1_guard_text,
         has_reversible_exchange=snap.has_reversible_exchange,
         exchange_unlock_turn=snap.exchange_unlock_turn,
+        exchange_early_turn=snap.exchange_early_turn,
         exchange_from_entry_turn=snap.exchange_from_entry_turn,
         exchange_unlock_categories=snap.exchange_unlock_categories,
+        exchange_unlock_class=snap.exchange_unlock_class,
+        exchange_unlock_min_allies=snap.exchange_unlock_min_allies,
         exchange_unlock_min_enemies=snap.exchange_unlock_min_enemies,
         team_conditional_buffs=team_buffs,
+        mechanics=snap.mechanics,
     )
 
 
@@ -507,18 +552,37 @@ def resolve_exchange_unlock_turn(
     """Resolve the effective unlock turn for a Reversible Exchange unit."""
     if prof.exchange_unlock_categories and selected_team:
         req_cats = {c.lower() for c in prof.exchange_unlock_categories}
-        for ally in selected_team:
-            if ally.id == card.id:
-                continue
-            ally_cats = {c.lower() for c in (ally.categories or [])}
-            if req_cats & ally_cats:
-                return 1
+        matched_allies = sum(
+            1
+            for ally in selected_team
+            if ally.id != card.id and bool(req_cats & {c.lower() for c in (ally.categories or [])})
+        )
+        if matched_allies >= max(1, prof.exchange_unlock_min_allies):
+            return prof.exchange_early_turn
+    if prof.exchange_unlock_class and selected_team:
+        want_super = prof.exchange_unlock_class == "Super"
+        cls_cnt = sum(
+            1
+            for ally in selected_team
+            if (
+                bool(
+                    getattr(ally, "is_super", False)
+                    or (10 <= (getattr(ally, "element", 0) or 0) < 20)
+                )
+                if want_super
+                else bool(
+                    getattr(ally, "is_extreme", False) or (getattr(ally, "element", 0) or 0) >= 20
+                )
+            )
+        )
+        if cls_cnt >= max(1, prof.exchange_unlock_min_allies):
+            return prof.exchange_early_turn
     if (
         prof.exchange_unlock_min_enemies > 0
         and phase is not None
         and int(getattr(phase, "enemy_count", 1) or 1) >= prof.exchange_unlock_min_enemies
     ):
-        return 1
+        return prof.exchange_early_turn
     if prof.exchange_unlock_turn is not None:
         return prof.exchange_unlock_turn
     if card.transformations:

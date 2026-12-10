@@ -113,6 +113,13 @@ class TeamBuilder:
             f"Floaters: {', '.join(f.name for f in floaters)}"
         )
 
+        from dokkan_eza_link_farmer.ai.catalogs.support_catalog import get_recommended_support_items
+
+        rec_items = [
+            str(it["name"])
+            for it in get_recommended_support_items(boss_stage=boss_stage)
+            if it.get("name")
+        ]
         return TeamRecommendation(
             leader=leader,
             friend_leader=friend,
@@ -121,7 +128,7 @@ class TeamBuilder:
             floaters=floaters,
             all_cards=cards[:6],
             tactical_analysis=tactical_summary,
-            recommended_items=["Whis", "Ghost Usher", "Princess Snake"],
+            recommended_items=rec_items,
             ai_reasoning=None,
             boss_stage=boss_stage,
         )
@@ -383,6 +390,24 @@ class TeamBuilder:
             else:
                 uncached_stubs.append(stub)
 
+        def _hydrate_sub_forms(merged: dict[str, Any]) -> None:
+            name_str = str(merged.get("name") or "")
+            pass_str = str(
+                merged.get("eza_passive_skill_description")
+                or merged.get("passive_skill_description")
+                or ""
+            )
+            has_standby = bool(
+                merged.get("standby_skill_name") or merged.get("standby_skill_effect")
+            )
+            if " + " not in name_str and "reversible" not in pass_str.lower() and not has_standby:
+                return
+            for raw_tid in cast("list[Any]", merged.get("transformation_ids") or []):
+                if str(raw_tid).isdigit() and (tid := int(raw_tid)) > 0:
+                    dokkandb.get_card(tid, region=region)
+                    dokkandb.get_card_stats_with_hp(tid, region=region)
+                    dokkandb.get_card_calculator_passive(tid, region=region)
+
         def _hydrate_cached(stub: dict[str, Any]) -> DokkanCard | None:
             cid = _stub_id(stub)
             try:
@@ -390,6 +415,7 @@ class TeamBuilder:
                 dokkandb.get_card_stats_with_hp(cid, region=region)
                 dokkandb.get_card_calculator_passive(cid, region=region)
                 merged = {**stub, **full} if isinstance(full, dict) else stub
+                _hydrate_sub_forms(merged)
                 return DokkanCard.from_dokkandb(merged)
             except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
                 logger.debug(f"Failed hydrating cached card {cid}: {e}")
@@ -425,7 +451,9 @@ class TeamBuilder:
                 if isinstance(full, dict):
                     dokkandb.get_card_stats_with_hp(cid, region=region)
                     dokkandb.get_card_calculator_passive(cid, region=region)
-                    cards.append(DokkanCard.from_dokkandb({**stub, **full}))
+                    merged_full = {**stub, **full}
+                    _hydrate_sub_forms(merged_full)
+                    cards.append(DokkanCard.from_dokkandb(merged_full))
                     hydrated_count += 1
                 else:
                     cards.append(DokkanCard.from_dokkandb(stub))
@@ -445,7 +473,14 @@ class TeamBuilder:
             {
                 int(lid)
                 for c in cards
-                for lid in cast("list[Any]", getattr(c, "link_ids", None) or [])
+                for lid in (
+                    *cast("list[Any]", getattr(c, "link_ids", None) or []),
+                    *(
+                        tlid
+                        for t in (getattr(c, "transformations", None) or ())
+                        for tlid in (getattr(t, "link_ids", None) or ())
+                    ),
+                )
                 if int(lid) > 0
             }
         )

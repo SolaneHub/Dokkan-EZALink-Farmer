@@ -180,6 +180,98 @@ def enrich_leader_specs(
     return category_leaders_by_cat
 
 
+def analyze_leader_mission_coverage(
+    card: DokkanCard,
+    mission_batch: Any | None,
+    category_leaders_by_cat: dict[int, dict[int, dict[str, Any]]],
+    dokkandb: Any,
+) -> tuple[bool, bool, bool]:
+    """Determines `(main_match, extra_match, personal_match)` of a leader against mission categories."""
+    from dokkan_eza_link_farmer.ai.catalogs.category_catalog import (
+        get_category_id_by_name,
+        resolve_category_name,
+    )
+
+    if not mission_batch:
+        return False, False, False
+    main_match = extra_match = personal_match = False
+    for _req_cnt, req_cat in getattr(mission_batch, "required_categories", []):
+        r_lower = req_cat.strip().lower()
+        if any(c_cat.strip().lower() == r_lower for c_cat in card.categories):
+            personal_match = True
+        cid = get_category_id_by_name(req_cat, dokkandb=dokkandb)
+        if (
+            cid is not None
+            and cid in category_leaders_by_cat
+            and card.id in category_leaders_by_cat[cid]
+        ):
+            off = category_leaders_by_cat[cid][card.id]
+            main_match = main_match or bool(off.get("is_main_leader"))
+            extra_match = extra_match or bool(off.get("is_extra_leader"))
+        if card.leader_spec:
+            for l_cid in card.leader_spec.main_category_ids:
+                if resolve_category_name(l_cid, card, card).strip().lower() == r_lower:
+                    main_match = True
+            for l_cid in card.leader_spec.extra_category_ids:
+                if resolve_category_name(l_cid, card, card).strip().lower() == r_lower:
+                    extra_match = True
+    return main_match, extra_match, personal_match
+
+
+def rank_friend_candidates(
+    friend_pool: list[DokkanCard],
+    boss_stage: Any,
+    ctx: Any,
+    eval_cache: Any,
+) -> list[DokkanCard]:
+    """Builds a bounded shortlist (top 18) of strong Friend Leaders (max boost >= 170%)."""
+    from dokkan_eza_link_farmer.ai.solver.scoring import MIN_LEADER_BOOST_PCT, evaluate_card
+
+    ranked: list[tuple[DokkanCard, float]] = []
+    for f in friend_pool:
+        if (
+            not f.leader_spec
+            or not f.leader_spec.main_category_ids
+            or not f.category_ids
+            or not bool(set(f.category_ids) & set(f.leader_spec.main_category_ids))
+        ):
+            continue
+        max_b = float(f.leader_spec.base_boost_pct + f.leader_spec.extra_boost_pct)
+        if max_b < MIN_LEADER_BOOST_PCT:
+            continue
+        s1_b = 22.0 if eval_cache.base_slot1(f, boss_stage) else -10.0
+        ev_s = (
+            evaluate_card(f, f, boss_stage, stage_ctx=ctx, eval_cache=eval_cache).score
+            if boss_stage is not None
+            else eval_cache.kit_power(f) * 0.2
+        )
+        ranked.append((f, ev_s + s1_b + max_b * 0.15))
+    ranked.sort(key=lambda it: it[1], reverse=True)
+    return [f for f, _ in ranked[:18]]
+
+
+def is_leader_slot1_with_pool(
+    card: DokkanCard,
+    eligible_pairs: list[tuple[DokkanCard, float]],
+    boss_stage: Any,
+    eval_cache: Any,
+) -> bool:
+    """Checks if a leader is Slot 1 viable alone or with its own eligible sub-pool."""
+    if eval_cache.base_slot1(card, boss_stage):
+        return True
+    prof = getattr(card, "defense_profile", None)
+    if not (prof and prof.team_conditional_buffs and len(eligible_pairs) >= 5):
+        return False
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_slot1_viable
+
+    sample_subs = sorted(
+        (o for o, _ in eligible_pairs),
+        key=lambda o: (o.card_class == card.card_class, eval_cache.kit_power(o)),
+        reverse=True,
+    )[:5]
+    return is_slot1_viable(card, boss_stage=boss_stage, team=[card, card, *sample_subs])
+
+
 def compute_rotation_synergy_bonus(
     leader: DokkanCard,
     friend: DokkanCard,
@@ -205,13 +297,13 @@ def compute_rotation_synergy_bonus(
     bonus = 0.0
     for rp in rots[:2]:
         n_links = len(rp.shared_links)
-        ki_links = getattr(rp, "ki_from_links", 0)
+        ki_links = len(rp.shared_ki_links)
         if n_links <= 1:
             bonus -= 35.0
         if ki_links == 0:
-            bonus -= 20.0
+            bonus -= 22.0
         if n_links > 1 and ki_links > 0:
-            bonus += n_links * 4.0 + ki_links * 1.5
+            bonus += n_links * 4.0 + ki_links * 3.0
     return bonus
 
 
@@ -255,9 +347,12 @@ def compute_leader_type_bonus(card: DokkanCard, ctx: Any) -> float:
 
 
 __all__ = [
+    "analyze_leader_mission_coverage",
     "apply_mission_pre_filters",
     "compute_leader_type_bonus",
     "compute_rotation_synergy_bonus",
     "deduplicate_pool",
     "enrich_leader_specs",
+    "is_leader_slot1_with_pool",
+    "rank_friend_candidates",
 ]

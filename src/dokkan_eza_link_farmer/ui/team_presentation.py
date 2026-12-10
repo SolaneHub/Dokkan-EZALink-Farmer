@@ -98,7 +98,21 @@ def _kit_badges(card: Any, all_team: list[Any]) -> str:
         if hasattr(card, "base_form") and card.base_form is not None
         else None
     )
-    if getattr(card, "has_guard", False):
+    team_def = calculate_team_conditional_defense(card, all_team) if all_team else {}
+    t_dr = int(team_def.get("dr", 0) or 0)
+    t_post_dr = int(team_def.get("post_attack_dr", t_dr) or 0)
+    t_guard = bool(team_def.get("guard", False))
+    t_dodge = int(team_def.get("dodge", 0) or 0)
+
+    def_prof = getattr(card, "defense_profile", None)
+    has_team_gated_guard = bool(
+        all_team
+        and def_prof is not None
+        and getattr(def_prof, "team_conditional_buffs", ())
+        and not getattr(def_prof, "is_guard_unconditional", False)
+        and not getattr(def_prof, "pre_hit_guard", False)
+    )
+    if getattr(card, "has_guard", False) and not (has_team_gated_guard and not t_guard):
         if base_pt is not None and (
             getattr(base_pt, "has_domain_only_guard", False)
             or (
@@ -122,10 +136,13 @@ def _kit_badges(card: Any, all_team: list[Any]) -> str:
             struct_prof = None
 
     if struct_prof is not None:
-        pre_c = min(100, round(struct_prof.pre_hit_dr))
-        post_c = min(100, round(struct_prof.post_attack_dr))
-        if struct_prof.pre_hit_guard:
-            tags.append("Guard")
+        pre_c = min(100, max(round(struct_prof.pre_hit_dr), t_dr))
+        post_c = min(100, max(round(struct_prof.post_attack_dr), t_post_dr))
+        if struct_prof.pre_hit_guard or t_guard:
+            if "Guard (Cond.)" in tags:
+                tags = ["Guard" if x == "Guard (Cond.)" else x for x in tags]
+            else:
+                tags.append("Guard")
         elif struct_prof.post_attack_guard:
             if pre_c > post_c:
                 tags = [t_item for t_item in tags if t_item != "Guard"]
@@ -150,25 +167,30 @@ def _kit_badges(card: Any, all_team: list[Any]) -> str:
             tags.append(f"DR {pre_c}%")
         if getattr(card, "has_stacking_def", False):
             tags.append("Stack")
-        if struct_prof.dodge_chance > 0:
+        if struct_prof.dodge_chance > 0 or t_dodge > 0:
             tags.append("Dodge")
         if getattr(card, "has_orb_changing", False):
             tags.append("Orbs")
-        if getattr(card, "has_support", False):
+        if getattr(card, "has_support", False) or int(team_def.get("ally_support_pct", 0) or 0) > 0:
             tags.append("Support")
         return " · ".join(list(dict.fromkeys(tags))[:3]) if tags else "Attacker"
 
-    team_def = calculate_team_conditional_defense(card, all_team) if all_team else {}
     base_dr = int(getattr(card, "damage_reduction_percent", 0) or 0)
     team_dr = int(team_def.get("dr", base_dr) or 0)
+    team_post_dr = int(team_def.get("post_attack_dr", team_dr) or 0)
     max_dr = int(getattr(card, "max_damage_reduction_percent", 0) or 0)
     def_prof = getattr(card, "defense_profile", None)
-    post_dr = int(getattr(def_prof, "post_attack_dr_percent", 0) or 0) if def_prof else 0
+    post_dr = max(
+        int(getattr(def_prof, "post_attack_dr_percent", 0) or 0) if def_prof else 0,
+        team_post_dr,
+    )
     if post_dr > team_dr:
         pre_c, post_c = min(100, team_dr), min(100, post_dr)
         tags.append(
             f"DR {pre_c}% ({post_c}% post-SA)" if pre_c > 0 else f"DR up to {post_c}% post-SA"
         )
+    elif team_dr > post_dr > 0:
+        tags.append(f"DR {min(100, post_dr)}% ({min(100, team_dr)}% pre-attack)")
     elif team_dr > 0:
         tc, mc = min(100, team_dr), min(100, max_dr)
         tags.append(f"DR {tc}-{mc}%" if mc > tc else f"DR {tc}%")
@@ -465,21 +487,49 @@ def _build_exchange_switch_note(
     unlock_turn = resolve_exchange_unlock_turn(card_item, prof_rev, roster_7)
     unlock_tag = (
         f"T{unlock_turn}+ · Team"
-        if unlock_turn == 1 and prof_rev.exchange_unlock_categories
+        if prof_rev.has_team_exchange_condition
+        and unlock_turn < (prof_rev.exchange_unlock_turn or 99)
         else f"T{unlock_turn}+"
     )
     transforms = list(getattr(card_item, "transformations", None) or [])
     if transforms and phases:
-        target_phase = phases[-1] if len(phases) > 1 else phases[0]
-        p_sa = int(getattr(target_phase, "estimated_sa_damage", 0) or 2_500_000)
+        num_p = len(phases)
+        eligible_phases = [
+            (p_idx, p)
+            for p_idx, p in enumerate(phases)
+            if ((p_idx + 1) * 2 if num_p >= 3 else p_idx * 2 + 1) >= unlock_turn
+        ]
+        switch_p_idx, switch_phase = (
+            eligible_phases[0] if eligible_phases else (num_p - 1, phases[-1])
+        )
+        switch_pi = getattr(switch_phase, "phase_index", num_p)
+        switch_turn_est = (switch_p_idx + 1) * 2 if num_p >= 3 else switch_p_idx * 2 + 1
+        p_sa = int(getattr(switch_phase, "estimated_sa_damage", 0) or 0)
+        p_cancels_dodge = bool(getattr(switch_phase, "cancels_dodge", False))
+
         prof_a = get_defense_profile(card_item)
-        sa_guard = bool(prof_a.pre_hit_guard or prof_a.is_guard_unconditional)
-        sa_dr = int(prof_a.pre_hit_dr or 0)
-        sa_def = estimate_sot_defense(card_item, lead_pct=lead_pct, prof=prof_a)
-        side_a_sa = calculate_damage_taken(p_sa, 0, sa_guard, sa_dr, sa_def)
+        tdef_a = calculate_team_conditional_defense(card_item, roster_7) if roster_7 else {}
+        sa_guard = bool(
+            prof_a.pre_hit_guard or prof_a.is_guard_unconditional or tdef_a.get("guard", False)
+        )
+        if (
+            prof_a.guard_turns_limit
+            and num_p >= 3
+            and switch_turn_est > prof_a.guard_turns_limit
+            and not prof_a.is_guard_permanent
+        ):
+            sa_guard = False
+        sa_dr = max(int(prof_a.pre_hit_dr or 0), int(tdef_a.get("dr", 0) or 0))
+        from dokkan_eza_link_farmer.ai.solver.gimmicks import apply_team_def_multiplier
+
+        sa_def = apply_team_def_multiplier(
+            estimate_sot_defense(card_item, lead_pct=lead_pct, prof=prof_a), prof_a, tdef_a
+        )
+
         form_b = transforms[0]
         pt_b = getattr(form_b, "passive_tags", None)
         pb_text = str(getattr(form_b, "passive_skill_text", "") or "")
+        sb_text = str(getattr(form_b, "super_attack_text", "") or "")
         fb_id = int(getattr(form_b, "form_id", 0) or 0)
         if not pb_text.strip() and fb_id > 0 and callable(card_lookup):
             try:
@@ -490,24 +540,44 @@ def _build_exchange_switch_note(
                         or raw_b.get("passive_skill_description")
                         or ""
                     )
-            except Exception:
+                    raw_s_list = raw_b.get("special_descriptions") or []
+                    if isinstance(raw_s_list, list):
+                        sb_text = " | ".join(str(x) for x in raw_s_list if x)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pb_text = ""
+        sb_dodge = 0
         if pb_text.strip():
             cb = DokkanCard(
                 id=fb_id,
                 name=str(getattr(form_b, "form_name", "") or side_b),
                 rarity=int(getattr(card_item, "rarity", 5) or 5),
                 element=int(getattr(form_b, "element", 0) or 0),
+                categories=list(getattr(card_item, "categories", None) or []),
                 is_rainbow=bool(getattr(card_item, "is_rainbow", False)),
                 potential_percent=int(getattr(card_item, "potential_percent", 0) or 0),
                 passive_skill=pb_text,
+                super_attack=sb_text,
             )
             prof_b = get_defense_profile(cb)
+            tdef_b = calculate_team_conditional_defense(cb, roster_7) if roster_7 else {}
             sb_guard = bool(
-                prof_b.pre_hit_guard or prof_b.is_guard_unconditional or prof_b.has_guard
+                prof_b.pre_hit_guard
+                or prof_b.is_guard_unconditional
+                or (
+                    prof_b.has_guard
+                    and not prof_b.has_orb_conditional_defense
+                    and not prof_b.team_conditional_buffs
+                    and not prof_b.has_domain_only_guard
+                )
+                or tdef_b.get("guard", False)
             )
-            sb_dr = int(prof_b.pre_hit_dr or 0)
-            sb_def = estimate_sot_defense(cb, lead_pct=lead_pct, prof=prof_b)
+            sb_dr = max(int(prof_b.pre_hit_dr or 0), int(tdef_b.get("dr", 0) or 0))
+            sb_def = apply_team_def_multiplier(
+                estimate_sot_defense(cb, lead_pct=lead_pct, prof=prof_b), prof_b, tdef_b
+            )
+            if prof_b.raises_def_on_sa or prof_b.has_stacking_def:
+                sb_def = int(sb_def * 1.5)
+            sb_dodge = max(int(prof_b.dodge_chance_percent or 0), int(tdef_b.get("dodge", 0) or 0))
         else:
             sb_guard = bool(
                 pt_b
@@ -522,18 +592,15 @@ def _build_exchange_switch_note(
                 150_000
                 * (1.0 + (int(getattr(pt_b, "sot_def_pct", 0) or 200) if pt_b else 200) / 100.0)
             )
-        num_p = len(phases)
-        eligible_phases = [
-            (p_idx, p)
-            for p_idx, p in enumerate(phases)
-            if ((p_idx + 1) * 2 if num_p >= 3 else p_idx * 2 + 1) >= unlock_turn
-        ]
-        switch_phase = eligible_phases[0][1] if eligible_phases else phases[-1]
-        switch_pi = getattr(switch_phase, "phase_index", num_p)
-        p_sa = int(getattr(switch_phase, "estimated_sa_damage", 0) or 0)
+            sb_dodge = int(getattr(pt_b, "dodge_chance_percent", 0) or 0) if pt_b else 0
         side_a_sa = calculate_damage_taken(p_sa, 0, sa_guard, sa_dr, sa_def)
         side_b_sa = calculate_damage_taken(p_sa, 0, sb_guard, sb_dr, sb_def)
-        if side_b_sa < side_a_sa or (sb_guard and not sa_guard):
+        eff_b_sa = (
+            int(side_b_sa * (1.0 - min(0.85, sb_dodge / 100.0)))
+            if (sb_dodge >= 50 and not p_cancels_dodge)
+            else side_b_sa
+        )
+        if eff_b_sa < side_a_sa or (sb_guard and not sa_guard):
             return (
                 "Switch",
                 f"{side_a} + {side_b} ({unlock_tag}): Start {side_a} → Switch to {side_b} in F{switch_pi} [SA {_fmt_m(side_a_sa)} → {_fmt_m(side_b_sa)}]",
@@ -607,8 +674,46 @@ def _render_tactical_notes_and_loadout(
             )
         )
 
+    from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+
     items = get_recommended_support_items(boss_stage=stage_obj)
     item_names = {str(it.get("name", "")) for it in items}
+    leader = getattr(rec, "leader", None)
+    friend = getattr(rec, "friend_leader", None)
+    eff_friend = friend if friend is not None else leader
+    s1_units = [
+        getattr(rot, "slot1", None)
+        for rot in (getattr(rec, "rotation_a", None), getattr(rec, "rotation_b", None))
+        if rot is not None
+    ]
+    lethal_s1_msgs: list[str] = []
+    seen_s1_warn: set[int] = set()
+    for s1_u in s1_units:
+        if s1_u is None or leader is None or stage_obj is None:
+            continue
+        uid = int(getattr(s1_u, "id", 0) or 0)
+        if uid in seen_s1_warn:
+            continue
+        seen_s1_warn.add(uid)
+        ev_u = evaluate_card(
+            s1_u, leader, stage_obj, selected_team=roster_7, friend_leader=eff_friend
+        )
+        dmg_u = int(getattr(ev_u, "estimated_damage_taken", 0) or 0)
+        if dmg_u >= 750_000:
+            uname = str(getattr(s1_u, "name", "Slot 1") or "Slot 1").replace("\n", " ").strip()
+            lethal_s1_msgs.append(f"{uname} ({_fmt_m(dmg_u)})")
+    if lethal_s1_msgs:
+        item_hint = (
+            "use Whis / Icarus / Ghost Usher on Turn 1"
+            if item_names
+            else "no items allowed — rely on Dodge / Active / Revive"
+        )
+        notes.append(
+            (
+                "Warning",
+                f"Slot 1 cannot tank peak SA itemless ({', '.join(lethal_s1_msgs)}): {item_hint}",
+            )
+        )
     if phases:
         g_parts: list[str] = []
         for p in phases:
@@ -647,9 +752,13 @@ def _render_tactical_notes_and_loadout(
     mem = get_recommended_support_memory(all_team, boss_stage=stage_obj)
     if mem:
         console.print(f"[bold]Memory   [/bold] {mem['name']} ({mem['duration']}) — {mem['effect']}")
+    elif stage_obj is not None and getattr(stage_obj, "allow_support_memory", True) is False:
+        console.print("[bold]Memory   [/bold] [dim]Disabled (Support Memory not allowed)[/dim]")
     if items:
         item_str = " · ".join(f"{it['name']} ({it['effect']})" for it in items[:4])
         console.print(f"[bold]Items    [/bold] {item_str}")
+    elif stage_obj is not None and getattr(stage_obj, "max_item_slots", None) == 0:
+        console.print("[bold]Items    [/bold] [dim]Disabled (No-Item stage)[/dim]")
 
 
 def _render_shortlist_section(

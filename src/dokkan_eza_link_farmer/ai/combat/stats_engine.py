@@ -10,10 +10,13 @@ from typing import Any, Protocol, cast
 from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
+    ParsedExSuperAttack,
     ParsedStandby,
+    ParsedUnitSuperAttack,
     parse_active_skill_structured,
     parse_domain_structured,
     parse_standby_structured,
+    partition_super_attacks,
 )
 
 PHASE_1_TIMINGS = frozenset({1, 15})
@@ -159,8 +162,12 @@ _SA_DEF_EXPLICIT_RE = re.compile(
 
 
 def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
-    """Extracts the single-SA DEF raise percentage from card SA descriptions (EZA > Base)."""
-    descs: Any = card.get("special_descriptions_eza") or card.get("special_descriptions") or []
+    """Extracts the single-SA DEF raise percentage from guaranteed base SAs (EZA > Base)."""
+    has_eza_sa = bool(card.get("special_descriptions_eza"))
+    base_descs, _, _ = partition_super_attacks(card, card_is_eza=has_eza_sa)
+    descs: Any = (
+        base_descs or card.get("special_descriptions_eza") or card.get("special_descriptions") or []
+    )
     if not isinstance(descs, list):
         return 0.0
     best = 0.0
@@ -273,11 +280,13 @@ _MECHANICS_MEM_CACHE: dict[tuple[int, str], StructuredCardMechanics | None] = {}
 
 @dataclass(frozen=True, slots=True)
 class StructuredCardMechanics:
-    """Cached structured Active Skill, Domain, Standby, and Transformation IDs for a card."""
+    """Cached structured Active Skill, Domain, Standby/Finish, Unit SA, EX SA, and Transform IDs."""
 
     active: ParsedActiveSkill | None = None
     domain: ParsedDomain | None = None
     standby: ParsedStandby | None = None
+    unit_super_attacks: tuple[ParsedUnitSuperAttack, ...] = ()
+    ex_super_attack: ParsedExSuperAttack | None = None
     transformation_ids: tuple[int, ...] = ()
 
 
@@ -291,11 +300,23 @@ def _get_shared_stats_client() -> DokkanDBStatsProtocol:
 
 def _extract_active_passive_text(card: dict[str, Any]) -> str:
     """Extracts the most advanced passive skill text from a raw DokkanDB card payload."""
-    for key in ("eza_passive_skill_description", "passive_skill_description", "passive_skill"):
+    base_text = ""
+    reg_key = ""
+    for key, rk in (
+        ("eza_passive_skill_description", "eza_passive_skill_description_regular"),
+        ("passive_skill_description", "passive_skill_description_regular"),
+        ("passive_skill", ""),
+    ):
         val = card.get(key)
         if isinstance(val, str) and val.strip():
-            return val
-    return ""
+            base_text = val
+            reg_key = rk
+            break
+    if reg_key:
+        reg_val = card.get(reg_key) or card.get("passive_skill_description_regular")
+        if isinstance(reg_val, str) and reg_val.strip() and reg_val.strip() not in base_text:
+            return f"{base_text}\n{reg_val}".strip() if base_text else reg_val.strip()
+    return base_text
 
 
 def _select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
@@ -583,10 +604,23 @@ def compute_card_mechanics(
         for x in (cast("list[Any]", raw_tids) if isinstance(raw_tids, list) else [])
         if (t := _to_int(x, 0)) > 0
     )
+    standby_form_card = (
+        stats_client.get_card(tids[0], region=region, cache_only=cache_only)
+        if (tids and (card.get("standby_skill_name") or card.get("standby_skill_effect")))
+        else None
+    )
+    _, unit_sas, ex_sa = partition_super_attacks(
+        card,
+        card_is_eza=bool(
+            card.get("special_descriptions_eza") or card.get("eza_passive_skill_description")
+        ),
+    )
     mech = StructuredCardMechanics(
         active=parse_active_skill_structured(card),
         domain=parse_domain_structured(card),
-        standby=parse_standby_structured(card, list(tids)),
+        standby=parse_standby_structured(card, list(tids), standby_form_data=standby_form_card),
+        unit_super_attacks=unit_sas,
+        ex_super_attack=ex_sa,
         transformation_ids=tids,
     )
     if use_mem:
