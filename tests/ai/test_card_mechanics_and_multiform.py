@@ -404,3 +404,190 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
     # Without multi-form, base form (20% DR, no Guard, 200k DEF) would have taken 3.0M!
     assert ev.estimated_damage_taken is not None
     assert ev.estimated_damage_taken < 800_000
+
+
+def test_finish_skill_parsed_and_scored_from_standby_form_json() -> None:
+    """Finish Skill fields stored on the Standby 40xxxxx form JSON are hydrated and scored."""
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_card_mechanics
+
+    gt_duo_base = {
+        "id": 1025771,
+        "name": "Goku (GT) & Super Saiyan 4 Vegeta",
+        "rarity": 5,
+        "element": 13,
+        "standby_skill_name": "Enters Standby Mode",
+        "standby_skill_condition": "Starting from the 4th turn from the start of battle",
+        "standby_skill_effect": "Stands by for 5 turns",
+        "transformation_ids": [4025781],
+    }
+    standby_vegeta_form = {
+        "id": 4025781,
+        "name": "Super Saiyan Vegeta (GT)",
+        "finish_skill_names": ["Super Ultra Spirit Bomb"],
+        "finish_skill_conditions": [
+            "Activated when the character's Revival Skill is activated (once only)"
+        ],
+        "finish_skill_effects": [
+            (
+                "Counters with super-intense power against the enemy who KO'd the character; "
+                "raises allies' ATK & DEF by 30% for 2 turns"
+            )
+        ],
+    }
+    stub = _MultiFormStubClient(
+        cards={1025771: gt_duo_base, 4025781: standby_vegeta_form},
+        stats={},
+        passives={},
+    )
+    mech = compute_card_mechanics(1025771, client=stub, cache_only=True)
+    assert mech is not None
+    assert mech.standby is not None
+    assert mech.standby.finish_skill_names == ("Super Ultra Spirit Bomb",)
+    assert mech.standby.has_revive_counter is True
+    assert mech.standby.finish_support_pct == 30
+
+    delta, counters, _ = score_structured_mechanics(
+        active=None,
+        domain=None,
+        standby=mech.standby,
+        leader_class="Super",
+        standby_dr=50.0,
+    )
+    assert delta == 22.0
+    assert any("Finish Skill Revive Counter" in c for c in counters)
+
+
+def test_unit_super_attack_separated_from_base_sa_and_requires_partner() -> None:
+    """Unit SA effects do not leak into unconditional base SATags and unlock only with valid partner."""
+    from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy
+    from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import unit_sa_partner_matches
+
+    raw_unit_card = {
+        "id": 1028321,
+        "name": "Gohan (Beast)",
+        "rarity": 5,
+        "element": 13,
+        "category_names": ["Super Heroes"],
+        "category_ids": [88],
+        "link_skill_name_1": "Fierce Battle",
+        "link_skill_name_2": "Shocking Speed",
+        "passive_skill_description": "*Basic effect(s)*\n- ATK & DEF 250%\n- Guards all attacks",
+        "special_styles": ["Normal", "Hyper", "Condition"],
+        "special_names": ["Demon Flash", "Blast Wave", "Master and Disciple Special Beam Cannon"],
+        "special_descriptions": [
+            "Raises ATK for 1 turn and causes colossal damage to enemy",
+            "Raises ATK for 1 turn and causes mega-colossal damage to enemy",
+            "Raises DEF, causes mega-colossal damage to enemy and raises allies' ATK & DEF by 30% for 1 turn; disables enemy's action once within the turn",
+        ],
+        "causality_descriptions": [
+            None,
+            None,
+            'Activated when Ki is 18 or more with an ally whose name includes "Piccolo" (Demon King and Majin Buu excluded) attacking in the same turn',
+        ],
+    }
+    beast = DokkanCard.from_dokkandb(raw_unit_card)
+    # Permanent DEF stack exists ONLY on the Unit SA, not on 12/18-Ki base SAs
+    assert beast.has_stacking_def is False
+    assert len(beast.unit_super_attacks) == 1
+    usa = beast.unit_super_attacks[0]
+    assert usa.stacks_def is True
+    assert usa.has_action_break is True
+    assert usa.ally_support_pct == 30
+
+    piccolo = DokkanCard(
+        id=1025591,
+        name="Piccolo (Power Awakening)",
+        element=11,
+        categories=["Super Heroes"],
+        category_ids=[88],
+        links=["Fierce Battle", "Shocking Speed"],
+    )
+    dk_piccolo = DokkanCard(
+        id=1017781,
+        name="Demon King Piccolo (Elder)",
+        element=21,
+        categories=["Super Heroes"],
+        category_ids=[88],
+        links=["Fierce Battle", "Shocking Speed"],
+    )
+    assert unit_sa_partner_matches(usa, beast, piccolo) is True
+    assert unit_sa_partner_matches(usa, beast, dk_piccolo) is False
+
+    syn_valid, _, _ = calculate_link_synergy(beast, piccolo)
+    syn_excluded, _, _ = calculate_link_synergy(beast, dk_piccolo)
+    assert syn_valid > syn_excluded
+
+    lead = DokkanCard(
+        id=9991,
+        name="Super Heroes Lead",
+        element=10,
+        categories=["Super Heroes"],
+        category_ids=[88],
+        leader_spec=LeaderSkillSpec(main_category_ids=[88], base_boost_pct=200.0),
+    )
+    solver = DokkanConstraintSolver()
+    ev_with_piccolo = solver.evaluate_card(beast, lead, selected_team=[lead, beast, piccolo])
+    ev_with_excluded = solver.evaluate_card(beast, lead, selected_team=[lead, beast, dk_piccolo])
+    assert ev_with_piccolo.score > ev_with_excluded.score
+    assert any("Unit Super Attack" in c for c in ev_with_piccolo.counter_points)
+
+
+def test_ex_super_attack_separated_from_base_sa_and_scored_structurally() -> None:
+    """EX Super Attack ('causes ultimate damage') is separated from base 12/18-Ki tags and scored."""
+    from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_defense_profile
+
+    raw_ex_card = {
+        "id": 1032811,
+        "name": "Tamagami Number One",
+        "rarity": 4,
+        "element": 14,
+        "category_names": ["DAIMA"],
+        "category_ids": [99],
+        "passive_skill_description": "*Basic effect(s)*\n- ATK & DEF 250%\n- Damage reduction rate 40%",
+        "special_names": ["Tamagami Strike", "Ultimate Tamagami Finisher"],
+        "special_descriptions": [
+            "Greatly raises ATK for 1 turn and causes supreme damage to enemy",
+            "Greatly raises DEF, causes ultimate damage to all enemies; evades enemy's attack for 1 turn (including Super Attack)",
+        ],
+    }
+    card = DokkanCard.from_dokkandb(raw_ex_card)
+    assert card.has_stacking_def is False
+    assert card.has_aoe is False
+    stub = _MultiFormStubClient(
+        cards={1032811: raw_ex_card},
+        stats={1032811: {"def_table_max": {"55": 10_000}}},
+        passives={
+            1032811: {
+                "variants": [
+                    {
+                        "variant": "base",
+                        "rows": [
+                            {
+                                "exec_timing_type": 1,
+                                "efficacy_type": 2,
+                                "calc_option": 2,
+                                "eff_value1": 250,
+                                "causality_rows": [],
+                            }
+                        ],
+                    }
+                ]
+            }
+        },
+    )
+    assert compute_defense_profile(1032811, lead_pct=200.0, client=stub).sa_def_raise_pct == 0.0
+    assert card.ex_super_attack is not None
+    assert card.ex_super_attack.stacks_def is True
+    assert card.ex_super_attack.is_aoe is True
+    assert card.ex_super_attack.has_guaranteed_dodge_turn is True
+
+    lead = DokkanCard(
+        id=9992,
+        name="DAIMA Lead",
+        element=14,
+        categories=["DAIMA"],
+        category_ids=[99],
+        leader_spec=LeaderSkillSpec(main_category_ids=[99], base_boost_pct=200.0),
+    )
+    ev = DokkanConstraintSolver().evaluate_card(card, lead)
+    assert any("EX Super Attack" in c for c in ev.counter_points)

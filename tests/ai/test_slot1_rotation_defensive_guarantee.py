@@ -189,3 +189,220 @@ def test_tactical_guide_warns_if_slot1_is_not_viable() -> None:
 
     assert "non è un vero tank per questo boss" in guide
     assert "alto rischio di oneshot pre-attacco" in guide
+
+
+def test_turn1_guard_and_higher_dr_outranks_domain_only_guard_revive_in_slot1_without_taunt_bias() -> (
+    None
+):
+    """Any Turn-1 Guard + higher-DR tank outranks a Domain-only-Guard + lower-DR + Revive tank in Slot 1, independent of Taunt."""
+    turn1_guard_tank = DokkanCard(
+        id=501,
+        name="Turn1 Guard 70DR Tank",
+        element=21,
+        rarity=5,
+        passive_skill=(
+            "*Basic effect(s)*\n- ATK & DEF 250%\n- Damage reduction rate 70%\n"
+            "*For 5 turns from the character's entry turn*\n- Guards all attacks\n"
+            "*Whenever guard is activated*\n- DEF 20% (up to 100%)"
+        ),
+        active_skill_effect="Ki +24, DEF +400% and directs enemy's attack towards the character for 1 turn",
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+    )
+    turn1_guard_no_taunt = DokkanCard(
+        id=503,
+        name="Turn1 Guard 70DR No-Taunt Tank",
+        element=21,
+        rarity=5,
+        passive_skill=turn1_guard_tank.passive_skill,
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+    )
+    domain_guard_revive_tank = DokkanCard(
+        id=502,
+        name="Domain Guard 60DR Revive Tank",
+        element=22,
+        rarity=5,
+        passive_skill=(
+            "*Basic effect(s)*\n- ATK & DEF 260%\n- Damage reduction rate 60%\n"
+            '*When the Domain "Lava Field" is active*\n- Guards all attacks\n'
+            "*After the character's Revival Skill is activated*\n- DEF 60% when receiving an attack"
+        ),
+        active_skill_effect='Creates the Domain "Lava Field" for 3 turns',
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+    )
+    from dokkan_eza_link_farmer.ai.combat.synergy import (
+        calculate_slot1_anchor_weight,
+        calculate_slot1_def_priority,
+    )
+
+    assert turn1_guard_tank.has_target_taunt is True
+    assert turn1_guard_no_taunt.has_target_taunt is False
+    assert domain_guard_revive_tank.defense_profile.has_domain_only_guard is True
+
+    for num_phases in (1, 3):
+        stage = BossStage(
+            stage_id=900 + num_phases,
+            event_id=900,
+            stage_name=f"{num_phases}-Phase Stage",
+            event_name="SMB",
+            phases=[
+                BossPhase(phase=i + 1, element=11, estimated_sa_damage=2_000_000)
+                for i in range(num_phases)
+            ],
+        )
+        # Taunt is slot-agnostic (usable in Slot 1, 2, or 3) and must add 0 points to Slot 1 positioning
+        assert calculate_slot1_def_priority(
+            turn1_guard_tank, stage
+        ) == calculate_slot1_def_priority(turn1_guard_no_taunt, stage)
+        assert calculate_slot1_anchor_weight(
+            turn1_guard_tank, stage
+        ) == calculate_slot1_anchor_weight(turn1_guard_no_taunt, stage)
+
+        rot = evaluate_rotation_pair(
+            domain_guard_revive_tank, turn1_guard_no_taunt, boss_stage=stage
+        )
+        assert rot.slot1.id == 503
+        assert rot.slot2.id == 502
+
+
+def test_hp_threshold_dodge_and_team_conditional_dr_slot1_anchor_and_inactive_guard() -> None:
+    """HP-gated dodge is not Slot 1 viable; 80% team-DR anchors Slot 1; inactive team Guard is not credited."""
+    from rich.console import Console
+
+    from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_slot1_viable
+    from dokkan_eza_link_farmer.ai.combat.synergy import calculate_slot1_anchor_weight
+    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+    from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+
+    hp_dodge_nuker = DokkanCard(
+        id=601,
+        name="HP Threshold Dodger",
+        element=21,
+        rarity=4,
+        passive_skill=(
+            "*For every Ki Sphere obtained*\n- ATK & DEF 18%\n"
+            "*When HP is 18% or less*\n- Evades enemy's attack\n"
+        ),
+        categories=["Mission Execution"],
+        category_ids=[97],
+    )
+    from dokkan_eza_link_farmer.ai.models.card_models import LeaderSkillSpec
+
+    team_dr_tank = DokkanCard(
+        id=602,
+        name="Team DR 80 Tank",
+        element=24,
+        rarity=4,
+        leader_spec=LeaderSkillSpec(main_category_ids=[97], base_boost_pct=220),
+        passive_skill=(
+            '*Activates the Entrance Animation when there is another "Mission Execution" Category ally on the team*\n'
+            "- {passiveImg:once}{passiveImg:forever}Damage reduction rate 50%\n"
+            "*Basic effect(s)*\n- ATK & DEF 200%\n- Damage reduction rate 30%\n"
+            "*When receiving an attack*\n- DEF 200%\n"
+        ),
+        categories=["Mission Execution"],
+        category_ids=[97],
+        links=["Fierce Battle", "Brutal Beatdown"],
+    )
+    team_cond_guard_unit = DokkanCard(
+        id=603,
+        name="Cond Shield Specialist",
+        element=24,
+        rarity=4,
+        passive_skill=(
+            "*Basic effect(s)*\n- ATK & DEF 100%\n"
+            "*As the 1st attacker in a turn*\n- Damage reduction rate & chance of evading enemy's attack 40%\n"
+            '*When 4 or more "Majin Buu Saga" Category allies are on the team, '
+            "or when all allies are Extreme Class characters*\n- Guards all attacks\n"
+        ),
+        categories=["Mission Execution"],
+        category_ids=[97],
+        links=["Fierce Battle", "Brutal Beatdown"],
+    )
+    super_ally = DokkanCard(
+        id=604,
+        name="Super Class Ally",
+        element=14,
+        rarity=4,
+        passive_skill="*Basic effect(s)*\n- ATK & DEF 200%\n- Damage reduction rate 50%\n",
+        categories=["Mission Execution"],
+        category_ids=[97],
+        links=["Fierce Battle"],
+    )
+    filler_a = DokkanCard(
+        id=605, name="Filler A", element=22, categories=["Mission Execution"], category_ids=[97]
+    )
+    filler_b = DokkanCard(
+        id=606, name="Filler B", element=20, categories=["Mission Execution"], category_ids=[97]
+    )
+    team = [team_dr_tank, team_cond_guard_unit, hp_dodge_nuker, super_ally, filler_a, filler_b]
+    stage = BossStage(
+        stage_id=17510034,
+        event_id=1751,
+        stage_name="Stage 3",
+        event_name="All-Out",
+        phases=[BossPhase(phase=1, element=20, estimated_sa_damage=4_200_000)],
+    )
+
+    assert is_slot1_viable(hp_dodge_nuker, stage, team=team) is False
+    assert is_slot1_viable(team_cond_guard_unit, stage, team=team) is False
+    assert is_slot1_viable(team_dr_tank, stage, team=team) is True
+    assert calculate_slot1_anchor_weight(team_dr_tank, stage, team=team) > 0.0
+    assert calculate_slot1_anchor_weight(team_cond_guard_unit, stage, team=team) == 0.0
+
+    rec = TeamBuilder().build_team_plan(team, boss_stage=stage, friend_leader=team_dr_tank)
+    assert rec.rotation_a.slot1.id == 602
+    assert rec.rotation_b.slot1.id == 602
+    con = Console(record=True, width=180)
+    render_team_presentation(rec, console=con)
+    for line in con.export_text().splitlines():
+        if "Cond Shield Specialist" in line:
+            assert "Guard" not in line
+
+    extreme_stage = BossStage(
+        stage_id=17510035,
+        event_id=1751,
+        stage_name="Extreme SA Stage",
+        event_name="All-Out",
+        phases=[BossPhase(phase=1, element=20, estimated_sa_damage=7_900_000)],
+    )
+    assert is_slot1_viable(team_dr_tank, extreme_stage, team=team) is False
+    rec_ext = TeamBuilder().build_team_plan(
+        team, boss_stage=extreme_stage, friend_leader=team_dr_tank
+    )
+    con_warn = Console(record=True, width=180)
+    render_team_presentation(rec_ext, console=con_warn)
+    assert "Slot 1 cannot tank peak SA itemless" in con_warn.export_text()
+
+    ss_stage = BossStage.from_dict(
+        {
+            "stage_id": 17510034,
+            "event_id": 1751,
+            "stage_name": "Stage 3",
+            "event_name": "Seriously Serious! All-Out Battles 2",
+            "phases": [{"phase_index": 1, "element": 20, "estimated_sa_damage": 7_900_000}],
+        }
+    )
+    assert ss_stage.max_item_slots == 0
+    assert ss_stage.allow_support_memory is False
+    rec_ss = TeamBuilder().build_team_plan(team, boss_stage=ss_stage, friend_leader=team_dr_tank)
+    assert rec_ss.recommended_items == []
+    con_ss = Console(record=True, width=180)
+    render_team_presentation(rec_ss, console=con_ss)
+    ss_txt = con_ss.export_text()
+    assert "Disabled (Support Memory not allowed)" in ss_txt
+    assert "Disabled (No-Item stage)" in ss_txt
+    assert "no items allowed" in ss_txt
+
+    revive_no_dr = DokkanCard(
+        id=607,
+        name="Guard Revive ZeroDR",
+        element=22,
+        rarity=4,
+        passive_skill=(
+            "*When HP is 50% or more*\n- Guards all attacks\n"
+            "*When the character is KO'd*\n- Revives with HP fully recovered\n"
+        ),
+        categories=["Mission Execution"],
+        category_ids=[97],
+    )
+    assert is_slot1_viable(revive_no_dr, extreme_stage, team=team) is False

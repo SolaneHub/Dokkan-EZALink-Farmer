@@ -11326,6 +11326,108 @@
           }
         ]
       }
+    },
+    {
+      "id": 980003,
+      "synthetic": true,
+      "card": {
+        "id": 980004,
+        "name": "Synthetic Standard Unit",
+        "subname": "",
+        "rarity": 5,
+        "element": 11,
+        "element_name": "Super TEQ",
+        "card_class": "Super",
+        "leader_skill": "",
+        "leader_spec": null,
+        "passive_skill": "*Basic effect(s)*\n- Ki +3 and ATK & DEF 200%\n- Guards all attacks\n- Damage reduction rate 40%",
+        "super_attack": "",
+        "categories": [
+          "Battle of Fate"
+        ],
+        "category_ids": [
+          83
+        ],
+        "links": [],
+        "link_ids": [],
+        "thumb_url": "",
+        "has_eza": false,
+        "is_eza": false,
+        "is_seza": false,
+        "is_rainbow": false,
+        "potential_percent": 0,
+        "swipe_page": 0,
+        "grid_slot": 0,
+        "is_tank_override": null,
+        "is_friend_leader": false,
+        "standby_skill_name": "",
+        "standby_skill_condition": "",
+        "standby_skill_effect": "",
+        "active_skill_name": "",
+        "active_skill_condition": "",
+        "active_skill_effect": "",
+        "canonical_id": 980003,
+        "is_art_variant": false,
+        "base_form": {
+          "form_id": 980004,
+          "form_index": 0,
+          "form_name": "Synthetic Standard Unit",
+          "element": 11,
+          "links": [],
+          "link_ids": [],
+          "passive_skill_text": "*Basic effect(s)*\n- Ki +3 and ATK & DEF 200%\n- Guards all attacks\n- Damage reduction rate 40%",
+          "super_attack_text": "",
+          "passive_tags": {
+            "dr_base_percent": 40,
+            "permanent_dr_percent": 40,
+            "has_guard": true,
+            "is_guard_permanent": true,
+            "is_guard_unconditional": true,
+            "pre_hit_guard": true,
+            "pre_hit_dr_percent": 40,
+            "slot1_viable": true
+          },
+          "sa_tags": {
+            "stacks_def": false,
+            "stacks_atk": false,
+            "raise_def_turns": 0,
+            "raise_atk_turns": 0,
+            "is_aoe": false
+          },
+          "min_turn": 1
+        },
+        "transformations": []
+      },
+      "stats_with_hp": {
+        "card_id": 980004,
+        "def_max": 12500
+      },
+      "calculator_passive": {
+        "variants": [
+          {
+            "variant": "base",
+            "rows": [
+              {
+                "exec_timing_type": 1,
+                "calc_option": 2,
+                "efficacy_type": 3,
+                "eff_value1": 200,
+                "eff_value2": 200,
+                "probability": 100,
+                "causality_rows": []
+              },
+              {
+                "exec_timing_type": 1,
+                "calc_option": 2,
+                "efficacy_type": 13,
+                "eff_value1": 60,
+                "probability": 100,
+                "causality_rows": []
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

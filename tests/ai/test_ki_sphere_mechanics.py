@@ -282,3 +282,141 @@ class TestDualConditionTeamBypass:
         assert team_def["guard"] is True
         assert team_def["is_slot1_safe"] is True
         assert team_def["bypasses_orb_requirement"] is True
+
+    def test_dual_orb_class_full_kit_extras_pre_vs_post_dr_and_exchange_side_b(self) -> None:
+        """Verifies Ki-with-1-orb, on-receive DEF%, Additional SA, Support, 72->54% DR split, and Side B Super team evaluation."""
+        from rich.console import Console
+
+        from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
+        from dokkan_eza_link_farmer.ai.models.card_models import CardForm, LeaderSkillSpec
+        from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+
+        side_b_passive = (
+            "*Basic effect(s)*\n"
+            "- Ki +3 and ATK & DEF 250%\n"
+            "- Damage reduction rate 18%\n"
+            "- Chance of evading enemy's attack 40%\n"
+            "*4 or more Ki Spheres obtained, or when 2 or more Super Class allies are on the team*\n"
+            "- Ki +3 with at least 1 Ki Sphere obtained\n"
+            "- ATK 180% and launches an additional Super Attack when attacking\n"
+            "- DEF 180% and chance of evading enemy's attack & damage reduction rate 35% when receiving an attack\n"
+            "*6 or more Ki Spheres obtained, or when 3 or more Super Class allies are on the team*\n"
+            "- Guards all attacks\n"
+            "- Ki +3 with at least 1 Ki Sphere obtained\n"
+            "- {passiveImg:once}Chance of evading enemy's attack 10% when receiving an attack\n"
+            "*8 or more Ki Spheres obtained, or when 4 or more Super Class allies are on the team*\n"
+            "- Ki +3 with at least 1 Ki Sphere obtained\n"
+            "- ATK 180%, chance of performing a critical hit 30% and all allies' ATK & DEF 20%, "
+            'plus an additional ATK & DEF 30% for characters who also belong to the "Majin Buu Saga" Category, when attacking\n'
+        )
+        mv_full = DokkanCard(
+            id=9903061,
+            name="Majin Vegeta + Super Saiyan 2 Goku (Angel)",
+            rarity=5,
+            element=24,
+            categories=["Majin Buu Saga", "Resurrected Warriors"],
+            category_ids=[9, 10],
+            leader_spec=LeaderSkillSpec(main_category_ids=[9, 10], base_boost_pct=220),
+            passive_skill=(
+                "*Basic effect(s)*\n"
+                "- Ki +3, ATK 300% and DEF 200%\n"
+                "- Damage reduction rate 18%\n"
+                "- Guards all attacks\n"
+                "*3 or more Ki Spheres obtained, or when 3 or more Extreme Class allies are on the team*\n"
+                "- Ki +3 with at least 1 Ki Sphere obtained\n"
+                "- ATK 180% and launches an additional Super Attack when attacking\n"
+                "- DEF 180% and damage reduction rate 18% when receiving an attack\n"
+                "*5 or more Ki Spheres obtained, or when 4 or more Extreme Class allies are on the team*\n"
+                "- Ki +3 with at least 1 Ki Sphere obtained\n"
+                "- Damage reduction rate 18% when receiving an attack\n"
+                "- {passiveImg:once}DEF 180% when receiving an attack\n"
+                "*7 or more Ki Spheres obtained, or when 5 or more Extreme Class allies are on the team*\n"
+                "- Ki +5 with at least 1 Ki Sphere obtained\n"
+                "- Damage reduction rate 18% before attacking\n"
+                '*When there is another "Majin Buu Saga" Category ally attacking in the same turn, '
+                "or starting from the 5th turn from the character's entry turn*\n"
+                "- Meets up with Super Saiyan 2 Goku (Angel) and can perform Reversible Exchange\n"
+            ),
+            super_attack="Raises ATK & DEF and causes mega-colossal damage",
+            transformations=[
+                CardForm(
+                    form_id=9933071,
+                    form_index=1,
+                    form_name="Super Saiyan 2 Goku (Angel) + Majin Vegeta",
+                    element=24,
+                    min_turn=4,
+                    passive_skill_text=side_b_passive,
+                    passive_tags=parse_passive_tags(side_b_passive),
+                )
+            ],
+        )
+
+        # 1. Must NOT be flagged as 0%-post-attack Pre-Attack-Only DR or '7+ Ki meter' requirement
+        assert mv_full.has_pre_attack_only_dr is False
+        assert mv_full.pre_attack_dr_ki_req is None
+
+        ext_team = [
+            mv_full,
+            *[
+                DokkanCard(
+                    id=9900 + i,
+                    name=f"Ext Buu {i}",
+                    element=20 + (i % 5),
+                    categories=["Majin Buu Saga"],
+                    category_ids=[9],
+                )
+                for i in range(5)
+            ],
+        ]
+        tdef_ext = calculate_team_conditional_defense(mv_full, ext_team)
+        assert tdef_ext["dr"] == 72
+        assert tdef_ext["post_attack_dr"] == 54
+        assert tdef_ext["def_pct_bonus"] == 180
+        assert tdef_ext["on_receive_def_pct"] == 180
+        assert tdef_ext["ki_with_orb_bonus"] == 11
+        assert tdef_ext["grants_additional_sa"] is True
+
+        stage = BossStage(
+            stage_id=20,
+            event_id=1738,
+            stage_name="Stage 20",
+            event_name="SMB",
+            phases=[BossPhase(phase_index=1, element=11, estimated_sa_damage=3_800_000)],
+        )
+        ev_ext = evaluate_card(mv_full, mv_full, stage, selected_team=ext_team)
+        assert not any("Pre-Attack Only DR" in p for p in ev_ext.penalty_points)
+        assert any("Orb Ki Burst: +11 Ki" in c for c in ev_ext.counter_points)
+        assert any("Additional Super Attack" in c for c in ev_ext.counter_points)
+        tb = TeamBuilder()
+        rec_ext = tb.build_team_plan(ext_team, boss_stage=stage)
+        con_ext = Console(record=True, width=180)
+        render_team_presentation(rec_ext, console=con_ext)
+        txt_ext = con_ext.export_text()
+        assert "DR 54% (72% pre-attack)" in txt_ext
+        assert "Keep Majin Vegeta" in txt_ext
+
+        # 2. Full Super Class Majin Buu Saga team unlocks Turn-1 Reversible Exchange into SSJ2 Goku's 4+ Super kit
+        sup_team = [
+            mv_full,
+            *[
+                DokkanCard(
+                    id=9800 + i,
+                    name=f"Sup Buu {i}",
+                    element=10 + (i % 5),
+                    categories=["Majin Buu Saga"],
+                    category_ids=[9],
+                )
+                for i in range(5)
+            ],
+        ]
+        ev_sup = evaluate_card(mv_full, mv_full, stage, selected_team=sup_team)
+        assert any(
+            "Reversible Exchange" in c and "53% DR" in c and "+50% Support" in c
+            for c in ev_sup.counter_points
+        )
+        rec_sup = tb.build_team_plan(sup_team, boss_stage=stage)
+        con_sup = Console(record=True, width=180)
+        render_team_presentation(rec_sup, console=con_sup)
+        assert "Switch to Super Saiyan 2 Goku (Angel)" in con_sup.export_text()

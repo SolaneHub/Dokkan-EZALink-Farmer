@@ -2710,3 +2710,264 @@ def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> N
     assert ev_with_ally.estimated_damage_taken is not None
     assert ev_no_ally.estimated_damage_taken is not None
     assert ev_with_ally.estimated_damage_taken < ev_no_ally.estimated_damage_taken
+
+
+def test_reversible_exchange_compound_or_buff_and_class_unlock_turn() -> None:
+    """Golden Frieza + Gogeta style multiline class-count unlock (T3 vs T5) and OR DR without double-counting."""
+    from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
+    from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+        calculate_team_conditional_defense,
+        get_defense_profile,
+    )
+
+    frieza_passive = (
+        "*Basic effect(s)*\n"
+        "- ATK & DEF 250%\n"
+        "- Damage reduction rate 70%\n"
+        "*For 5 turns from the character's entry turn*\n"
+        "- Guards all attacks\n"
+        "*When 3 or more Super Class allies are on the team starting\n"
+        "from the 3rd turn from the character's entry turn, or starting\n"
+        "from the 5th turn from the start of battle*\n"
+        "- Meets up with Gogeta and can perform Reversible Exchange\n"
+    )
+    gogeta_passive = (
+        "*Basic effect(s)*\n"
+        "- Can perform Reversible Exchange with Golden Frieza\n"
+        "- Ki +6 and ATK & DEF 250%\n"
+        "- High chance of evading enemy's attack\n"
+        "*When 3 or more Super Class allies are on the team, or\n"
+        'when there is another "Movie Heroes" or "Movie Bosses"\n'
+        "Category ally attacking in the same turn*\n"
+        "- Damage reduction rate 40%\n"
+    )
+    frieza_card = DokkanCard(
+        id=1031721,
+        name="Golden Frieza + Gogeta",
+        element=21,
+        card_class="Extreme",
+        categories=["Movie Bosses", "Movie Heroes", "Full Power"],
+        passive_skill=frieza_passive,
+    )
+    gogeta_card = DokkanCard(
+        id=4031731,
+        name="Gogeta + Golden Frieza",
+        element=21,
+        card_class="Extreme",
+        categories=["Movie Bosses", "Movie Heroes", "Full Power"],
+        passive_skill=gogeta_passive,
+    )
+
+    super_allies = [
+        DokkanCard(
+            id=100 + i,
+            name=f"Super Hero {i}",
+            element=11,
+            card_class="Super",
+            categories=["Movie Heroes"],
+        )
+        for i in range(3)
+    ]
+    extreme_boss_allies = [
+        DokkanCard(
+            id=200 + i,
+            name=f"Movie Boss {i}",
+            element=22,
+            card_class="Extreme",
+            categories=["Movie Bosses"],
+        )
+        for i in range(3)
+    ]
+
+    prof_f = get_defense_profile(frieza_card)
+    assert resolve_exchange_unlock_turn(frieza_card, prof_f, [frieza_card, *super_allies]) == 3
+    assert (
+        resolve_exchange_unlock_turn(frieza_card, prof_f, [frieza_card, *extreme_boss_allies]) == 5
+    )
+
+    # Super + Movie Heroes satisfies BOTH branches of the OR -> must still yield 40% DR (no 80% double-count)
+    super_def = calculate_team_conditional_defense(gogeta_card, [gogeta_card, *super_allies])
+    assert super_def["dr"] == 40
+    # Extreme Movie Bosses satisfies the second branch of the OR -> must also yield 40% DR
+    ext_def = calculate_team_conditional_defense(gogeta_card, [gogeta_card, *extreme_boss_allies])
+    assert ext_def["dr"] == 40
+
+
+def test_parse_transformations_enriches_catalog_stub_from_detail_loader() -> None:
+    """Catalog `transformation_data` stubs lacking passives/links are hydrated via `cached_detail_loader`."""
+    raw_merged = {
+        "id": 1031721,
+        "name": "Golden Frieza + Gogeta",
+        "rarity": 5,
+        "element": 21,
+        "passive_skill_description": "*Basic effect(s)*\n- Damage reduction rate 70%",
+        "link_names": ["Shocking Speed", "Fierce Battle", "Legendary Power"],
+        "link_ids": [60, 109, 125],
+        "transformation_ids": [4031731],
+        "transformation_data": [
+            {
+                "id": 4031731,
+                "name": "Gogeta + Golden Frieza",
+                "rarity": 5,
+                "element": 21,
+                "link_ids": [60, 97, 89, 109, 125],
+            }
+        ],
+    }
+    detail_4031731 = {
+        "id": 4031731,
+        "name": "Gogeta + Golden Frieza",
+        "passive_skill_description": (
+            "*Basic effect(s)*\n- High chance of evading enemy's attack\n"
+            "*When 3 or more Super Class allies are on the team*\n- Damage reduction rate 40%"
+        ),
+        "special_descriptions": ["Massively raises ATK & DEF for 1 turn"],
+        "link_skill_name_1": "Shocking Speed",
+        "link_skill_name_2": "Prepared for Battle",
+        "link_skill_name_3": "Over in a Flash",
+        "link_skill_name_4": "Fierce Battle",
+        "link_skill_name_5": "Legendary Power",
+        "link_ids": [60, 97, 89, 109, 125],
+    }
+
+    from typing import Any
+
+    from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
+
+    def _loader(fid: int) -> dict[str, Any] | None:
+        return detail_4031731 if fid == 4031731 else None
+
+    card = parse_card_from_dokkandb(
+        DokkanCard,
+        raw_merged,
+        cached_detail_loader=_loader,
+    )
+    assert len(card.transformations) == 1
+    form_b = card.transformations[0]
+    assert "Damage reduction rate 40%" in form_b.passive_skill_text
+    assert "Prepared for Battle" in form_b.links
+    assert form_b.passive_tags.dodge_chance_percent == 50
+    assert len(form_b.passive_tags.team_conditional_buffs) == 1
+
+
+def test_rotation_ki_links_and_symmetric_team_conditional_leader_preference() -> None:
+    """Expanded Ki links are recognized and owned 220% team-conditional Slot 1 leaders win symmetrically."""
+    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
+    from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy
+    from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
+    from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+
+    db_a = DokkanCard(
+        id=1, name="Bulma (Youth)", links=["The Incredible Adventure", "Fierce Battle"]
+    )
+    db_b = DokkanCard(
+        id=2, name="Goku (Youth)", links=["The Incredible Adventure", "Fierce Battle"]
+    )
+    _, _, shared_ki = calculate_link_synergy(db_a, db_b)
+    assert "The Incredible Adventure" in shared_ki
+
+    # Pure support with 1 non-Ki link floats while 3-link/1-Ki tank pair stays on main rotation
+    lead = DokkanCard(
+        id=901,
+        name="Boss Lead",
+        element=21,
+        card_class="Extreme",
+        rarity=5,
+        categories=["Movie Bosses"],
+        category_ids=[16],
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+        passive_skill="*Basic effect(s)*\n- ATK & DEF 250%\n- Guards all attacks\n- Damage reduction rate 70%",
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[16],
+            extra_category_ids=[16],
+            base_boost_pct=170.0,
+            extra_boost_pct=50.0,
+        ),
+    )
+    broly = DokkanCard(
+        id=902,
+        name="Tank Broly",
+        element=22,
+        card_class="Extreme",
+        rarity=5,
+        categories=["Movie Bosses"],
+        category_ids=[16],
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+        passive_skill="*Basic effect(s)*\n- ATK & DEF 250%\n- Guards all attacks\n- Damage reduction rate 60%",
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[16], base_boost_pct=200.0, extra_boost_pct=0.0
+        ),
+    )
+    janemba_sup = DokkanCard(
+        id=903,
+        name="Support Janemba",
+        element=21,
+        card_class="Extreme",
+        rarity=4,
+        categories=["Movie Bosses"],
+        category_ids=[16],
+        links=["Fierce Battle"],
+        passive_skill=(
+            "*Basic effect(s)*\n- DEF 200%\n- Guards all attacks\n"
+            "- Extreme Class allies' Ki +2 and ATK & DEF 30%\n"
+            "*When receiving an attack*\n- Damage reduction rate 30%"
+        ),
+    )
+    other_subs = [
+        DokkanCard(
+            id=910 + i,
+            name=f"Boss Sub {i}",
+            element=24,
+            card_class="Extreme",
+            rarity=5,
+            categories=["Movie Bosses"],
+            category_ids=[16],
+            links=["Fear and Faith", "Big Bad Bosses", "Fierce Battle"],
+            passive_skill="*Basic effect(s)*\n- ATK & DEF 220%\n- Guards all attacks\n- Damage reduction rate 50%",
+        )
+        for i in range(3)
+    ]
+    boss = BossStage(
+        stage_id=17380213,
+        event_id=1738,
+        stage_name="Stage 21",
+        event_name="SMB",
+        phases=[BossPhase(phase_index=1, element=11, atk=400_000, estimated_sa_damage=1_200_000)],
+    )
+    friend_copy = DokkanCard.from_dict(lead.to_dict())
+    friend_copy.is_friend_leader = True
+    rot_a, rot_b, floaters = optimize_rotations_for_team(
+        [lead, broly, janemba_sup, *other_subs, friend_copy], boss_stage=boss
+    )
+    assert any(fl.id == 903 for fl in floaters)
+    assert len(rot_a.shared_ki_links) >= 1
+    assert len(rot_b.shared_ki_links) >= 1
+
+    # Owned 220% team-conditional Slot 1 leader beats asymmetric (200% Domain Broly + 220% Friend)
+    cond_lead_220 = DokkanCard(
+        id=950,
+        name="MV + SSJ2 Goku",
+        element=24,
+        card_class="Extreme",
+        rarity=5,
+        categories=["Movie Bosses"],
+        category_ids=[16],
+        links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
+        passive_skill=(
+            "*Basic effect(s)*\n- ATK & DEF 200%\n- Guards all attacks\n- Damage reduction rate 18%\n"
+            "*3 or more Ki Spheres obtained, or when 3 or more Extreme Class allies are on the team*\n"
+            "- Damage reduction rate 36%"
+        ),
+        leader_spec=LeaderSkillSpec(
+            main_category_ids=[16],
+            extra_category_ids=[16],
+            base_boost_pct=170.0,
+            extra_boost_pct=50.0,
+        ),
+    )
+    broly.active_skill_effect = 'Creates the Domain "Volcano" for 4 turns'
+    broly.defense_profile = get_defense_profile(broly)
+    pool = [broly, cond_lead_220, janemba_sup, *other_subs]
+    res = DokkanConstraintSolver().solve(pool, boss_stage=boss, friend_pool=pool)
+    assert res.leader.id == 950
+    assert res.effective_friend_leader.id == 950
