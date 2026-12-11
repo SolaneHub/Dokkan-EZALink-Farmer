@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.2.0] - 2026-12-11
+
+### Architecture & Consolidation
+- **Module Decomposition & Coercion Deduplication (`ai.solver.gimmick_rules`, `ai.solver.scoring_profiles`, `ai.parsers.skill_parser_state`, `automation.endgame.retry_policy`, `ai.combat.stats_engine`)**: decomposed >900-LOC modules into focused helpers and deduplicated numeric coercion helpers in `ai.combat.stats_engine`.
+- **Legacy Alias & Dead Config Removal (`core.catalogs`, `assets/config/settings.yaml`)**: permanently removed `LEGACY_STAGE_ALIASES` and the unread `device.package_name` key from `assets/config/settings.yaml`.
+
+### Testing, CI Gates & Documentation
+- **Tier-0 Integration Suites & Test Splitting (`tests/integrations/`, `tests/ai/solver/`, `tests/automation/`)**: added Tier-0 integration suites (`test_adb_client.py`, `test_adb_discovery.py`, `test_dokkandb_stage_queries.py`) and split monolithic `test_solver_regressions.py` and `test_endgame_runner.py` into focused test modules.
+- **3-OS CI/Release Parity, AST Gates & Documentation (`.github/workflows/`, `tests/ci/`, `ARCHITECTURE.md`, `AGENTS.md`, `docs/COMMANDS*.md`)**: enforced 3-OS (`ubuntu`, `windows`, `macos`) parity across CI and release workflows, tightened AST gates (`ai/` zero-I/O, `settings.yaml` AST key usage, zero `LEGACY_STAGE_ALIASES`), and aligned architectural and CLI command documentation.
+
 ## [v4.1.0] - 2026-12-11
 
 ### Architecture & Consolidation
