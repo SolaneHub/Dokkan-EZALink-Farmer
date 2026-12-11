@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.3.0] - 2026-12-11
+
+### Architecture & Consolidation
+- **Acyclic `ai/` Sublayers & Zero Global Singletons (`ai.models.defense_profile`, `ai.combat.*`, `ai.solver.*`, `ui.team_presentation`, `tools.audit_dokkandb_mechanics`)**: moved `defense_profile.py` from `ai/combat/` to `ai/models/` to enforce `models/ -> combat/ -> solver/` acyclicity, eliminated `register_shared_stats_client`/`get_shared_stats_client` in favor of explicit `DokkanDBStatsProtocol` injection with `WeakKeyDictionary`-backed bounded LRU caches, and removed lazy imports from `ai/combat/`.
+- **Leaf-Only `core/` Imports from `automation/` (`automation.endgame.*`, `automation.scanner.box_storage`, `automation.tasks.box_scanner`, `core.bot_engine`)**: decoupled `EndgameRunner`, `BoxScannerTask`, and `box_storage` from `core.catalogs`/`core.storage` via explicit dependency injection (`memory`, `stage_loader`, `box_syncer`, `syncer`, `enrich_fn`) wired in `BotEngine`.
+
+### Testing, CI Gates & Documentation
+- **Expanded AST Invariants (`tests/ci/test_architectural_invariants.py`)**: added AST gates enforcing leaf-only `core/` imports from `automation/`, zero upward/sibling imports in `core` leaf primitives (`system_tools`, `i18n`), internal `ai/` sublayer acyclicity, and zero global client singletons or hot-path lazy imports in `ai/combat/`.
+- **Test Suite Refactoring & CLI E2E Coverage (`tests/automation/test_stamina_meat.py`, `tests/e2e/test_cli_smoke.py`, `tests/integrations/test_adb_client.py`, `tests/`)**: extracted stamina meat tests out of `test_link_level_farm.py` into `test_stamina_meat.py`, moved `TestADBPerformance` into `test_adb_client.py`, added isolated subprocess CLI smoke tests (`test_cli_smoke.py`), and aligned solver/endgame/bot_engine suites and `AGENTS.md`/`ARCHITECTURE.md` to the new DI contracts.
+
 ## [v4.2.0] - 2026-12-11
 
 ### Architecture & Consolidation
