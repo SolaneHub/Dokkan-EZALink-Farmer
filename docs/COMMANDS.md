@@ -48,11 +48,11 @@ You can pass arguments directly to the executable to perform specific tasks with
 | `--devices` | *none* | Displays all connected Android devices (USB or Wi-Fi) |
 | `--eza` | `[level=999]` | Automatically navigates to EZA Events, scrolls to the bottom, finds the first uncompleted EZA (< 999), and farms up to the target level (default: `999`) |
 | `--link` | `[runs]` | Starts Link Level farming for N runs (or until stamina depleted if omitted). Prompts for stage (Area 39-3, Area 35-1, Chamber) if not preset. Auto-loops using "Attempt Again" and configures filters on Run 1 only |
-| `--stage` | `[stage_id\|runs]` | Sets target stage for AI Endgame run (e.g. `10101`, `rz_broly`) or runs repeated farming |
+| `--stage` | `[stage_id\|runs]` | Sets target stage for AI Endgame run (e.g. `17370143`) or runs repeated farming |
 | `--ur` | *none* | Filters character box for UR rarity unmaxed cards during Link Level farming (can combine with `--lr`) |
 | `--lr` | *none* | Filters character box for LR rarity unmaxed cards during Link Level farming (can combine with `--ur`) |
 | `--scan-box` | `[max_cards]` | Autonomously scans character box using on-device RapidOCR, enriches metadata via DokkanDB, and saves to `~/.dokkan-scouter/user_box.json` (debug logs in `~/.dokkan-scouter/box_scan.log`) |
-| `--ai-run` | `[stage_id]` | Starts autonomous Trial & Error loop with episodic memory against Red Zone and Blue Zone challenge bosses (default: `10101` Broly) |
+| `--ai-run` | `[stage_id]` | Starts autonomous Trial & Error loop with episodic memory against Red Zone and Blue Zone challenge bosses (default: `17370143` Broly) |
 | `--team` | `[stage\|url]` | Runs deterministic Team Builder for a DokkanDB stage URL, event/stage, alias, or interactive selector |
 | `--yes`, `-y` | *none* | Skips interactive confirmation and mission selection prompts |
 | `--dry-run` | *none* | Runs AI Endgame loop or tasks in dry-run mode (simulation without live device taps) |
@@ -69,9 +69,9 @@ You can pass arguments directly to the executable to perform specific tasks with
 dokkan-scouter scan-box
 
 # Start AI Trial & Error loop against Red Zone Broly:
-dokkan-scouter ai-run --stage 10101
+dokkan-scouter ai-run --stage 17370143
 # or using string slug:
-dokkan-scouter ai-run --stage rz_broly
+dokkan-scouter ai-run --stage 17370143 --dry-run
 
 # Start AI Trial & Error loop against Beast Gohan (Blue Zone / SMB):
 dokkan-scouter ai-run --stage 20101
@@ -119,7 +119,7 @@ Running the executable without extra arguments enters the interactive Rich termi
 | `link` | `link [runs] [--ur] [--lr] [--boost]` | Opens interactive stage selection dropdown (Area 39 Stage 3, Area 35 Stage 1, Chamber of Spirit and Time). Supports cumulative `--ur` and `--lr` rarity flags. Loops directly via "Attempt Again" and configures box filters on Run 1 only |
 | `stage` / `farm` | `stage [runs] [--boost]` | Repeatedly clears manually selected stage in-game until stamina runs out (or for N runs). Re-runs stage using "Attempt Again" and automatically exits when stamina is depleted |
 | `scan-box` | `scan-box [max]` | Scans character box in automated swipe cycles, detecting titles, rainbow stars, copies, and saves to `~/.dokkan-scouter/user_box.json` (debug logs in `~/.dokkan-scouter/box_scan.log`) |
-| `ai-run` | `ai-run [stage_id]` | Starts autonomous Trial & Error loop with combat telemetry against Red Zone and Blue Zone challenge bosses (e.g. `10101`, `20101`, `rz_broly`) |
+| `ai-run` | `ai-run [stage_id]` | Starts autonomous Trial & Error loop with combat telemetry against Red Zone and Blue Zone challenge bosses (e.g. `17370143`, `17380083`) |
 | `challenge` / `ai-team` | `challenge [event]` | Synthesizes optimal team compositions and rotations for event missions using AI and scanned box |
 | `status` | `status` | Shows current bot status, statistics, and running tasks |
 | `lang` | `lang [en\|it]` | Shows or dynamically changes the bot language at runtime |
@@ -143,7 +143,7 @@ dokkan-scouter scan-box
 
 ### 2. Endgame Boss Catalog (`boss_stages.json`):
 Contains iconic challenge stages with full sequential phases, elements, and real gimmicks:
-* **Red Zone: Movie Edition - Broly (`10101` / `rz_broly`):** 4 phases (AGL -> TEQ -> STR AoE -> AGL Cancels Dodge).
+* **Red Zone: Movie Edition - Broly (`17370143`):** 4 phases (AGL -> TEQ -> STR AoE -> AGL Cancels Dodge).
 * **Red Zone: Red Ribbon Army - Cell Max (`10102` / `rz_cell_max`):** 3 phases (PHY -> INT -> TEQ AoE + Cancels Dodge + Locks Slots).
 * **Red Zone: Dismal Future - Fusion Zamasu (`10103` / `rz_zamasu`):** 2 phases (INT AoE -> PHY Locks Slots).
 * **Red Zone: Majin Buu Saga - Kid Buu (`10104` / `rz_kid_buu`):** 2 phases (TEQ -> PHY Cancels Dodge).
@@ -165,7 +165,7 @@ Contains iconic challenge stages with full sequential phases, elements, and real
 
 ```bash
 # Example invocation:
-dokkan-scouter ai-run --stage 10101
+dokkan-scouter ai-run --stage 17370143
 ```
 
 ---

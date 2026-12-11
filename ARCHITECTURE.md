@@ -49,10 +49,10 @@ src/dokkan_scouter/
 │
 ├── ai/                                # 100% pure, I/O-free deterministic team solving, combat sim & telemetry
 │   ├── models/                        # `slots=True` domain models: card_models.py, skill_models.py, art_variants.py, boss_models.py, boss_heuristics.py, team_models.py
-│   ├── parsers/                       # Skill & mechanics parsers: dokkandb_parser.py, card_mechanics_parser.py, passive_parser.py, passive_text_rules.py, skill_parser.py, skill_tag_parser.py, mechanics_extractor.py, _coerce.py
+│   ├── parsers/                       # Skill & mechanics parsers: dokkandb_parser.py, card_mechanics_parser.py, passive_parser.py, passive_text_rules.py, skill_parser.py, skill_parser_state.py, skill_tag_parser.py, mechanics_extractor.py, _coerce.py
 │   ├── catalogs/                      # Pure domain catalogs: support_catalog.py, tactical_dictionary.py
 │   ├── combat/                        # Turn-level simulation: damage_engine.py, defense_profile.py, stats_engine.py, card_heuristics.py, rotations.py, synergy.py
-│   ├── solver/                        # Constraint solver: engine.py, team_builder.py, leader_selection.py, scoring.py, mechanics_scoring.py, damage_sim.py, gimmicks.py, mission_solver.py, pool.py
+│   ├── solver/                        # Constraint solver: engine.py, team_builder.py, leader_selection.py, scoring.py, scoring_profiles.py, mechanics_scoring.py, damage_sim.py, gimmicks.py, gimmick_rules.py, mission_solver.py, pool.py
 │   └── endgame/                       # Pure endgame retry telemetry: telemetry.py (FailureReport, PostDefeatDecision, TurnSnapshot)
 │
 ├── automation/                        # Screen state machine, OCR, box scanner, stateless tasks & endgame runner
@@ -61,7 +61,7 @@ src/dokkan_scouter/
 │   ├── vision/                        # engine.py (Vision, frame_context, SHARED_OCR_CACHE), game_state.py (StateDetector, GameState), screen_finders.py
 │   ├── scanner/                       # Box scanner pipeline: filter_manager.py, swipe_controller.py, banner_extractor.py, catalog_matcher.py, detail_evaluator.py, card_registry.py, session_context.py, box_storage.py
 │   ├── tasks/                         # Stateless-per-tick tasks: base_task.py, eza_farm.py, link_level_farm.py, link_level_deck.py, stage_farm.py, box_scanner.py
-│   └── endgame/                       # Live endgame execution: runner.py (EndgameRunner), navigation.py
+│   └── endgame/                       # Live endgame execution: runner.py (EndgameRunner), navigation.py, retry_policy.py
 │
 ├── integrations/                      # External I/O boundaries: ADB & DokkanDB/DokkanInfo
 │   ├── adb_client.py                  # ADBProtocol & ADBClient: persistent shell, screencap, low-latency input
@@ -87,7 +87,7 @@ tools/
 ```
 
 > [!NOTE]
-> **Complete Elimination of Legacy Shims & Schema Versioning**: All `schema_version` boilerplate (`CURRENT_SCHEMA_VERSION`, `validate_schema_version`), deprecated `ai`/`discord` config sections, manual PyInstaller `.spec` files, and `ai/endgame/` I/O carve-outs have been permanently eliminated from the repository and are enforced by CI AST gatekeepers.
+> **Complete Elimination of Legacy Shims & Schema Versioning**: All `schema_version` boilerplate (`CURRENT_SCHEMA_VERSION`, `validate_schema_version`), `LEGACY_STAGE_ALIASES`, deprecated `ai`/`discord` config sections, manual PyInstaller `.spec` files, and `ai/endgame/` I/O carve-outs have been permanently eliminated from the repository and are enforced by CI AST gatekeepers.
 
 ### 2.1. Strict 5-Layer Dependency Hierarchy
 
@@ -126,12 +126,12 @@ The application runtime maintains resilient execution across emulator freezes, a
    - Latency and throughput are gated in `pr` and `release` by `tools/bench_solver.py` (synthetic box, rich-passive multi-phase boss box, and `calculate_damage_taken` throughput > 100,000 calcs/s).
 6. **Pure `ai/` Layer & `automation/endgame/` Execution Boundary**:
    - `ai/` contains zero I/O, zero ADB/Vision imports, and zero `BLE001` exemptions.
-   - `automation/endgame/runner.py` (`EndgameRunner`) and `navigation.py` bridge the solver with live stage navigation and `automation/team_formation.py`, executing a deterministic post-defeat retry tree backed by `core/storage/memory.py` (`EpisodicMemory`) and `ai/endgame/telemetry.py`.
+   - `automation/endgame/runner.py` (`EndgameRunner`), `navigation.py`, and `retry_policy.py` bridge the solver with live stage navigation and `automation/team_formation.py`, executing a deterministic post-defeat retry tree backed by `core/storage/memory.py` (`EpisodicMemory`) and `ai/endgame/telemetry.py`.
 7. **Atomic Persistence & Corruption Safety**:
    - All persisted JSON and YAML files are written atomically via temp-file + replace in `core/system_tools.py`.
    - Malformed JSON/YAML or invalid root structures never crash the engine silently: `OwnershipStore`, `EpisodicMemory`, and `BotEngine` back up corrupted files to `.bak` and reset cleanly, while `box_storage.py` raises explicit `ValueError` on corrupted box JSON.
 8. **Automated AST, Hygiene & Size-Cap Enforcement (`test_architectural_invariants.py`)**:
-   - Every Python module under `src/dokkan_scouter/` is statically gated in CI (`fast` tier): 5-layer import rules, `ai/` I/O isolation, `slots=True` on all `@dataclass` definitions, zero `# type: ignore` in `src/`, `<= 1,000` LOC/file, `<= 350` LOC/function, global `S110` (no silent `try/except: pass`), zero `formatters.py` under `ai/`, strict `en.yaml`/`it.yaml` key parity, and zero dead keys in `settings.yaml`.
+   - Every Python module under `src/dokkan_scouter/` is statically gated in CI (`fast` tier): 5-layer import rules, `ai/` zero-I/O AST gate (`test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports`), `slots=True` on all `@dataclass` definitions, zero `# type: ignore` in `src/`, `<= 1,000` LOC/file, `<= 350` LOC/function, global `S110` (no silent `try/except: pass`), zero `formatters.py` under `ai/`, zero `LEGACY_STAGE_ALIASES`, strict `en.yaml`/`it.yaml` key parity, and AST-verified zero unused keys in `settings.yaml` (`test_settings_yaml_has_no_unused_keys`).
 
 ---
 
@@ -183,7 +183,7 @@ To guarantee fast developer iteration alongside cross-OS CI stability, test exec
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`not slow and not ci`) | Ruff lint/format, Pyright `strict`, AST/version/persistence gates, and fast logical tests; zero network/ADB I/O. | **< 20s** / 60s | `uv run python tools/run_matrix.py --tier fast` |
 | **Tier 2: PR Gate** | `pr` | `fast` + `bench_solver.py` + `bench_vision.py` + `build_exe.py --help` (run across Ubuntu, Windows & macOS in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (gates `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 3: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across Ubuntu, Windows & macOS in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `fuzz_team_solver.py` + `fuzz_dokkandb_offline.py` + `audit_dokkandb_mechanics.py --strict`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 ---

@@ -17,11 +17,11 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
 
 ## 2. Core Engineering Directives
 
-1. **Radical Feature Parsimony (YAGNI)**: Reject speculative abstractions, unrequested config knobs, and legacy compatibility shims (`schema_version` and deprecated `ai`/`discord` config sections are permanently pruned).
+1. **Radical Feature Parsimony (YAGNI)**: Reject speculative abstractions, unrequested config knobs, and legacy compatibility shims (`schema_version`, `LEGACY_STAGE_ALIASES`, and deprecated `ai`/`discord` config sections are permanently pruned).
 2. **5-Layer Architectural Hierarchy (AST-Enforced)**: Lower layers never import disallowed upper layers (`tests/ci/test_architectural_invariants.py`):
    - Tier 0 (`integrations/`): `adb_client`, `adb_discovery`, `dokkandb/` (`client`, `stage_queries`, `stage_parser`, `dokkaninfo_fallback`, `cache`)
-   - Tier 1 (`ai/`): `models/` (`skill_models`, …), `parsers/`, `catalogs/` (`support_catalog`, `tactical_dictionary`), `combat/`, `solver/` (`leader_selection`, …), `endgame/` (`telemetry`) — 100% pure & I/O-free (zero `automation/`, `adb_client`, `cv2`, `core.i18n`, HTTP clients, or file/network I/O)
-   - Tier 2 (`automation/`): `vision/`, `scanner/`, `tasks/`, `endgame/` (`runner`, `navigation`), `stamina_meat`, `team_formation`
+   - Tier 1 (`ai/`): `models/` (`skill_models`, …), `parsers/` (`skill_parser_state`, …), `catalogs/` (`support_catalog`, `tactical_dictionary`), `combat/`, `solver/` (`leader_selection`, `gimmick_rules`, `scoring_profiles`, …), `endgame/` (`telemetry`) — 100% pure & I/O-free (AST-gated: zero `automation/`, `adb_client`, `cv2`, `core.i18n`, HTTP clients, or file/network I/O)
+   - Tier 2 (`automation/`): `vision/`, `scanner/`, `tasks/`, `endgame/` (`runner`, `navigation`, `retry_policy`), `stamina_meat`, `team_formation`
    - Tier 3 (`core/`): `bot_engine`, `catalogs/` (`boss_catalog`, `category_catalog`, `syncer`), `storage/` (`ownership_store`, `memory`), `system_tools`, `i18n`, `updater`
    - Tier 4 (`ui/`): `cli`, `wizards/`, `panels`, `briefing`, `formatters`, `report_formatters`, `team_presentation`
 3. **Resource-Critical Loop Protection**:
@@ -31,7 +31,7 @@ Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push 
    - *Stateless Ticks & Persistent Shell*: Keep `automation/tasks/` stateless across ticks so each tick derives `GameState` from a fresh frame; keep `ADBClient` persistent shell hot path (`tap_fast`, `tap_burst`, `swipe`) free of extra wrappers.
 4. **Dry-Run & Integration-First**: Test observable contracts via `tests/harness/` (`FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, `scenario_runner`).
 5. **Hard Stop on Semi-Reversible Choices**: Never add dependencies to `pyproject.toml` (8 runtime + 4 dev) without explicit justification, break atomic persistence contracts (`user_box.json`, `ownership.json`, `ai_memory.json`, `settings.yaml`), or diverge version parity (`pyproject.toml`, `_version.py`, `README.md`, `CHANGELOG.md`).
-6. **Zero Suppressed Warnings & Hard Size Gates**: 100% Pyright `strict` and Ruff `ALL` compliance (`S110` active globally in `src/`). Zero `# type: ignore` in `src/`, avoid unmotivated `# noqa`, no manual `.spec` or re-export shims, and enforce `<= 1,000` LOC/file and `<= 350` LOC/function (`tests/ci/test_architectural_invariants.py`).
+6. **Zero Suppressed Warnings, AST Gates & 3-OS Verification**: 100% Pyright `strict` and Ruff `ALL` compliance (`S110` active globally in `src/`). Zero `# type: ignore` in `src/`, avoid unmotivated `# noqa`, no manual `.spec` or re-export shims, enforce `<= 1,000` LOC/file, `<= 350` LOC/function, `ai/` zero-I/O, `settings.yaml` AST key usage, and zero `LEGACY_STAGE_ALIASES` (`tests/ci/test_architectural_invariants.py`), verified across `ubuntu`, `windows`, and `macos` in CI/Release.
 
 ## 3. Code Conventions
 

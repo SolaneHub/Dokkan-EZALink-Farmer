@@ -48,11 +48,11 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 | `--devices` | *nessuno* | Mostra l'elenco dei dispositivi Android collegati via USB o Wi-Fi |
 | `--eza` | `[livello=999]` | Naviga automaticamente agli Eventi EZA, scorre fino in fondo, individua il primo EZA non a 999 e avvia la scalata fino al livello indicato (default: `999`) |
 | `--link` | `[run]` | Avvia il Link Level farming per N run (o fino a esaurimento stamina se omesso). Richiede lo stage interattivo (Area 39-3, Area 35-1, Stanza) se non preimpostato. Esegue il loop veloce via "Attempt Again" e imposta i filtri solo alla Run 1 |
-| `--stage` | `[stage_id\|run]` | Esegue lo stage target per l'Endgame AI (es. `10101`, `rz_broly`) oppure lo stage ripetuto per farming |
+| `--stage` | `[stage_id\|run]` | Esegue lo stage target per l'Endgame AI (es. `17370143`) oppure lo stage ripetuto per farming |
 | `--ur` | *nessuno* | Filtra il box dei personaggi per rarità UR durante il Link Level farming (cumulabile con `--lr`) |
 | `--lr` | *nessuno* | Filtra il box dei personaggi per rarità LR durante il Link Level farming (cumulabile con `--ur`) |
 | `--scan-box` | `[max_cards]` | Esegue la scansione autonoma del box tramite RapidOCR on-device, sincronizza e arricchisce i dati da DokkanDB, salvando in `~/.dokkan-scouter/user_box.json` e registrando i log di debug in `~/.dokkan-scouter/box_scan.log` |
-| `--ai-run` | `[stage_id]` | Avvia il loop autonomo di Trial & Error con memoria episodica contro i boss di Red Zone e Blue Zone (default: `10101` Broly) |
+| `--ai-run` | `[stage_id]` | Avvia il loop autonomo di Trial & Error con memoria episodica contro i boss di Red Zone e Blue Zone (default: `17370143` Broly) |
 | `--team` | `[stage\|url]` | Avvia il Team Builder deterministico per un URL DokkanDB, evento/stage, alias o selettore interattivo |
 | `--yes`, `-y` | *nessuno* | Salta le conferme interattive e i prompt di selezione missioni |
 | `--dry-run` | *nessuno* | Esegue il loop AI Endgame o i task in modalità dry-run (simulazione senza tap sul dispositivo) |
@@ -69,9 +69,9 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 dokkan-scouter scan-box
 
 # Avvia la modalità AI Trial & Error contro Broly Red Zone:
-dokkan-scouter ai-run --stage 10101
+dokkan-scouter ai-run --stage 17370143
 # oppure con lo slug testuale:
-dokkan-scouter ai-run --stage rz_broly
+dokkan-scouter ai-run --stage 17370143 --dry-run
 
 # Avvia l'AI Trial & Error contro Beast Gohan (Blue Zone / SMB):
 dokkan-scouter ai-run --stage 20101
@@ -122,7 +122,7 @@ Eseguire il file senza parametri avvia la console interattiva Rich con log color
 | `link` | `link [run] [--ur] [--lr] [--boost]` | Apre il menu a tendina interattivo per la scelta dello stage (Area 39 Stage 3, Area 35 Stage 1, Stanza dello Spirito e del Tempo). Supporta i flag cumulabili `--ur` e `--lr`. Riavvia istantaneamente tramite "Attempt Again" e controlla i filtri solo alla Run 1 |
 | `stage` / `farm` | `stage [run] [--boost]` | Ripete il clear dello stage selezionato manualmente nel gioco finché non finisce la stamina (o per N run). Utilizza "Attempt Again" per riavviare istantaneamente e termina in automatico non appena la stamina si esaurisce |
 | `scan-box` | `scan-box [max]` | Scansiona il box di carte a cicli di scorrimento continui, estraendo titoli, stelle rainbow, copie e salvando in `~/.dokkan-scouter/user_box.json` con log di debug in `~/.dokkan-scouter/box_scan.log` |
-| `ai-run` | `ai-run [stage_id]` | Avvia il loop autonomo Trial & Error con telemetria di combattimento contro i boss di Red Zone e Blue Zone (es. `10101`, `20101`, `rz_broly`) |
+| `ai-run` | `ai-run [stage_id]` | Avvia il loop autonomo Trial & Error con telemetria di combattimento contro i boss di Red Zone e Blue Zone (es. `17370143`, `17380083`) |
 | `challenge` / `ai-team` | `challenge [evento]` | Sintetizza la squadra e le rotazioni ottimali per le missioni tramite AI dal box scansionato |
 | `status` | `status` | Mostra lo stato attuale del bot, le statistiche Zeni e l'attività in corso |
 | `lang` | `lang [en\|it]` | Visualizza o cambia la lingua al volo |
@@ -146,7 +146,7 @@ dokkan-scouter scan-box
 
 ### 2. Catalogo Boss Endgame (`boss_stages.json`):
 Contiene gli stage iconici completi di fasi sequenziali, elementi e gimmick reali:
-* **Red Zone: Movie Edition - Broly (`10101` / `rz_broly`):** 4 fasi (AGL -> TEQ -> STR AoE -> AGL Cancella Schivata).
+* **Red Zone: Movie Edition - Broly (`17370143`):** 4 fasi (AGL -> TEQ -> STR AoE -> AGL Cancella Schivata).
 * **Red Zone: Red Ribbon Army - Cell Max (`10102` / `rz_cell_max`):** 3 fasi (PHY -> INT -> TEQ AoE + Cancella Schivata + Blocca Slot).
 * **Red Zone: Dismal Future - Fusion Zamasu (`10103` / `rz_zamasu`):** 2 fasi (INT AoE -> PHY Blocca Slot).
 * **Red Zone: Majin Buu Saga - Kid Buu (`10104` / `rz_kid_buu`):** 2 fasi (TEQ -> PHY Cancella Schivata).
@@ -168,7 +168,7 @@ Contiene gli stage iconici completi di fasi sequenziali, elementi e gimmick real
 
 ```bash
 # Esempio di esecuzione:
-dokkan-scouter ai-run --stage 10101
+dokkan-scouter ai-run --stage 17370143
 ```
 
 ---
