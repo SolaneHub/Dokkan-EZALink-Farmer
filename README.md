@@ -68,7 +68,7 @@ Run interactively with no flags or invoke any mode directly from the command lin
 
 <h2 id="automation-matrix">🎮 Automation Matrix</h2>
 
-Each mode runs stateless per tick over ADB + OpenCV/RapidOCR with automatic crash recovery (`auto_restart_app`):
+Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 
 | Mode | Target Stage / Event | In-Game Action | Stamina | Deck & Recovery Behavior |
 | :--- | :--- | :--- | :---: | :--- |

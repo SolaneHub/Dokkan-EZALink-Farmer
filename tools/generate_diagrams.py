@@ -59,7 +59,7 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 
   <rect class="node" x="196" y="88" width="144" height="58" rx="11" stroke="#38bdf8"/>
   <text class="main" x="268" y="112">core/</text>
-  <text class="sub" x="268" y="130">BotEngine &#183; Paths &#183; i18n</text>
+  <text class="sub" x="268" y="130">BotEngine &#183; Storage &#183; i18n</text>
 
   <rect class="node" x="372" y="88" width="164" height="58" rx="11" stroke="#34d399"/>
   <text class="main" x="454" y="112">automation/tasks/</text>
@@ -86,7 +86,7 @@ PIPELINE_SVG_CONTENT = r"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 
   <rect class="node" x="466" y="250" width="184" height="58" rx="11" stroke="#fbbf24"/>
   <text class="main" x="558" y="274">ai/</text>
-  <text class="sub" x="558" y="292">Solver &#183; Combat &#183; Memory</text>
+  <text class="sub" x="558" y="292">Solver &#183; Combat &#183; Telemetry</text>
 
   <rect class="node" x="690" y="250" width="162" height="58" rx="11" stroke="#818cf8"/>
   <text class="main" x="771" y="274">integrations/</text>
