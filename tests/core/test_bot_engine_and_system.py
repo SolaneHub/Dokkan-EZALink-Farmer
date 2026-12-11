@@ -375,6 +375,7 @@ class TestAppPaths:
 
         from dokkan_scouter.automation.endgame import EndgameRunner
         from dokkan_scouter.automation.vision.game_state import StateDetector
+        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
@@ -390,6 +391,7 @@ class TestAppPaths:
             vision=fake_vision,
             detector=StateDetector(fake_vision),
             dokkandb=FakeDokkanDBClient(),
+            box_syncer=DokkanSyncer(cache_dir=AppPaths.get_cache_dir()),
             user_box_path=str(box_file),
         )
 

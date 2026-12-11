@@ -20,13 +20,9 @@ from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 def test_sot_def_pct_and_est_sot_def_scale_realistically() -> None:
     from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-    from dokkan_scouter.ai.combat.stats_engine import (
-        clear_profile_mem_cache,
-        register_shared_stats_client,
-    )
+    from dokkan_scouter.ai.combat.stats_engine import clear_profile_mem_cache
 
     clear_profile_mem_cache()
-    register_shared_stats_client(None)
     try:
         _run_sot_def_pct_and_est_sot_def_scale_realistically()
     finally:
@@ -154,13 +150,11 @@ def test_sot_def_pct_and_est_sot_def_scale_realistically() -> None:
     )
     fake_client = _SotScaleFakeClient()
     clear_profile_mem_cache()
-    register_shared_stats_client(fake_client)
     try:
         res = DokkanConstraintSolver(dokkandb=fake_client).solve(
             [leader, beast, duo, old_tur, *subs], boss_stage=boss
         )
     finally:
-        register_shared_stats_client(None)
         clear_profile_mem_cache()
 
     duo_sot = res.sub_evaluations[1032881].est_sot_def
@@ -436,10 +430,7 @@ def test_conditional_guard_and_dr_not_unconditional() -> None:
 def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> None:
     from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-    from dokkan_scouter.ai.combat.stats_engine import (
-        clear_profile_mem_cache,
-        register_shared_stats_client,
-    )
+    from dokkan_scouter.ai.combat.stats_engine import clear_profile_mem_cache
 
     cell = DokkanCard(
         id=998001,
@@ -633,7 +624,6 @@ def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> 
     ]
     fake_client = _StructuredCancelDodgeClient()
     clear_profile_mem_cache()
-    register_shared_stats_client(fake_client)
     try:
         solver = DokkanConstraintSolver(dokkandb=fake_client)
         ev_cell = solver.evaluate_card(cell, cell, boss)
@@ -641,7 +631,6 @@ def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> 
         ev_mui = solver.evaluate_card(mui, cell, boss)
         res = solver.solve([cell, caulifla, mui, *subs], boss_stage=boss)
     finally:
-        register_shared_stats_client(None)
         clear_profile_mem_cache()
 
     assert "Natural Guard Tank" not in ev_cell.defensive_tier

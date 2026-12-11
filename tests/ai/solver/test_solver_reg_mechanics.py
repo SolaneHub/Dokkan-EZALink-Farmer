@@ -485,9 +485,9 @@ def test_reversible_exchange_uses_switch_form_on_late_phases() -> None:
 
 
 def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> None:
-    from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
     from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
     from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
+    from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
     from dokkan_scouter.ai.models.skill_models import PassiveTags
     from dokkan_scouter.ai.parsers.passive_parser import get_defense_profile
     from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
@@ -558,7 +558,7 @@ def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> N
 
 def test_reversible_exchange_compound_or_buff_and_class_unlock_turn() -> None:
     """Golden Frieza + Gogeta style multiline class-count unlock (T3 vs T5) and OR DR without double-counting."""
-    from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+    from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
     from dokkan_scouter.ai.parsers.passive_parser import (
         calculate_team_conditional_defense,
         get_defense_profile,

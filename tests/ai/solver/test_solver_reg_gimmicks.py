@@ -183,10 +183,7 @@ class TestEnemyConditionalDrRestorationRegressions:
 
         from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-        from dokkan_scouter.ai.combat.stats_engine import (
-            clear_profile_mem_cache,
-            register_shared_stats_client,
-        )
+        from dokkan_scouter.ai.combat.stats_engine import clear_profile_mem_cache
 
         class _ConditionalDRFakeClient(FakeDokkanDBClient):
             def get_card(
@@ -273,13 +270,11 @@ class TestEnemyConditionalDrRestorationRegressions:
         ]
         fake_client = _ConditionalDRFakeClient()
         clear_profile_mem_cache()
-        register_shared_stats_client(fake_client)
         try:
             solver = DokkanConstraintSolver(dokkandb=fake_client)
             ev = solver.evaluate_card(ui_ssbe, leader, rz_broly)
             res = solver.solve([leader, ui_ssbe, *subs], boss_stage=rz_broly)
         finally:
-            register_shared_stats_client(None)
             clear_profile_mem_cache()
 
         assert ui_ssbe.permanent_damage_reduction_percent == 0

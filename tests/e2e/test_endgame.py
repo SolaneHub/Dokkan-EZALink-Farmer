@@ -35,6 +35,7 @@ from dokkan_scouter.automation.endgame import (
     EndgameRunnerState,
 )
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
+from dokkan_scouter.core.storage.memory import EpisodicMemory
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -354,6 +355,7 @@ def test_e2e_endgame_victory_persists_winning_team(tmp_path: Path) -> None:
         dokkandb=dokkandb,
         user_box_path=box_path,
         memory_path=memory_path,
+        memory=EpisodicMemory(cache_path=memory_path, ephemeral=False),
         boss_stage=stage,
         max_attempts=3,
         dry_run=False,
@@ -545,6 +547,7 @@ def test_e2e_endgame_defeat_then_retry_to_victory(tmp_path: Path) -> None:
         dokkandb=dokkandb,
         user_box_path=box_path,
         memory_path=memory_path,
+        memory=EpisodicMemory(cache_path=memory_path, ephemeral=False),
         boss_stage=stage,
         max_attempts=3,
         dry_run=False,

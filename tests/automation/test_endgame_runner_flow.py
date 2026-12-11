@@ -201,6 +201,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            memory=EpisodicMemory(cache_path=memory_path, ephemeral=True),
             dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=3,
@@ -320,6 +321,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             user_box_path=box_path,
             memory_path=memory_path,
+            memory=EpisodicMemory(cache_path=memory_path, ephemeral=True),
             dokkandb=fake_dokkandb,
             boss_stage=stage,
             max_attempts=3,

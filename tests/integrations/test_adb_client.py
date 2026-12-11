@@ -6,6 +6,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
+from tests.harness.fake_adb import FakeADBClient
 
 from dokkan_scouter.integrations.adb_client import ADBClient
 
@@ -339,3 +340,19 @@ class TestADBClientLifecycle:
             "wm",
             "size",
         ]
+
+
+class TestADBPerformance:
+    """Verifies FakeADBClient fast tap and burst recording parity."""
+
+    def test_fake_adb_supports_fast_tap_and_burst(self) -> None:
+        fake = FakeADBClient()
+        fake.tap_fast(150, 250)
+        assert len(fake.tap_history) == 1
+        assert fake.tap_history[0]["x"] == 150
+        assert fake.tap_history[0]["y"] == 250
+
+        fake.tap_burst([(10, 20), (30, 40)], interval_ms=0)
+        assert len(fake.tap_history) == 3
+        assert fake.tap_history[1]["x"] == 10
+        assert fake.tap_history[2]["x"] == 30

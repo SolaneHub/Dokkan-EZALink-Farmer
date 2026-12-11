@@ -471,3 +471,107 @@ def test_no_legacy_stage_aliases_in_src() -> None:
         if "LEGACY_STAGE_ALIASES" in py_file.read_text(encoding="utf-8")
     ]
     assert not violations, f"LEGACY_STAGE_ALIASES reintroduced in: {violations}"
+
+
+def test_automation_only_imports_leaf_core_primitives() -> None:
+    """Verify automation/ only imports core.system_tools and core.i18n from core/."""
+    automation_dir = SRC_DIR / "automation"
+    allowed_core = ("dokkan_scouter.core.system_tools", "dokkan_scouter.core.i18n")
+    violations: list[str] = []
+    for py_file in automation_dir.rglob("*.py"):
+        imported = _extract_imported_modules(py_file)
+        bad = sorted(
+            mod
+            for mod in imported
+            if (mod == "dokkan_scouter.core" or mod.startswith("dokkan_scouter.core."))
+            and not any(mod == a or mod.startswith(f"{a}.") for a in allowed_core)
+        )
+        if bad:
+            violations.append(f"{py_file.relative_to(SRC_DIR)}: {bad}")
+    assert not violations, "automation/ imports non-leaf core modules:\n" + "\n".join(violations)
+
+
+def test_core_leaf_primitives_have_zero_upward_imports() -> None:
+    """Verify core/system_tools.py and core/i18n.py have zero upward or sibling core imports."""
+    leaf_files = (SRC_DIR / "core" / "system_tools.py", SRC_DIR / "core" / "i18n.py")
+    forbidden_prefixes = (
+        "dokkan_scouter.automation",
+        "dokkan_scouter.ai",
+        "dokkan_scouter.integrations",
+        "dokkan_scouter.ui",
+        "dokkan_scouter.core.bot_engine",
+        "dokkan_scouter.core.catalogs",
+        "dokkan_scouter.core.storage",
+        "dokkan_scouter.core.updater",
+    )
+    violations: list[str] = []
+    for py_file in leaf_files:
+        imported = _extract_imported_modules(py_file)
+        bad = sorted(
+            mod
+            for mod in imported
+            if any(mod == p or mod.startswith(f"{p}.") for p in forbidden_prefixes)
+        )
+        if bad:
+            violations.append(f"{py_file.relative_to(SRC_DIR)}: {bad}")
+    assert not violations, "core leaf primitives have forbidden imports:\n" + "\n".join(violations)
+
+
+def test_ai_internal_sublayer_acyclic() -> None:
+    """Verify ai/models/ does not import ai/combat or ai/solver, and ai/combat/ does not import ai/solver."""
+    rules: tuple[tuple[Path, tuple[str, ...]], ...] = (
+        (
+            SRC_DIR / "ai" / "models",
+            ("dokkan_scouter.ai.combat", "dokkan_scouter.ai.solver"),
+        ),
+        (
+            SRC_DIR / "ai" / "combat",
+            ("dokkan_scouter.ai.solver",),
+        ),
+    )
+    violations: list[str] = []
+    for sub_dir, forbidden_prefixes in rules:
+        if not sub_dir.exists():
+            continue
+        for py_file in sub_dir.rglob("*.py"):
+            imported = _extract_imported_modules(py_file)
+            bad = sorted(
+                mod
+                for mod in imported
+                if any(mod == p or mod.startswith(f"{p}.") for p in forbidden_prefixes)
+            )
+            if bad:
+                violations.append(f"{py_file.relative_to(SRC_DIR)}: {bad}")
+    assert not violations, "ai/ internal sublayer dependency violation:\n" + "\n".join(violations)
+
+
+def test_ai_has_no_global_client_singletons_or_hotpath_lazy_imports() -> None:
+    """Verify ai/ has no register_shared_*/get_shared_* functions and ai/combat/ has no lazy imports."""
+    ai_dir = SRC_DIR / "ai"
+    combat_dir = ai_dir / "combat"
+    singleton_violations: list[str] = []
+    lazy_import_violations: list[str] = []
+
+    for py_file in ai_dir.rglob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        rel = py_file.relative_to(SRC_DIR)
+        is_combat = py_file.is_relative_to(combat_dir)
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith(("register_shared_", "get_shared_")):
+                    singleton_violations.append(f"{rel}: {node.name}")
+                if is_combat:
+                    lazy_import_violations.extend(
+                        f"{rel}: {node.name} (line {child.lineno})"
+                        for child in ast.walk(node)
+                        if isinstance(child, (ast.Import, ast.ImportFrom))
+                    )
+
+    assert not singleton_violations, "ai/ must not define global client singletons:\n" + "\n".join(
+        singleton_violations
+    )
+    assert not lazy_import_violations, (
+        "ai/combat/ must not contain lazy imports inside functions:\n"
+        + "\n".join(lazy_import_violations)
+    )

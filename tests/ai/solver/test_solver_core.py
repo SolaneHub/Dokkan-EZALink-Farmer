@@ -1575,10 +1575,7 @@ class TestFullSolverIntegration:
 
         from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-        from dokkan_scouter.ai.combat.stats_engine import (
-            clear_profile_mem_cache,
-            register_shared_stats_client,
-        )
+        from dokkan_scouter.ai.combat.stats_engine import clear_profile_mem_cache
 
         class _SymmetricLeadFakeClient(FakeDokkanDBClient):
             def get_card(
@@ -1639,13 +1636,11 @@ class TestFullSolverIntegration:
 
         fake_client = _SymmetricLeadFakeClient()
         clear_profile_mem_cache()
-        register_shared_stats_client(fake_client)
         try:
             res = DokkanConstraintSolver(dokkandb=fake_client).solve(
                 [card_1030431, rival_lead, *subs], boss_stage=boss
             )
         finally:
-            register_shared_stats_client(None)
             clear_profile_mem_cache()
         # Rival lead has type advantage (+10.0 score) and 1030431 no longer gets +25.0 free bonus
         assert res.leader.id == 99999
