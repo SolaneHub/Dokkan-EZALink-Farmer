@@ -328,7 +328,7 @@ def test_no_unbounded_god_functions() -> None:
 
 
 def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
-    """Verify ai/ has zero I/O calls (open) and zero upper-layer or integration imports."""
+    """Verify ai/ has zero I/O calls and zero upper-layer or integration imports."""
     ai_dir = SRC_DIR / "ai"
     forbidden_prefixes = (
         "dokkan_scouter.integrations",
@@ -340,7 +340,14 @@ def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
         "httpx",
         "aiohttp",
         "shutil",
+        "subprocess",
+        "socket",
+        "sqlite3",
     )
+    forbidden_path_methods = frozenset(
+        {"open", "read_text", "write_text", "read_bytes", "write_bytes"}
+    )
+    forbidden_os_methods = frozenset({"system", "popen"})
     violations: list[str] = []
     for py_file in sorted(ai_dir.rglob("*.py")):
         rel = py_file.relative_to(SRC_DIR).as_posix()
@@ -354,13 +361,20 @@ def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
             violations.append(f"{rel}: forbidden imports {bad_imports}")
 
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        violations.extend(
-            f"{rel}:{node.lineno}: forbidden open() call"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "open"
-        )
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name) and node.func.id == "open":
+                violations.append(f"{rel}:{node.lineno}: forbidden open() call")
+            elif isinstance(node.func, ast.Attribute):
+                if node.func.attr in forbidden_path_methods:
+                    violations.append(f"{rel}:{node.lineno}: forbidden .{node.func.attr}() call")
+                elif (
+                    isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "os"
+                    and node.func.attr in forbidden_os_methods
+                ):
+                    violations.append(f"{rel}:{node.lineno}: forbidden os.{node.func.attr}() call")
 
     assert not violations, "ai/ purity violations:\n" + "\n".join(violations)
 
@@ -439,8 +453,21 @@ def test_settings_yaml_has_no_unused_keys() -> None:
 
     flattened = _flatten_yaml_keys(data)
     leaf_keys = {k.rsplit(".", 1)[-1] for k in flattened}
-    all_src_text = "\n".join(
-        py_file.read_text(encoding="utf-8") for py_file in SRC_DIR.rglob("*.py")
-    )
-    unused = sorted(key for key in leaf_keys if key not in all_src_text)
+    src_str_literals: set[str] = set()
+    for py_file in SRC_DIR.rglob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                src_str_literals.add(node.value)
+    unused = sorted(key for key in leaf_keys if key not in src_str_literals)
     assert not unused, f"Unused leaf keys in settings.yaml: {unused}"
+
+
+def test_no_legacy_stage_aliases_in_src() -> None:
+    """Verify LEGACY_STAGE_ALIASES is not reintroduced anywhere in src/dokkan_scouter/."""
+    violations = [
+        str(py_file.relative_to(SRC_DIR))
+        for py_file in SRC_DIR.rglob("*.py")
+        if "LEGACY_STAGE_ALIASES" in py_file.read_text(encoding="utf-8")
+    ]
+    assert not violations, f"LEGACY_STAGE_ALIASES reintroduced in: {violations}"

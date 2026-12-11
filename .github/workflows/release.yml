@@ -18,10 +18,14 @@ permissions:
 
 jobs:
   verify:
-    name: Verify Release Matrix (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Verify Release Matrix (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     env:
-      UV_LINK_MODE: hardlink
+      UV_LINK_MODE: ${{ matrix.os == 'windows-latest' && 'copy' || 'hardlink' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Check out repository
