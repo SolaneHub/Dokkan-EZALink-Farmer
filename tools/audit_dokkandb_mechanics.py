@@ -51,7 +51,7 @@ from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_scouter.ai.combat.defense_profile import DefenseProfile
+    from dokkan_scouter.ai.models.defense_profile import DefenseProfile
 
 logger = logging.getLogger(__name__)
 

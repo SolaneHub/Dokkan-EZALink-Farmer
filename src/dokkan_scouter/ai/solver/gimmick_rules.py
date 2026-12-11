@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
 from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
-from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.parsers.card_mechanics_parser import score_structured_mechanics
 from dokkan_scouter.ai.parsers.passive_parser import calculate_team_conditional_defense
 

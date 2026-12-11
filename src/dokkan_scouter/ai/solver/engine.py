@@ -13,7 +13,7 @@ Provides pure deterministic mathematical constraint solving:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_leader_spec_coverage,
@@ -65,6 +65,7 @@ from dokkan_scouter.ai.solver.scoring import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
     from dokkan_scouter.ai.models.boss_models import BossStage
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
@@ -96,6 +97,11 @@ class DokkanConstraintSolver:
 
     def __init__(self, dokkandb: DokkanDBSolverProtocol | None = None) -> None:
         self.dokkandb = dokkandb
+
+    def _stats_client(self) -> DokkanDBStatsProtocol | None:
+        if self.dokkandb is not None and hasattr(self.dokkandb, "get_card_stats_with_hp"):
+            return cast("DokkanDBStatsProtocol", self.dokkandb)
+        return None
 
     @staticmethod
     def check_type_matchup(attacker_element: int, defender_element: int) -> int:
@@ -218,7 +224,13 @@ class DokkanConstraintSolver:
         selected_team: list[DokkanCard] | None = None,
     ) -> CandidateEvaluation:
         """Computes comprehensive fitness evaluation for a candidate under `leader`."""
-        return evaluate_card(card, leader, boss_stage, selected_team=selected_team)
+        return evaluate_card(
+            card,
+            leader,
+            boss_stage,
+            selected_team=selected_team,
+            stats_client=self._stats_client(),
+        )
 
     def get_shortlist(
         self,
@@ -232,7 +244,7 @@ class DokkanConstraintSolver:
         exclude = set(exclude_ids or set())
         exclude.add(leader.id)
         ctx = build_stage_context(boss_stage)
-        eval_cache = SolveEvalCache()
+        eval_cache = SolveEvalCache(stats_client=self._stats_client())
         evaluations = [
             evaluate_card(card, leader, boss_stage, stage_ctx=ctx, eval_cache=eval_cache)
             for card in candidate_pool
@@ -457,7 +469,7 @@ class DokkanConstraintSolver:
             enrich_leader_specs(eff_friend_pool, None, self.dokkandb)
 
         ctx = build_stage_context(boss_stage)
-        eval_cache = SolveEvalCache()
+        eval_cache = SolveEvalCache(stats_client=self._stats_client())
 
         if forced_leader is None:
             leader, friend_leader, chosen_score = select_best_leader_and_friend(

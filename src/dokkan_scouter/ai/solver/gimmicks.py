@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_kit_power,
+    get_phase_matchup_and_class,
     is_slot1_viable,
 )
-from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
 from dokkan_scouter.ai.parsers.passive_parser import get_defense_profile
 from dokkan_scouter.ai.solver.gimmick_rules import (
     evaluate_form_team_defense,
@@ -29,6 +29,7 @@ from dokkan_scouter.ai.solver.mechanics_scoring import (
 )
 
 if TYPE_CHECKING:
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
     from dokkan_scouter.ai.models.boss_models import BossStage
     from dokkan_scouter.ai.models.card_models import DefenseProfile, DokkanCard
 
@@ -116,6 +117,7 @@ class SolveEvalCache:
     base_eval_by_pair: dict[tuple[int, int, float], Any] = field(
         default_factory=dict[tuple[int, int, float], Any]
     )
+    stats_client: DokkanDBStatsProtocol | None = None
 
     def base_name(self, card: DokkanCard) -> str:
         cid = id(card)
@@ -249,49 +251,6 @@ def build_stage_context(boss_stage: Any | None) -> StageContext | None:
         max_stage_sa=max_stage_sa,
         is_high_difficulty_stage=is_high_diff,
     )
-
-
-def get_phase_matchup_and_class(
-    unit_elem: int,
-    unit_class: str,
-    phase: Any,
-) -> tuple[int, bool]:
-    """Returns `(worst_type_matchup, is_super_vs_extreme)` for a given boss phase."""
-    if getattr(phase, "is_rainbow", False):
-        return 0, True
-
-    u_cls = (unit_class or "").lower()
-    if not u_cls:
-        u_cls = "extreme" if unit_elem >= 20 else ("super" if 10 <= unit_elem < 20 else "")
-
-    bosses: list[Any] = list(getattr(phase, "bosses", None) or [])
-    if getattr(phase, "is_multi_enemy", False) and bosses:
-        worst_pair: tuple[int, bool] | None = None
-        for b in bosses:
-            b_elem = int(getattr(b, "element", 0) or getattr(phase, "element", 0) or 0)
-            m = check_type_matchup(unit_elem, b_elem)
-            b_cls = (getattr(b, "card_class", "") or "").lower()
-            if not b_cls:
-                b_cls = "extreme" if b_elem >= 20 else ("super" if 10 <= b_elem < 20 else "")
-            s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
-            cand = (m, s_vs_e)
-            if (
-                worst_pair is None
-                or cand[0] < worst_pair[0]
-                or (cand[0] == worst_pair[0] and cand[1] and not worst_pair[1])
-            ):
-                worst_pair = cand
-        if worst_pair is not None:
-            return worst_pair
-
-    p_elem = int(
-        getattr(phase, "element", 0) or (getattr(bosses[0], "element", 0) if bosses else 0) or 0
-    )
-    b_cls = (getattr(bosses[0], "card_class", "") or "").lower() if bosses else ""
-    if not b_cls:
-        b_cls = "extreme" if p_elem >= 20 else ("super" if 10 <= p_elem < 20 else "")
-    is_s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
-    return check_type_matchup(unit_elem, p_elem), is_s_vs_e
 
 
 def resolve_enemy_cond(

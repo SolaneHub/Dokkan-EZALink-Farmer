@@ -4,7 +4,7 @@ import logging
 import os
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from dokkan_scouter.ai.models.art_variants import (
     discover_art_variants_from_catalog,
@@ -31,7 +31,6 @@ from dokkan_scouter.automation.scanner import (
 from dokkan_scouter.automation.scanner.catalog_matcher import CatalogMatcher
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, get_shared_ocr
-from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
@@ -40,8 +39,21 @@ if TYPE_CHECKING:
 
     import numpy as np
 
+    from dokkan_scouter.automation.scanner.box_storage import BoxEnrichFn
     from dokkan_scouter.automation.vision import VisionProtocol
     from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+
+class CatalogSyncerProtocol(Protocol):
+    """Minimal protocol for catalog synchronization injected into BoxScannerTask."""
+
+    def sync_catalog(
+        self,
+        force: bool = False,
+        include_ssr: bool = False,
+        rarities: tuple[int, ...] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +88,8 @@ class BoxScannerTask(BaseTask):
         vision: VisionProtocol,
         config: dict[str, Any],
         dokkandb: DokkanDBClient | None = None,
-        syncer: DokkanSyncer | None = None,
+        syncer: CatalogSyncerProtocol | None = None,
+        enrich_fn: BoxEnrichFn | None = None,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
         output_file: str | None = None,
@@ -88,9 +101,8 @@ class BoxScannerTask(BaseTask):
         super().__init__(adb, vision, config, on_status, on_run_complete)
         self.fresh_scan = fresh_scan or bool(config.get("fresh_scan", False))
         self.dokkandb = dokkandb or DokkanDBClient()
-        db_cache = getattr(self.dokkandb, "cache_dir", None)
-        syncer_cache = db_cache if isinstance(db_cache, str) else None
-        self.syncer = syncer or DokkanSyncer(cache_dir=syncer_cache)
+        self.syncer: CatalogSyncerProtocol | None = syncer
+        self.enrich_fn: BoxEnrichFn | None = enrich_fn
         self.output_file = output_file if output_file is not None else AppPaths.get_user_box_path()
         self.max_cards_to_scan = max_cards_to_scan
         self.pure_grid_mode = config.get("pure_grid_mode", False)
@@ -219,7 +231,13 @@ class BoxScannerTask(BaseTask):
         self.scanned_cards = load_existing_box(self.output_file)
 
     def _save_box(self, enrich: bool = True) -> None:
-        save_box(self.output_file, self.scanned_cards, dokkandb=self.dokkandb, enrich=enrich)
+        save_box(
+            self.output_file,
+            self.scanned_cards,
+            dokkandb=self.dokkandb,
+            enrich=enrich,
+            enrich_fn=self.enrich_fn,
+        )
 
     def ensure_box_filters(self) -> bool:
         return verify_and_enforce_filters(self)
@@ -467,5 +485,6 @@ class BoxScannerTask(BaseTask):
 __all__ = [
     "DEFAULT_BOX_SCAN_LOG_PATH",
     "BoxScannerTask",
+    "CatalogSyncerProtocol",
     "get_shared_ocr",
 ]

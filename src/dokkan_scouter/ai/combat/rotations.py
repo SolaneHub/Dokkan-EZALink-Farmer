@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_scouter.ai.combat.card_heuristics import (
+    compute_combined_lead_boost,
     evaluate_kit_power,
     is_covered_by_leader,
     is_slot1_viable,
@@ -28,6 +29,8 @@ from dokkan_scouter.ai.models.team_models import RotationPair
 from dokkan_scouter.ai.parsers.passive_parser import get_defense_profile
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
@@ -142,6 +145,7 @@ def optimize_rotations_for_team(
     stage_ctx: Any = None,
     eval_cache: Any = None,
     precomputed_evs: dict[int, Any] | None = None,
+    card_evaluator: Callable[..., Any] | None = None,
 ) -> tuple[RotationPair, RotationPair, list[DokkanCard]]:
     """Given 6 or 7 cards, finds the 2 optimal rotation pairs (Rotation A & B) and Floaters."""
     if len(cards) < 6:
@@ -153,11 +157,6 @@ def optimize_rotations_for_team(
     best_rot_a: RotationPair | None = None
     best_rot_b: RotationPair | None = None
     best_floaters: list[DokkanCard] = []
-
-    from dokkan_scouter.ai.solver.scoring import (
-        compute_combined_lead_boost,
-        evaluate_card,
-    )
 
     locks_slots_any = has_coercion_lock(boss_stage)
     s1_map = {
@@ -191,11 +190,12 @@ def optimize_rotations_for_team(
             ev = precomputed_evs.get(id(c)) if precomputed_evs is not None else None
             if (
                 ev is None
+                and card_evaluator is not None
                 and has_valid_lead
                 and c.category_ids
                 and is_covered_by_leader(c, leader_card)[1] >= 150.0
             ):
-                ev = evaluate_card(
+                ev = card_evaluator(
                     c,
                     leader_card,
                     boss_stage,

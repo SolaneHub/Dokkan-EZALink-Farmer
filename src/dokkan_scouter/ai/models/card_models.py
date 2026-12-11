@@ -11,12 +11,6 @@ if TYPE_CHECKING:
         ParsedUnitSuperAttack,
     )
 
-from dokkan_scouter.ai.combat.defense_profile import (
-    DefenseProfile,
-    TeamConditionalBuff,
-    build_defense_profile,
-    team_buffs_from_parsed,
-)
 from dokkan_scouter.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
@@ -24,6 +18,12 @@ from dokkan_scouter.ai.models.art_variants import (
 from dokkan_scouter.ai.models.boss_models import (
     TYPE_NAMES,
     infer_boss_categories_from_name,
+)
+from dokkan_scouter.ai.models.defense_profile import (
+    DefenseProfile,
+    TeamConditionalBuff,
+    build_defense_profile,
+    team_buffs_from_parsed,
 )
 from dokkan_scouter.ai.models.skill_models import (
     LeaderSkillSpec,

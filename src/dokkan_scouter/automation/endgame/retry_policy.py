@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import DokkanCard
@@ -20,7 +20,6 @@ from dokkan_scouter.ai.solver.mission_solver import (
     MissionBundler,
     MissionParser,
 )
-from dokkan_scouter.core.catalogs.boss_catalog import get_boss_stage
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,6 +34,20 @@ if TYPE_CHECKING:
     from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
     from dokkan_scouter.ai.solver.team_builder import TeamBuilder
     from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
+
+
+class BoxSyncerProtocol(Protocol):
+    """Minimal protocol for enriching un-enriched user_box.json entries."""
+
+    def sync_box_details(
+        self,
+        box_file: str | None = None,
+        *,
+        save_to_file: bool = True,
+    ) -> list[DokkanCard]: ...
+
+
+type StageLoaderFn = Callable[[int | str], BossStage]
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +94,7 @@ def load_user_box_cards(
     user_box_path: Path | None,
     dokkandb: DokkanDBClient | None,
     log: Callable[[str], None],
+    box_syncer: BoxSyncerProtocol | None = None,
 ) -> list[DokkanCard]:
     """Loads cards from schema v3 user_box.json, enriching or falling back to DokkanDB."""
     from dokkan_scouter.automation.scanner.box_storage import (
@@ -106,15 +120,11 @@ def load_user_box_cards(
                 )
                 for it in items
             )
-            if needs_enrichment:
+            if needs_enrichment and box_syncer is not None:
                 log(
                     f"[Step A] Detected un-enriched cards in {resolved_path}. Running automatic Box Enrichment..."
                 )
-                from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
-                from dokkan_scouter.core.system_tools import AppPaths
-
-                syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())
-                loaded_cards = syncer.sync_box_details(
+                loaded_cards = box_syncer.sync_box_details(
                     box_file=str(resolved_path),
                     save_to_file=True,
                 )
@@ -267,16 +277,22 @@ def evaluate_defeat_and_adapt(
 def resolve_target_stage(
     stage_or_id: BossStage | int | str | None,
     boss_stage: BossStage | None,
-    dokkandb: DokkanDBClient,
+    stage_loader: StageLoaderFn | None = None,
 ) -> BossStage:
     """Resolves the target BossStage from an explicit argument, configured stage, or default."""
     if isinstance(stage_or_id, BossStage):
         return stage_or_id
     if stage_or_id is not None:
-        return get_boss_stage(stage_or_id, dokkandb=dokkandb)
+        if stage_loader is None:
+            raise ValueError(
+                f"Cannot resolve stage '{stage_or_id}' without an injected stage_loader."
+            )
+        return stage_loader(stage_or_id)
     if boss_stage is not None:
         return boss_stage
-    return get_boss_stage(10101, dokkandb=dokkandb)  # Default: Red Zone Broly
+    if stage_loader is None:
+        raise ValueError("Cannot resolve default stage without an injected stage_loader.")
+    return stage_loader(10101)  # Default: Red Zone Broly
 
 
 def resolve_stage_num(stage_num: int | None, target_stage: BossStage | None) -> int | None:
@@ -359,11 +375,12 @@ def record_victory_and_log(
 ) -> None:
     """Records a stage clear in telemetry and emits the standard victory logs."""
     log(f"\n🎉 [Step D] STAGE CLEARED! Victory confirmed against {stage.stage_name}!")
-    telemetry_tracker.handle_victory(
-        stage_id=stage.stage_id,
-        winning_team=current_team,
-        boss_stage=stage,
-    )
+    if telemetry_tracker.episodic_memory is not None:
+        telemetry_tracker.handle_victory(
+            stage_id=stage.stage_id,
+            winning_team=current_team,
+            boss_stage=stage,
+        )
     if dry_run or not enable_telemetry:
         log("[Step D] Telemetry disabled or dry-run; skipped saving Winning Team to disk.")
     else:

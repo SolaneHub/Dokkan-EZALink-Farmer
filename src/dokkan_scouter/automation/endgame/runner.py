@@ -23,12 +23,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from dokkan_scouter.ai.endgame.telemetry import (
     CombatFrame,
     CombatRingBuffer,
     CombatTelemetryTracker,
+    EpisodicMemoryProtocol,
     FailureReport,
     PostDefeatDecision,
     TurnSnapshot,
@@ -45,14 +46,26 @@ from dokkan_scouter.automation.endgame import navigation as _nav
 from dokkan_scouter.automation.endgame import retry_policy as _policy
 from dokkan_scouter.automation.team_formation import apply_team_in_game
 from dokkan_scouter.automation.vision.game_state import StateDetector
-from dokkan_scouter.core.storage.memory import EpisodicMemory
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.team_models import TeamRecommendation
+    from dokkan_scouter.automation.endgame.retry_policy import (
+        BoxSyncerProtocol,
+        StageLoaderFn,
+    )
     from dokkan_scouter.automation.tasks.base_task import BaseTask
     from dokkan_scouter.automation.vision import VisionProtocol
     from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+
+class EndgameMemoryProtocol(EpisodicMemoryProtocol, Protocol):
+    """Protocol for episodic memory injected into EndgameRunner."""
+
+    def load(self) -> dict[str, Any]: ...
+
+    def get_winning_team(self, stage_id: int) -> list[int] | None: ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +140,9 @@ class EndgameRunner:
         detector: StateDetector | None = None,
         dokkandb: DokkanDBClient | None = None,
         team_builder: TeamBuilder | None = None,
-        memory: EpisodicMemory | None = None,
+        memory: EndgameMemoryProtocol | None = None,
+        stage_loader: StageLoaderFn | None = None,
+        box_syncer: BoxSyncerProtocol | None = None,
         telemetry_tracker: CombatTelemetryTracker | None = None,
         user_box_path: str | Path | None = None,
         memory_path: str | Path | None = None,
@@ -165,10 +180,9 @@ class EndgameRunner:
 
         self.memory_path = Path(memory_path or AppPaths.get_ai_memory_path())
         self.user_box_path = Path(user_box_path or AppPaths.get_user_box_path())
-        ephemeral_flag = dry_run or not enable_telemetry
-        self.memory = memory or EpisodicMemory(
-            cache_path=self.memory_path, ephemeral=ephemeral_flag
-        )
+        self.memory: EndgameMemoryProtocol | None = memory
+        self.stage_loader: StageLoaderFn | None = stage_loader
+        self.box_syncer: BoxSyncerProtocol | None = box_syncer
         self.telemetry_tracker = telemetry_tracker or CombatTelemetryTracker(
             ring_buffer=CombatRingBuffer(capacity=4 if enable_telemetry else 1),
             episodic_memory=self.memory,
@@ -280,6 +294,7 @@ class EndgameRunner:
             user_box_path=self.user_box_path,
             dokkandb=self.dokkandb,
             log=self.log,
+            box_syncer=self.box_syncer,
         )
         return self.user_box
 
@@ -289,7 +304,8 @@ class EndgameRunner:
         self.log(f"[Step A] Initializing Endgame Session for: {stage.stage_name}")
 
         self.load_user_box()
-        self.memory.load()
+        if self.memory is not None:
+            self.memory.load()
 
         if len(self.user_box) < 6:
             raise ValueError(
@@ -301,7 +317,7 @@ class EndgameRunner:
         has_mission_restrictions = _policy.has_mission_restrictions(self.mission_batch)
         winning_ids = (
             None
-            if (self.dry_run or self.force_solve or has_mission_restrictions)
+            if (self.dry_run or self.force_solve or has_mission_restrictions or self.memory is None)
             else self.memory.get_winning_team(stage.stage_id)
         )
         cached_team = _policy.resolve_cached_winning_team(self.user_box, winning_ids)
@@ -599,7 +615,11 @@ class EndgameRunner:
 
     def run(self, stage_or_id: BossStage | int | str | None = None) -> EndgameResult:
         """Main autonomous execution loop running Trial & Error across mission batches."""
-        target_stage = _policy.resolve_target_stage(stage_or_id, self.boss_stage, self.dokkandb)
+        target_stage = _policy.resolve_target_stage(
+            stage_or_id,
+            self.boss_stage,
+            stage_loader=self.stage_loader,
+        )
 
         self.boss_stage = target_stage
         if self.is_stopped():
@@ -689,6 +709,7 @@ class EndgameRunner:
 
 __all__ = [
     "BattleSimulatorFn",
+    "EndgameMemoryProtocol",
     "EndgameResult",
     "EndgameRunner",
     "EndgameRunnerState",

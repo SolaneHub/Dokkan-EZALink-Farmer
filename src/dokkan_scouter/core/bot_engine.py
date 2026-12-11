@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import yaml
 
-from dokkan_scouter.ai.combat.stats_engine import register_shared_stats_client
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
@@ -219,7 +218,6 @@ class BotEngine:
         )
         self.detector = StateDetector(self.vision)
         self.dokkandb = DokkanDBClient()
-        register_shared_stats_client(self.dokkandb)
 
         # Initialize deterministic TeamBuilder
         self.team_builder = TeamBuilder(dokkandb=self.dokkandb)
@@ -448,15 +446,20 @@ class BotEngine:
             self.emit_log(t("tasks.task_already_running"))
             return False
 
+        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer, enrich_box_cards
         from dokkan_scouter.core.system_tools import AppPaths
 
         target_out = output_file if output_file is not None else AppPaths.get_user_box_path()
         target_log = log_file if log_file is not None else AppPaths.get_box_scan_log_path()
+        db_cache = getattr(self.dokkandb, "cache_dir", None)
+        syncer_cache = db_cache if isinstance(db_cache, str) else None
         self.current_task = BoxScannerTask(
             self.adb,
             self.vision,
             self.config,
             dokkandb=self.dokkandb,
+            syncer=DokkanSyncer(cache_dir=syncer_cache),
+            enrich_fn=enrich_box_cards,
             output_file=target_out,
             max_cards_to_scan=max_cards_to_scan,
             log_file=target_log,
@@ -514,7 +517,13 @@ class BotEngine:
     ) -> Any:
         from dokkan_scouter.ai.models.boss_models import BossStage
         from dokkan_scouter.automation.endgame import EndgameRunner
-        from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
+        from dokkan_scouter.core.catalogs.boss_catalog import (
+            get_boss_stage,
+            resolve_stage_input,
+        )
+        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.core.storage.memory import EpisodicMemory
+        from dokkan_scouter.core.system_tools import AppPaths
 
         diff_arg = difficulty if difficulty is not None else preferred_difficulty
         target_stage = (
@@ -527,12 +536,24 @@ class BotEngine:
             )
         )
         attempts = max_attempts or self.config.get("endgame", {}).get("max_attempts", 5)
+        memory = EpisodicMemory(
+            cache_path=AppPaths.get_ai_memory_path(),
+            ephemeral=dry_run or not enable_telemetry,
+        )
+        box_syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())
+
+        def _stage_loader(stage_ref: int | str) -> BossStage:
+            return get_boss_stage(stage_ref, dokkandb=self.dokkandb)
+
         return EndgameRunner(
             adb=self.adb,
             vision=self.vision,
             detector=self.detector,
             dokkandb=self.dokkandb,
             team_builder=self.team_builder,
+            memory=memory,
+            stage_loader=_stage_loader,
+            box_syncer=box_syncer,
             boss_stage=target_stage,
             max_attempts=attempts,
             dry_run=dry_run,

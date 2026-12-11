@@ -6,6 +6,7 @@ and rotation pairing optimization. All functions are pure, deterministic, and fr
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -14,7 +15,9 @@ if TYPE_CHECKING:
 
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_scouter.ai.combat.card_heuristics import (
+    estimate_sot_defense,
     evaluate_kit_power,
+    get_phase_matchup_and_class,
     is_covered_by_leader,
     is_slot1_viable,
     resolve_phase_timed_defenses,
@@ -25,11 +28,14 @@ from dokkan_scouter.ai.combat.damage_engine import (
 from dokkan_scouter.ai.combat.damage_engine import (
     check_type_matchup as _engine_check_type_matchup,
 )
+from dokkan_scouter.ai.combat.stats_engine import sum_link_def_and_survival
 from dokkan_scouter.ai.parsers.card_mechanics_parser import unit_sa_partner_matches
 from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 KI_LINKS = {
     "Android Assault",
@@ -185,24 +191,15 @@ def calculate_link_synergy(
     ids_a = {int(x) for x in raw_ids_a if int(x) > 0}
     ids_b = {int(x) for x in raw_ids_b if int(x) > 0}
     shared_ids = sorted(ids_a.intersection(ids_b))
-    if shared_ids:
+    if shared_ids and stats_client is not None:
         try:
-            from dokkan_scouter.ai.combat.stats_engine import (
-                get_shared_stats_client,
-                sum_link_def_and_survival,
+            link_map = stats_client.get_link_skills_lv10(shared_ids)
+            link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(
+                link_map, shared_ids
             )
-
-            eff_client = stats_client if stats_client is not None else get_shared_stats_client()
-            if eff_client is not None:
-                link_map = eff_client.get_link_skills_lv10(shared_ids)
-                link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(
-                    link_map, shared_ids
-                )
-                score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
+            score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
         except (OSError, ImportError, AttributeError, TypeError, ValueError) as exc:
-            import logging
-
-            logging.getLogger(__name__).debug("Link skill Lv.10 synergy lookup failed: %s", exc)
+            _LOGGER.debug("Link skill Lv.10 synergy lookup failed: %s", exc)
 
     return score, shared, shared_ki
 
@@ -440,11 +437,6 @@ def has_lethal_normal_risk(card: DokkanCard, boss_stage: Any) -> bool:
     )
     if max_stage_sa < 1_800_000:
         return False
-
-    from dokkan_scouter.ai.solver.scoring import (
-        estimate_sot_defense,
-        get_phase_matchup_and_class,
-    )
 
     prof = get_defense_profile(card)
     has_on_hit = prof.has_on_hit_defense or prof.has_on_hit_guard

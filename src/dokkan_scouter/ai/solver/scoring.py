@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.combat.card_heuristics import (
-    get_effective_potential_percent,
-    is_covered_by_leader,
+    compute_combined_lead_boost,
+    estimate_sot_defense,
+    get_phase_matchup_and_class,
     is_slot1_viable,
 )
 from dokkan_scouter.ai.combat.damage_engine import calculate_damage_taken
-from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
@@ -27,7 +29,6 @@ from dokkan_scouter.ai.solver.gimmicks import (
     build_stage_context,
     evaluate_boss_gimmicks,
     get_base_form_name,
-    get_phase_matchup_and_class,
     resolve_enemy_cond,
     score_card_structured_mechanics,
 )
@@ -40,8 +41,9 @@ from dokkan_scouter.ai.solver.scoring_profiles import (
 )
 
 if TYPE_CHECKING:
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
     from dokkan_scouter.ai.models.boss_models import BossStage
-    from dokkan_scouter.ai.models.card_models import DefenseProfile, DokkanCard
+    from dokkan_scouter.ai.models.card_models import DokkanCard
 
 SAME_NAME_BASE_PENALTY: float = 25.0
 MIN_SLOT1_REQUIRED: int = 2
@@ -80,122 +82,9 @@ class CandidateEvaluation:
         return ", ".join(self.card.categories[:3]) if self.card.categories else ""
 
 
-def compute_combined_lead_boost(
-    card: DokkanCard,
-    leader: DokkanCard,
-    friend_leader: DokkanCard | None = None,
-    *,
-    eval_cache: SolveEvalCache | None = None,
-) -> tuple[float, float, float]:
-    """Return (boost_L, boost_F, avg_lead_pct) for a card under (leader, friend_leader)."""
-    eff_friend = friend_leader if friend_leader is not None else leader
-    if eval_cache is not None:
-        l_key = (id(card), id(leader))
-        boost_l_cached = eval_cache.lead_boost_by_pair.get(l_key)
-        if boost_l_cached is None:
-            c_cats = set(card.category_ids or [])
-            l_main: set[int] = (
-                set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
-            )
-            if c_cats & l_main:
-                cov_l, pct_l, _ = is_covered_by_leader(card, leader)
-                boost_l_cached = float(pct_l) if cov_l else 0.0
-            else:
-                boost_l_cached = 0.0
-            eval_cache.lead_boost_by_pair[l_key] = boost_l_cached
-        boost_l = boost_l_cached
-        if eff_friend is leader:
-            boost_f = boost_l
-        else:
-            f_key = (id(card), id(eff_friend))
-            boost_f_cached = eval_cache.lead_boost_by_pair.get(f_key)
-            if boost_f_cached is None:
-                c_cats = set(card.category_ids or [])
-                f_main: set[int] = (
-                    set(eff_friend.leader_spec.main_category_ids)
-                    if eff_friend.leader_spec
-                    else set()
-                )
-                if c_cats & f_main:
-                    cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
-                    boost_f_cached = float(pct_f) if cov_f else 0.0
-                else:
-                    boost_f_cached = 0.0
-                eval_cache.lead_boost_by_pair[f_key] = boost_f_cached
-            boost_f = boost_f_cached
-        return boost_l, boost_f, (boost_l + boost_f) / 2.0
-
-    c_cats = set(card.category_ids or [])
-    l_main: set[int] = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
-    cov_l, pct_l, _ = is_covered_by_leader(card, leader)
-    boost_l = float(pct_l) if (cov_l and (c_cats & l_main)) else 0.0
-    if eff_friend is leader:
-        boost_f = boost_l
-    else:
-        f_main: set[int] = (
-            set(eff_friend.leader_spec.main_category_ids) if eff_friend.leader_spec else set()
-        )
-        cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
-        boost_f = float(pct_f) if (cov_f and (c_cats & f_main)) else 0.0
-    return boost_l, boost_f, (boost_l + boost_f) / 2.0
-
-
 def has_sufficient_combined_lead(boost_l: float, boost_f: float) -> bool:
     """Return True iff min(boost_L, boost_F) >= 150% and (boost_L + boost_F) >= 340%."""
     return min(boost_l, boost_f) >= 150.0 and (boost_l + boost_f) >= 340.0
-
-
-def estimate_sot_defense(
-    card: DokkanCard,
-    lead_pct: float = 170.0,
-    def_mech: dict[str, Any] | None = None,
-    prof: DefenseProfile | None = None,
-) -> int:
-    """Estimates Start-of-Turn (pre-SA) DEF from rarity, EZA/SEZA, HiPo %, lead %, and SOT DEF%."""
-    raw_def = int(card.defense or 0)
-    if raw_def >= 50_000:
-        return raw_def
-
-    if def_mech is None:
-        struct_prof = try_structured_profile(card, lead_pct)
-        if struct_prof is not None and struct_prof.pre_attack_def > 0:
-            return int(struct_prof.pre_attack_def)
-
-    if raw_def > 0:
-        base_def = raw_def
-    else:
-        eff_pot = get_effective_potential_percent(card)
-        is_lr = card.rarity >= 5
-        is_eza = bool(card.is_eza or card.has_eza)
-        is_seza = bool(card.is_seza)
-        if is_lr:
-            raw_base = 12_200 if is_seza else (11_800 if is_eza else 11_300)
-            hipo_def = (
-                int((eff_pot / 55.0) * 2_000)
-                if eff_pot <= 55
-                else int(2_000 + ((eff_pot - 55.0) / 45.0) * 2_800)
-            )
-        else:
-            raw_base = 9_000 if is_seza else (8_200 if is_eza else 7_200)
-            hipo_def = (
-                int((eff_pot / 55.0) * 1_800)
-                if eff_pot <= 55
-                else int(1_800 + ((eff_pot - 55.0) / 45.0) * 2_200)
-            )
-        base_def = raw_base + hipo_def
-
-    profile = prof if prof is not None else get_defense_profile(card)
-    lead_mult = 1.0 + 2.0 * (max(float(lead_pct), 0.0) / 100.0)
-    sot_pct = float(def_mech.get("sot_def_pct", 0) or 0) if def_mech else float(profile.sot_def_pct)
-    if sot_pct <= 0:
-        has_on_hit = bool(
-            profile.has_on_hit_defense
-            or profile.has_on_hit_def
-            or (def_mech is not None and def_mech.get("has_on_hit_def", False))
-        )
-        sot_pct = 60.0 if has_on_hit else 120.0
-
-    return int(base_def * lead_mult * (1.0 + sot_pct / 100.0))
 
 
 def _clone_evaluation(ev: CandidateEvaluation) -> CandidateEvaluation:
@@ -382,8 +271,14 @@ def evaluate_card(
     friend_leader: DokkanCard | None = None,
     stage_ctx: StageContext | None = None,
     eval_cache: SolveEvalCache | None = None,
+    stats_client: DokkanDBStatsProtocol | None = None,
 ) -> CandidateEvaluation:
     """Computes full mathematical fitness score for a candidate sub-unit under (leader, friend)."""
+    eff_client = (
+        stats_client
+        if stats_client is not None
+        else (eval_cache.stats_client if eval_cache is not None else None)
+    )
     eff_friend = friend_leader if friend_leader is not None else leader
     prof = get_defense_profile(card)
     ctx = stage_ctx if stage_ctx is not None else build_stage_context(boss_stage)
@@ -461,9 +356,9 @@ def evaluate_card(
                     )
                     break
 
-    struct_prof = try_structured_profile(card, lead_pct)
-    card_mech = try_card_mechanics(card)
-    form_profiles = try_multi_form_profiles(card, lead_pct, card_mech)
+    struct_prof = try_structured_profile(card, lead_pct, stats_client=eff_client)
+    card_mech = try_card_mechanics(card, stats_client=eff_client)
+    form_profiles = try_multi_form_profiles(card, lead_pct, card_mech, stats_client=eff_client)
     score += score_card_structured_mechanics(
         card,
         prof,
@@ -474,7 +369,7 @@ def evaluate_card(
         ctx,
         counter_points,
         penalty_points,
-        try_card_mechanics,
+        partial(try_card_mechanics, stats_client=eff_client),
     )
 
     if eval_cache is not None and (id(card), lead_pct) in eval_cache.sot_def_by_key:
@@ -483,7 +378,7 @@ def evaluate_card(
         base_est_sot_def = (
             int(struct_prof.pre_attack_def)
             if (struct_prof is not None and struct_prof.pre_attack_def > 0)
-            else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof)
+            else estimate_sot_defense(card, lead_pct=lead_pct, prof=prof, stats_client=eff_client)
         )
         if eval_cache is not None:
             eval_cache.sot_def_by_key[(id(card), lead_pct)] = base_est_sot_def

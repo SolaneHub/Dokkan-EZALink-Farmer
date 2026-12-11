@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.combat.card_heuristics import resolve_phase_timed_defenses
 from dokkan_scouter.ai.combat.damage_engine import calculate_damage_taken
-from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.solver.gimmicks import (
     PhaseSnapshot,
     StageContext,

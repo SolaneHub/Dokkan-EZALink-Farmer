@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from dokkan_scouter.ai.combat.defense_profile import DefenseProfile
+    from dokkan_scouter.ai.models.defense_profile import DefenseProfile
     from dokkan_scouter.ai.solver.gimmicks import StageContext
 
 

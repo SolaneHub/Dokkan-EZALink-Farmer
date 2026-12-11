@@ -22,27 +22,37 @@ from dokkan_scouter.ai.solver.gimmicks import (
 )
 
 if TYPE_CHECKING:
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
     from dokkan_scouter.ai.models.boss_models import BossStage
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
-def try_structured_profile(card: DokkanCard, lead_pct: float) -> StructuredDefenseProfile | None:
+def try_structured_profile(
+    card: DokkanCard,
+    lead_pct: float,
+    *,
+    stats_client: DokkanDBStatsProtocol | None = None,
+) -> StructuredDefenseProfile | None:
     """Best-effort lookup of 55% HiPo / Link Lv.10 structured defense profile."""
     if (cid := int(getattr(card, "id", 0) or 0)) <= 0:
         return None
     try:
-        prof = compute_defense_profile(cid, lead_pct=lead_pct, cache_only=True)
+        prof = compute_defense_profile(cid, lead_pct=lead_pct, client=stats_client, cache_only=True)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
     return prof if prof.base_def_55 > 0 else None
 
 
-def try_card_mechanics(card: DokkanCard) -> StructuredCardMechanics | None:
+def try_card_mechanics(
+    card: DokkanCard,
+    *,
+    stats_client: DokkanDBStatsProtocol | None = None,
+) -> StructuredCardMechanics | None:
     """Best-effort lookup of cached structured Active Skill, Domain, Standby, and transform IDs."""
     if (cid := int(getattr(card, "id", 0) or 0)) <= 0:
         return None
     try:
-        return compute_card_mechanics(cid, cache_only=True)
+        return compute_card_mechanics(cid, client=stats_client, cache_only=True)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return None
 
@@ -51,6 +61,8 @@ def try_multi_form_profiles(
     card: DokkanCard,
     lead_pct: float,
     card_mech: StructuredCardMechanics | None,
+    *,
+    stats_client: DokkanDBStatsProtocol | None = None,
 ) -> dict[int, StructuredDefenseProfile]:
     """Best-effort lookup of 55% profiles for all transformed/standby/exchange forms."""
     cid = int(getattr(card, "id", 0) or 0)
@@ -63,7 +75,7 @@ def try_multi_form_profiles(
         return {}
     try:
         return compute_multi_form_profiles(
-            cid, lead_pct=lead_pct, transformation_ids=tids, cache_only=True
+            cid, lead_pct=lead_pct, transformation_ids=tids, client=stats_client, cache_only=True
         )
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}

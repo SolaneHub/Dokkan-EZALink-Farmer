@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
+from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
 from dokkan_scouter.ai.models.boss_models import TYPE_NAMES
 from dokkan_scouter.ai.models.card_models import DefenseProfile
 from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     get_defense_profile,
 )
+
+if TYPE_CHECKING:
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
+    from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
 def get_tactical_form_timeline(card: Any) -> list[dict[str, str]]:
@@ -754,10 +760,180 @@ def is_covered_by_leader(card: Any, leader: Any) -> tuple[bool, float, str]:
     return False, 0.0, "No matching category or type on Leader Skill"
 
 
+def compute_combined_lead_boost(
+    card: DokkanCard,
+    leader: DokkanCard,
+    friend_leader: DokkanCard | None = None,
+    *,
+    eval_cache: Any = None,
+) -> tuple[float, float, float]:
+    """Return (boost_L, boost_F, avg_lead_pct) for a card under (leader, friend_leader)."""
+    eff_friend = friend_leader if friend_leader is not None else leader
+    if eval_cache is not None:
+        l_key = (id(card), id(leader))
+        boost_l_cached = eval_cache.lead_boost_by_pair.get(l_key)
+        if boost_l_cached is None:
+            c_cats = set(card.category_ids or [])
+            l_main: set[int] = (
+                set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+            )
+            if c_cats & l_main:
+                cov_l, pct_l, _ = is_covered_by_leader(card, leader)
+                boost_l_cached = float(pct_l) if cov_l else 0.0
+            else:
+                boost_l_cached = 0.0
+            eval_cache.lead_boost_by_pair[l_key] = boost_l_cached
+        boost_l = boost_l_cached
+        if eff_friend is leader:
+            boost_f = boost_l
+        else:
+            f_key = (id(card), id(eff_friend))
+            boost_f_cached = eval_cache.lead_boost_by_pair.get(f_key)
+            if boost_f_cached is None:
+                c_cats = set(card.category_ids or [])
+                f_main: set[int] = (
+                    set(eff_friend.leader_spec.main_category_ids)
+                    if eff_friend.leader_spec
+                    else set()
+                )
+                if c_cats & f_main:
+                    cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
+                    boost_f_cached = float(pct_f) if cov_f else 0.0
+                else:
+                    boost_f_cached = 0.0
+                eval_cache.lead_boost_by_pair[f_key] = boost_f_cached
+            boost_f = boost_f_cached
+        return boost_l, boost_f, (boost_l + boost_f) / 2.0
+
+    c_cats = set(card.category_ids or [])
+    l_main = set(leader.leader_spec.main_category_ids) if leader.leader_spec else set()
+    cov_l, pct_l, _ = is_covered_by_leader(card, leader)
+    boost_l = float(pct_l) if (cov_l and (c_cats & l_main)) else 0.0
+    if eff_friend is leader:
+        boost_f = boost_l
+    else:
+        f_main = set(eff_friend.leader_spec.main_category_ids) if eff_friend.leader_spec else set()
+        cov_f, pct_f, _ = is_covered_by_leader(card, eff_friend)
+        boost_f = float(pct_f) if (cov_f and (c_cats & f_main)) else 0.0
+    return boost_l, boost_f, (boost_l + boost_f) / 2.0
+
+
+def estimate_sot_defense(
+    card: DokkanCard,
+    lead_pct: float = 170.0,
+    def_mech: dict[str, Any] | None = None,
+    prof: DefenseProfile | None = None,
+    *,
+    stats_client: DokkanDBStatsProtocol | None = None,
+) -> int:
+    """Estimates Start-of-Turn (pre-SA) DEF from rarity, EZA/SEZA, HiPo %, lead %, and SOT DEF%."""
+    raw_def = int(card.defense or 0)
+    if raw_def >= 50_000:
+        return raw_def
+
+    if def_mech is None and stats_client is not None:
+        cid = int(getattr(card, "id", 0) or 0)
+        if cid > 0:
+            try:
+                struct_prof = compute_defense_profile(
+                    cid, lead_pct=lead_pct, client=stats_client, cache_only=True
+                )
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                struct_prof = None
+            if (
+                struct_prof is not None
+                and struct_prof.base_def_55 > 0
+                and struct_prof.pre_attack_def > 0
+            ):
+                return int(struct_prof.pre_attack_def)
+
+    if raw_def > 0:
+        base_def = raw_def
+    else:
+        eff_pot = get_effective_potential_percent(card)
+        is_lr = card.rarity >= 5
+        is_eza = bool(card.is_eza or card.has_eza)
+        is_seza = bool(card.is_seza)
+        if is_lr:
+            raw_base = 12_200 if is_seza else (11_800 if is_eza else 11_300)
+            hipo_def = (
+                int((eff_pot / 55.0) * 2_000)
+                if eff_pot <= 55
+                else int(2_000 + ((eff_pot - 55.0) / 45.0) * 2_800)
+            )
+        else:
+            raw_base = 9_000 if is_seza else (8_200 if is_eza else 7_200)
+            hipo_def = (
+                int((eff_pot / 55.0) * 1_800)
+                if eff_pot <= 55
+                else int(1_800 + ((eff_pot - 55.0) / 45.0) * 2_200)
+            )
+        base_def = raw_base + hipo_def
+
+    profile = prof if prof is not None else get_defense_profile(card)
+    lead_mult = 1.0 + 2.0 * (max(float(lead_pct), 0.0) / 100.0)
+    sot_pct = float(def_mech.get("sot_def_pct", 0) or 0) if def_mech else float(profile.sot_def_pct)
+    if sot_pct <= 0:
+        has_on_hit = bool(
+            profile.has_on_hit_defense
+            or profile.has_on_hit_def
+            or (def_mech is not None and def_mech.get("has_on_hit_def", False))
+        )
+        sot_pct = 60.0 if has_on_hit else 120.0
+
+    return int(base_def * lead_mult * (1.0 + sot_pct / 100.0))
+
+
+def get_phase_matchup_and_class(
+    unit_elem: int,
+    unit_class: str,
+    phase: Any,
+) -> tuple[int, bool]:
+    """Returns `(worst_type_matchup, is_super_vs_extreme)` for a given boss phase."""
+    if getattr(phase, "is_rainbow", False):
+        return 0, True
+
+    u_cls = (unit_class or "").lower()
+    if not u_cls:
+        u_cls = "extreme" if unit_elem >= 20 else ("super" if 10 <= unit_elem < 20 else "")
+
+    bosses: list[Any] = list(getattr(phase, "bosses", None) or [])
+    if getattr(phase, "is_multi_enemy", False) and bosses:
+        worst_pair: tuple[int, bool] | None = None
+        for b in bosses:
+            b_elem = int(getattr(b, "element", 0) or getattr(phase, "element", 0) or 0)
+            m = check_type_matchup(unit_elem, b_elem)
+            b_cls = (getattr(b, "card_class", "") or "").lower()
+            if not b_cls:
+                b_cls = "extreme" if b_elem >= 20 else ("super" if 10 <= b_elem < 20 else "")
+            s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
+            cand = (m, s_vs_e)
+            if (
+                worst_pair is None
+                or cand[0] < worst_pair[0]
+                or (cand[0] == worst_pair[0] and cand[1] and not worst_pair[1])
+            ):
+                worst_pair = cand
+        if worst_pair is not None:
+            return worst_pair
+
+    p_elem = int(
+        getattr(phase, "element", 0) or (getattr(bosses[0], "element", 0) if bosses else 0) or 0
+    )
+    b_cls = (getattr(bosses[0], "card_class", "") or "").lower() if bosses else ""
+    if not b_cls:
+        b_cls = "extreme" if p_elem >= 20 else ("super" if 10 <= p_elem < 20 else "")
+    is_s_vs_e = (u_cls != b_cls) if (u_cls and b_cls) else True
+    return check_type_matchup(unit_elem, p_elem), is_s_vs_e
+
+
 __all__ = [
+    "compute_combined_lead_boost",
+    "estimate_sot_defense",
     "evaluate_kit_power",
     "evaluate_leader_spec_coverage",
     "get_effective_potential_percent",
+    "get_phase_matchup_and_class",
     "get_tactical_form_timeline",
     "is_covered_by_leader",
     "is_slot1_viable",

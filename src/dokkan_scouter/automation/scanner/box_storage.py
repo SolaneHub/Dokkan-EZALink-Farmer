@@ -7,13 +7,18 @@ import logging
 import os
 import tempfile
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
 from dokkan_scouter.core.system_tools import AppPaths
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+type BoxEnrichFn = Callable[[Any, list[dict[str, Any]]], list[dict[str, Any]]]
 
 logger = logging.getLogger(__name__)
 
@@ -77,15 +82,14 @@ def save_box(
     scanned_cards: dict[int, dict[str, Any]],
     dokkandb: Any = None,
     enrich: bool = True,
+    enrich_fn: BoxEnrichFn | None = None,
 ) -> None:
-    """Persists discovered cards to output_file, optionally enriching with DokkanDB details."""
+    """Persists discovered cards to output_file, optionally enriching with an injected enrich_fn."""
     os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
     card_list = list(scanned_cards.values())
-    if enrich and dokkandb:
+    if enrich and dokkandb and enrich_fn is not None:
         try:
-            from dokkan_scouter.core.catalogs.syncer import enrich_box_cards
-
-            card_list = enrich_box_cards(dokkandb, card_list)
+            card_list = enrich_fn(dokkandb, card_list)
             for ec in card_list:
                 cid = int(ec.get("id") or 0)
                 if cid and cid in scanned_cards:
@@ -151,6 +155,7 @@ def save_box(
 
 
 __all__ = [
+    "BoxEnrichFn",
     "get_user_box_card_ids",
     "load_existing_box",
     "load_user_box_data",

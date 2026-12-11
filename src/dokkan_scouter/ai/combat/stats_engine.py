@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import re
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
+from weakref import WeakKeyDictionary
 
 from dokkan_scouter.ai.parsers._coerce import safe_float, safe_int
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
@@ -19,6 +21,8 @@ from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     parse_standby_structured,
     partition_super_attacks,
 )
+from dokkan_scouter.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
+from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
 
 PHASE_1_TIMINGS = frozenset({1, 15})
 PHASE_2_TIMINGS = frozenset({4, 5, 7})
@@ -264,9 +268,44 @@ def sum_link_def_and_survival(
     return link_def_pct, link_dr_pct, link_dodge_pct
 
 
-_SHARED_STATS_CLIENT: list[DokkanDBStatsProtocol] = []
-_PROFILE_MEM_CACHE: dict[tuple[int, float, tuple[int, ...], str], StructuredDefenseProfile] = {}
-_MECHANICS_MEM_CACHE: dict[tuple[int, str], StructuredCardMechanics | None] = {}
+_MAX_MEM_CACHE_ENTRIES = 2048
+type _ProfileCacheKey = tuple[int, float, tuple[int, ...], str]
+type _MechanicsCacheKey = tuple[int, str]
+_PROFILE_MEM_CACHES: WeakKeyDictionary[
+    object, OrderedDict[_ProfileCacheKey, StructuredDefenseProfile]
+] = WeakKeyDictionary()
+_MECHANICS_MEM_CACHES: WeakKeyDictionary[
+    object, OrderedDict[_MechanicsCacheKey, StructuredCardMechanics | None]
+] = WeakKeyDictionary()
+
+
+def _get_client_cache[K, V](
+    store: WeakKeyDictionary[object, OrderedDict[K, V]],
+    client: object,
+) -> OrderedDict[K, V] | None:
+    try:
+        cache = store.get(client)
+        if cache is None:
+            new_cache: OrderedDict[K, V] = OrderedDict()
+            store[client] = new_cache
+            return new_cache
+    except TypeError:
+        return None
+    return cache
+
+
+def _lru_get[K, V](cache: OrderedDict[K, V], key: K) -> tuple[bool, V | None]:
+    if key in cache:
+        cache.move_to_end(key)
+        return True, cache[key]
+    return False, None
+
+
+def _lru_set[K, V](cache: OrderedDict[K, V], key: K, value: V) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    if len(cache) > _MAX_MEM_CACHE_ENTRIES:
+        cache.popitem(last=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,18 +318,6 @@ class StructuredCardMechanics:
     unit_super_attacks: tuple[ParsedUnitSuperAttack, ...] = ()
     ex_super_attack: ParsedExSuperAttack | None = None
     transformation_ids: tuple[int, ...] = ()
-
-
-def register_shared_stats_client(client: DokkanDBStatsProtocol | None) -> None:
-    """Registers (or clears) the process-wide stats client used when `client=None`."""
-    _SHARED_STATS_CLIENT.clear()
-    if client is not None:
-        _SHARED_STATS_CLIENT.append(client)
-
-
-def get_shared_stats_client() -> DokkanDBStatsProtocol | None:
-    """Returns the registered shared stats client, or None if not configured."""
-    return _SHARED_STATS_CLIENT[0] if _SHARED_STATS_CLIENT else None
 
 
 def _empty_defense_profile() -> StructuredDefenseProfile:
@@ -354,16 +381,20 @@ def compute_defense_profile(
     fallback_base_def_55: int = 0,
 ) -> StructuredDefenseProfile:
     """Compute 55% HiPo / Link Lv.10 / 0 Skill Orb defense & survival profile for a card."""
-    link_ids = [int(x) for x in (shared_link_ids or []) if int(x) > 0]
-    cache_key = (int(card_id), float(lead_pct), tuple(link_ids), region.lower())
-    use_mem_cache = cache_only and client is None and fallback_base_def_55 <= 0
-    if use_mem_cache and cache_key in _PROFILE_MEM_CACHE:
-        return _PROFILE_MEM_CACHE[cache_key]
-
     if client is None:
-        client = get_shared_stats_client()
-        if client is None:
-            return _empty_defense_profile()
+        return _empty_defense_profile()
+
+    link_ids = [int(x) for x in (shared_link_ids or []) if int(x) > 0]
+    cache_key: _ProfileCacheKey = (int(card_id), float(lead_pct), tuple(link_ids), region.lower())
+    profile_cache = (
+        _get_client_cache(_PROFILE_MEM_CACHES, client)
+        if (cache_only and fallback_base_def_55 <= 0)
+        else None
+    )
+    if profile_cache is not None:
+        hit, cached_prof = _lru_get(profile_cache, cache_key)
+        if hit and cached_prof is not None:
+            return cached_prof
 
     if cache_only:
         card = (
@@ -397,8 +428,8 @@ def compute_defense_profile(
                 temp_dr_turns=0,
                 sa_def_raise_pct=0.0,
             )
-            if use_mem_cache:
-                _PROFILE_MEM_CACHE[cache_key] = empty_prof
+            if profile_cache is not None:
+                _lru_set(profile_cache, cache_key, empty_prof)
             return empty_prof
     else:
         card = client.get_card(card_id, region=region) or {}
@@ -455,8 +486,8 @@ def compute_defense_profile(
             temp_guard_turns=0,
             temp_dr_turns=0,
         )
-        if use_mem_cache:
-            _PROFILE_MEM_CACHE[cache_key] = empty_prof
+        if profile_cache is not None:
+            _lru_set(profile_cache, cache_key, empty_prof)
         return empty_prof
 
     phase1_def_pct = 0.0
@@ -549,9 +580,6 @@ def compute_defense_profile(
     post_attack_dr_base = pre_hit_dr
     passive_text = _extract_active_passive_text(card)
     if passive_text and pre_hit_dr > link_dr_pct:
-        from dokkan_scouter.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
-        from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
-
         passive_low = passive_text.lower()
         has_before_recv = any(p in passive_low for p in BEFORE_RECEIVING_PATTERNS)
         if has_before_recv or (not pre_hit_guard and post_attack_guard):
@@ -579,15 +607,15 @@ def compute_defense_profile(
         temp_pre_hit_dr=min(100.0, temp_pre_hit_dr),
         temp_pre_hit_guard=temp_pre_hit_guard,
     )
-    if use_mem_cache:
-        _PROFILE_MEM_CACHE[cache_key] = profile
+    if profile_cache is not None:
+        _lru_set(profile_cache, cache_key, profile)
     return profile
 
 
 def clear_profile_mem_cache() -> None:
     """Clears the in-memory structured defense profile & mechanics caches."""
-    _PROFILE_MEM_CACHE.clear()
-    _MECHANICS_MEM_CACHE.clear()
+    _PROFILE_MEM_CACHES.clear()
+    _MECHANICS_MEM_CACHES.clear()
 
 
 def compute_card_mechanics(
@@ -599,20 +627,19 @@ def compute_card_mechanics(
 ) -> StructuredCardMechanics | None:
     """Returns cached structured Active Skill, Domain, Standby, and transformation IDs."""
     cid = int(card_id)
-    if cid <= 0:
+    if cid <= 0 or client is None:
         return None
-    mkey = (cid, region.lower())
-    use_mem = cache_only and client is None
-    if use_mem and mkey in _MECHANICS_MEM_CACHE:
-        return _MECHANICS_MEM_CACHE[mkey]
+    mkey: _MechanicsCacheKey = (cid, region.lower())
+    mech_cache = _get_client_cache(_MECHANICS_MEM_CACHES, client) if cache_only else None
+    if mech_cache is not None:
+        hit, cached_mech = _lru_get(mech_cache, mkey)
+        if hit:
+            return cached_mech
 
-    stats_client = client if client is not None else get_shared_stats_client()
-    if stats_client is None:
-        return None
-    card = stats_client.get_card(cid, region=region, cache_only=cache_only)
+    card = client.get_card(cid, region=region, cache_only=cache_only)
     if not isinstance(card, dict) or not card:
-        if use_mem:
-            _MECHANICS_MEM_CACHE[mkey] = None
+        if mech_cache is not None:
+            _lru_set(mech_cache, mkey, None)
         return None
 
     raw_tids: Any = card.get("transformation_ids") or []
@@ -622,7 +649,7 @@ def compute_card_mechanics(
         if (t := safe_int(x, 0)) > 0
     )
     standby_form_card = (
-        stats_client.get_card(tids[0], region=region, cache_only=cache_only)
+        client.get_card(tids[0], region=region, cache_only=cache_only)
         if (tids and (card.get("standby_skill_name") or card.get("standby_skill_effect")))
         else None
     )
@@ -640,8 +667,8 @@ def compute_card_mechanics(
         ex_super_attack=ex_sa,
         transformation_ids=tids,
     )
-    if use_mem:
-        _MECHANICS_MEM_CACHE[mkey] = mech
+    if mech_cache is not None:
+        _lru_set(mech_cache, mkey, mech)
     return mech
 
 
@@ -697,8 +724,7 @@ def hydrate_defense_profiles(
     region: str = "glb",
 ) -> int:
     """Ensures 55% HiPo stats and calculator passive rows are cached on disk for `card_ids` (and transforms)."""
-    stats_client = client if client is not None else get_shared_stats_client()
-    if stats_client is None:
+    if client is None:
         return 0
     hydrated = 0
     seen: set[int] = set()
@@ -709,9 +735,9 @@ def hydrate_defense_profiles(
             continue
         seen.add(cid)
         with contextlib.suppress(KeyError, ValueError, TypeError, OSError, RuntimeError):
-            card = stats_client.get_card(cid, region=region)
-            stats = stats_client.get_card_stats_with_hp(cid, region=region)
-            passive = stats_client.get_card_calculator_passive(cid, region=region)
+            card = client.get_card(cid, region=region)
+            stats = client.get_card_stats_with_hp(cid, region=region)
+            passive = client.get_card_calculator_passive(cid, region=region)
             if card and (stats or cid >= 4_000_000) and passive:
                 hydrated += 1
             if include_transformations and isinstance(card, dict):

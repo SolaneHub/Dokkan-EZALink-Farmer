@@ -474,8 +474,8 @@ def _build_exchange_switch_note(
     lead_pct: float,
     card_lookup: Any | None,
 ) -> tuple[str, str]:
-    from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
     from dokkan_scouter.ai.models.card_models import DokkanCard
+    from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
     from dokkan_scouter.ai.solver.scoring import (
         calculate_damage_taken,
         estimate_sot_defense,

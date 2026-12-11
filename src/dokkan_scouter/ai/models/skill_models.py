@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
-from dokkan_scouter.ai.combat.defense_profile import (
+from dokkan_scouter.ai.models.defense_profile import (
     TeamConditionalBuff,
     team_buffs_from_parsed,
 )
