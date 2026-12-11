@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.0.0] - 2026-12-11
+
+### Breaking Changes & Rebranding
+- **Full Rebrand to `Dokkan-Scouter`**: renamed the Python package to `dokkan_scouter`, the CLI entrypoint to `dokkan-scouter`, the state/config directory environment variable and default path to `DOKKAN_SCOUTER_HOME` / `~/.dokkan-scouter`, the compiled binary to `Dokkan-Scouter`, and release archives to `dokkan-scouter-*.zip`.
+- **Persistence Simplification**: removed `schema_version` fields and legacy migration shims from persistent JSON/YAML state files.
+
+### Architecture & Consolidation
+- **100% Pure `ai/` Layer (`automation.endgame`, `ai.*`)**: moved `EndgameRunner` (`runner.py`) and `navigation.py` from `ai/endgame/` into `automation/endgame/`, eliminating all AST layer-boundary exceptions and `BLE001` suppressions in `ai/`.
+- **ADB Discovery Extraction (`integrations.adb_discovery`, `integrations.adb_client`)**: split mDNS/wireless pairing, QR code generation, and device discovery helpers out of `adb_client.py` into `integrations/adb_discovery.py`.
+- **Function Size & Maintainability**: decomposed oversized functions approaching the 350-LOC cap into smaller single-purpose helpers.
+
+### CI/CD, Testing & Docs
+- **Unified Cross-OS Matrix & Release Gating (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tools/run_matrix.py`)**: unified Windows and macOS CI execution on `tools/run_matrix.py`, promoted `test_persistence_contracts.py` into `fast` and `pr` tiers, and gated release builds on `needs: [verify]` with `--strict-sla`.
+- **Test Harness Refactors (`tests/ui/test_challenge_difficulty.py`, `tests/automation/test_link_farm_speed_revamp.py`)**: aligned test suites, harnesses, and tools with `dokkan_scouter` and refactored challenge difficulty and link-farm speed tests onto fake harnesses.
+- **Documentation & Visuals (`README.md`, `ARCHITECTURE.md`, `AGENTS.md`, `docs/architecture_pipeline.svg`, `docs/github/official_banner.png`)**: realigned documentation and architectural diagrams to `Dokkan-Scouter` and added the new `1920x620` official banner.
+
 ## [v3.8.0] - 2026-12-11
 
 ### ADB Wireless Pairing & CLI Connectivity
