@@ -362,9 +362,9 @@ def test_solver_uses_unlocked_transformed_form_in_late_phases(
     def _fake_multi(*_a: object, **_kw: object) -> dict[int, StructuredDefenseProfile]:
         return {1099991: base_prof, 4099991: trans_prof}
 
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring._try_structured_profile", _fake_struct)
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring._try_card_mechanics", _fake_mech)
-    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring._try_multi_form_profiles", _fake_multi)
+    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_structured_profile", _fake_struct)
+    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_card_mechanics", _fake_mech)
+    monkeypatch.setattr("dokkan_scouter.ai.solver.scoring.try_multi_form_profiles", _fake_multi)
 
     card = DokkanCard(
         id=1099991,

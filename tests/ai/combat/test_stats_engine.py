@@ -317,7 +317,7 @@ def test_structured_profile_overrides_regex_false_positives(
         return fake_prof
 
     monkeypatch.setattr(
-        "dokkan_scouter.ai.solver.scoring._try_structured_profile",
+        "dokkan_scouter.ai.solver.scoring.try_structured_profile",
         _fake_prof,
     )
     res = DokkanConstraintSolver().evaluate_card(card, card, None)

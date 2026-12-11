@@ -422,7 +422,7 @@ def test_enemy_def_debuff_and_solver_post_sa_damage(monkeypatch: pytest.MonkeyPa
         return fake_prof
 
     monkeypatch.setattr(
-        "dokkan_scouter.ai.solver.scoring._try_structured_profile",
+        "dokkan_scouter.ai.solver.scoring.try_structured_profile",
         _fake_prof,
     )
 
