@@ -55,10 +55,15 @@ def test_tier_step_hierarchy_and_commands() -> None:
     assert "Architectural & Version Gates" in [step.name for step in pr_steps]
     assert "Architectural & Version Gates" in [step.name for step in release_steps]
 
+    gates_step = next(step for step in fast_steps if step.name == "Architectural & Version Gates")
+    gates_cmd = " ".join(gates_step.command)
+    assert "tests/ci/test_persistence_contracts.py" in gates_cmd
+
     ci_step = next(step for step in release_steps if step.name == "CI Invariant Tests")
     ci_cmd = " ".join(ci_step.command)
     assert "--ignore=tests/ci/test_architectural_invariants.py" in ci_cmd
     assert "--ignore=tests/ci/test_version_parity.py" in ci_cmd
+    assert "--ignore=tests/ci/test_persistence_contracts.py" in ci_cmd
 
     soak_commands = [" ".join(step.command) for step in soak_steps]
     assert any("tools/fuzz_team_solver.py" in cmd for cmd in soak_commands)

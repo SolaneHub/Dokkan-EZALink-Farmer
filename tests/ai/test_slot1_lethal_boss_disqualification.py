@@ -7,10 +7,10 @@ Unit tests validating that:
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.catalogs.syncer import parse_passive_tags
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import CardForm, DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.ai.catalogs.syncer import parse_passive_tags
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard, LeaderSkillSpec
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 
 
 class TestSlot1LethalBossDisqualification:

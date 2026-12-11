@@ -94,10 +94,10 @@ def fake_dokkandb(session_fake_dokkandb: FakeDokkanDBClient) -> FakeDokkanDBClie
 
 
 @pytest.fixture(autouse=True)
-def isolate_dokkan_farmer_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Isolates all pytest runs from the user's real ~/.dokkan-farmer directory."""
-    monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path / "dokkan_farmer_home"))
-    dokkandb_mod = sys.modules.get("dokkan_eza_link_farmer.integrations.dokkandb_client")
+def isolate_dokkan_scouter_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Isolates all pytest runs from the user's real ~/.dokkan-scouter directory."""
+    monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path / "dokkan_scouter_home"))
+    dokkandb_mod = sys.modules.get("dokkan_scouter.integrations.dokkandb_client")
     if dokkandb_mod is not None:
         client_cls = getattr(dokkandb_mod, "DokkanDBClient", None)
         if client_cls is not None and hasattr(client_cls, "reset_rate_limit_state"):
@@ -147,8 +147,8 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     sys.stderr.flush()
 
     for mod_name in (
-        "dokkan_eza_link_farmer.automation.vision",
-        "dokkan_eza_link_farmer.automation.vision.engine",
+        "dokkan_scouter.automation.vision",
+        "dokkan_scouter.automation.vision.engine",
     ):
         vision_mod = sys.modules.get(mod_name)
         if vision_mod is not None:

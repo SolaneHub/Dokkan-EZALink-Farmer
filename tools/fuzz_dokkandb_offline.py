@@ -25,8 +25,8 @@ from unittest.mock import patch
 
 import requests
 
-from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
+from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 
 @dataclass
@@ -244,7 +244,7 @@ def run_fuzz_cycle(
                 res = client.get_stage_boss_info(501, 1, force_refresh=True)
                 assert res is None or isinstance(res, dict)
             elif endpoint_to_test == "enrich_card":
-                from dokkan_eza_link_farmer.ai.catalogs.syncer import enrich_card_data
+                from dokkan_scouter.ai.catalogs.syncer import enrich_card_data
 
                 dummy_card: dict[str, Any] = {"id": 1001, "name": "Test"}
                 res = enrich_card_data(client, dummy_card)

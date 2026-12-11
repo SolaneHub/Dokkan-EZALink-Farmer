@@ -1,4 +1,4 @@
-"""CI tests validating architectural invariants across src/dokkan_eza_link_farmer."""
+"""CI tests validating architectural invariants across src/dokkan_scouter."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import yaml
 
 pytestmark = pytest.mark.ci
 
-SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "dokkan_eza_link_farmer"
+SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "dokkan_scouter"
 
 
 def _extract_imported_modules(py_file: Path) -> set[str]:
@@ -39,29 +39,28 @@ def _extract_imported_modules(py_file: Path) -> set[str]:
 
 
 def test_all_src_files_ast_parseable() -> None:
-    """Verify that every Python file in src/dokkan_eza_link_farmer can be parsed via ast.parse."""
+    """Verify that every Python file in src/dokkan_scouter can be parsed via ast.parse."""
     py_files = list(SRC_DIR.rglob("*.py"))
-    assert py_files, "No python files found in src/dokkan_eza_link_farmer"
+    assert py_files, "No python files found in src/dokkan_scouter"
     for py_file in py_files:
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         assert isinstance(tree, ast.Module)
 
 
 def test_pure_ai_layer_isolation() -> None:
-    """Verify ai/ (except ai/endgame/) never imports automation/ or integrations.adb_client."""
+    """Verify ai/ never imports automation/, integrations.adb_client, or cv2."""
     ai_dir = SRC_DIR / "ai"
-    endgame_dir = ai_dir / "endgame"
     for py_file in ai_dir.rglob("*.py"):
-        if endgame_dir in py_file.parents:
-            continue
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
             for mod in imported
-            if mod.startswith(
+            if mod == "cv2"
+            or mod.startswith(
                 (
-                    "dokkan_eza_link_farmer.automation",
-                    "dokkan_eza_link_farmer.integrations.adb_client",
+                    "cv2.",
+                    "dokkan_scouter.automation",
+                    "dokkan_scouter.integrations.adb_client",
                 )
             )
             or "adb_client" in mod
@@ -82,15 +81,15 @@ def test_integrations_layer_isolation() -> None:
         for mod in imported:
             if mod.startswith(
                 (
-                    "dokkan_eza_link_farmer.ui",
-                    "dokkan_eza_link_farmer.automation",
-                    "dokkan_eza_link_farmer.ai",
-                    "dokkan_eza_link_farmer.core.updater",
+                    "dokkan_scouter.ui",
+                    "dokkan_scouter.automation",
+                    "dokkan_scouter.ai",
+                    "dokkan_scouter.core.updater",
                 )
             ):
                 forbidden.append(mod)
-            elif mod.startswith("dokkan_eza_link_farmer.core"):
-                allowed_core = ("dokkan_eza_link_farmer.core.system_tools",)
+            elif mod.startswith("dokkan_scouter.core"):
+                allowed_core = ("dokkan_scouter.core.system_tools",)
                 if not mod.startswith(allowed_core):
                     forbidden.append(mod)
         assert not forbidden, f"{py_file.name} violates integrations/ boundary: {forbidden}"
@@ -106,7 +105,7 @@ def test_core_layer_does_not_import_ui() -> None:
     core_dir = SRC_DIR / "core"
     for py_file in core_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
-        forbidden = [mod for mod in imported if mod.startswith("dokkan_eza_link_farmer.ui")]
+        forbidden = [mod for mod in imported if mod.startswith("dokkan_scouter.ui")]
         assert not forbidden, f"{py_file.name} imports UI modules: {forbidden}"
 
 
@@ -156,9 +155,9 @@ def test_ui_layer_does_not_import_low_level_internals() -> None:
             if mod == "cv2"
             or mod.startswith(
                 (
-                    "dokkan_eza_link_farmer.integrations.adb_client",
-                    "dokkan_eza_link_farmer.automation.vision",
-                    "dokkan_eza_link_farmer.automation.vision.game_state",
+                    "dokkan_scouter.integrations.adb_client",
+                    "dokkan_scouter.automation.vision",
+                    "dokkan_scouter.automation.vision.game_state",
                 )
             )
         ]
@@ -166,15 +165,15 @@ def test_ui_layer_does_not_import_low_level_internals() -> None:
 
 
 def test_ui_layer_does_not_import_integrations() -> None:
-    """Verify ui/ never imports any dokkan_eza_link_farmer.integrations.* module."""
+    """Verify ui/ never imports any dokkan_scouter.integrations.* module."""
     ui_dir = SRC_DIR / "ui"
     for py_file in ui_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
             for mod in imported
-            if mod == "dokkan_eza_link_farmer.integrations"
-            or mod.startswith("dokkan_eza_link_farmer.integrations.")
+            if mod == "dokkan_scouter.integrations"
+            or mod.startswith("dokkan_scouter.integrations.")
         ]
         assert not forbidden, f"{py_file.name} imports integrations modules: {forbidden}"
 
@@ -187,7 +186,7 @@ def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
     assert not ai_formatters, (
         f"formatters.py must not exist in ai/; presentation formatting belongs in ui/: {ai_formatters}"
     )
-    forbidden_prefixes = ("dokkan_eza_link_farmer.ai.parsers",)
+    forbidden_prefixes = ("dokkan_scouter.ai.parsers",)
     ui_dir = SRC_DIR / "ui"
     for py_file in ui_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
@@ -201,15 +200,14 @@ def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
 
 
 def test_pure_ai_does_not_import_i18n() -> None:
-    """Verify ai/ never imports dokkan_eza_link_farmer.core.i18n."""
+    """Verify ai/ never imports dokkan_scouter.core.i18n."""
     ai_dir = SRC_DIR / "ai"
     for py_file in ai_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
             for mod in imported
-            if mod == "dokkan_eza_link_farmer.core.i18n"
-            or mod.startswith("dokkan_eza_link_farmer.core.i18n.")
+            if mod == "dokkan_scouter.core.i18n" or mod.startswith("dokkan_scouter.core.i18n.")
         ]
         rel = py_file.relative_to(SRC_DIR)
         assert not forbidden, f"{rel} imports forbidden i18n module: {forbidden}"
@@ -218,18 +216,26 @@ def test_pure_ai_does_not_import_i18n() -> None:
 def test_automation_layer_isolation() -> None:
     """Verify automation/ only imports whitelisted ai/ modules."""
     allowed_ai = (
-        "dokkan_eza_link_farmer.ai.models.card_models",
-        "dokkan_eza_link_farmer.ai.models.art_variants",
-        "dokkan_eza_link_farmer.ai.parsers.dokkandb_parser",
-        "dokkan_eza_link_farmer.ai.catalogs.syncer",
+        "dokkan_scouter.ai.models.card_models",
+        "dokkan_scouter.ai.models.art_variants",
+        "dokkan_scouter.ai.parsers.dokkandb_parser",
+        "dokkan_scouter.ai.catalogs.syncer",
+    )
+    allowed_endgame_ai = (
+        "dokkan_scouter.ai.solver",
+        "dokkan_scouter.ai.models",
+        "dokkan_scouter.ai.catalogs",
+        "dokkan_scouter.ai.endgame",
     )
     automation_dir = SRC_DIR / "automation"
+    endgame_dir = automation_dir / "endgame"
     for py_file in automation_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
+        whitelist = allowed_endgame_ai if endgame_dir in py_file.parents else allowed_ai
         forbidden = [
             mod
             for mod in imported
-            if mod.startswith("dokkan_eza_link_farmer.ai") and not mod.startswith(allowed_ai)
+            if mod.startswith("dokkan_scouter.ai") and not mod.startswith(whitelist)
         ]
         rel = py_file.relative_to(SRC_DIR)
         assert not forbidden, f"{rel} imports non-whitelisted ai/ modules: {forbidden}"
@@ -267,7 +273,6 @@ def test_settings_yaml_contract() -> None:
     settings_path = SRC_DIR / "assets" / "config" / "settings.yaml"
     data = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
     assert isinstance(data, dict), "settings.yaml must be a mapping"
-    assert "schema_version" in data, "settings.yaml must contain schema_version"
     expected_sections = {
         "bot",
         "device",
@@ -289,9 +294,9 @@ _MAX_FUNCTION_LOC = 350
 
 
 def test_no_unbounded_god_modules() -> None:
-    """Enforce a hard 1000-LOC cap on all src/dokkan_eza_link_farmer modules."""
+    """Enforce a hard 1000-LOC cap on all src/dokkan_scouter modules."""
     py_files = sorted(SRC_DIR.rglob("*.py"))
-    assert py_files, "No python files found in src/dokkan_eza_link_farmer"
+    assert py_files, "No python files found in src/dokkan_scouter"
 
     violations: list[str] = []
     for py_file in py_files:
@@ -304,9 +309,9 @@ def test_no_unbounded_god_modules() -> None:
 
 
 def test_no_unbounded_god_functions() -> None:
-    """Enforce a hard 350-LOC cap on every function in src/dokkan_eza_link_farmer."""
+    """Enforce a hard 350-LOC cap on every function in src/dokkan_scouter."""
     py_files = sorted(SRC_DIR.rglob("*.py"))
-    assert py_files, "No python files found in src/dokkan_eza_link_farmer"
+    assert py_files, "No python files found in src/dokkan_scouter"
 
     violations: list[str] = []
     for py_file in py_files:

@@ -13,8 +13,8 @@ import sys
 
 import pytest
 
-import dokkan_eza_link_farmer.ai as ai_pkg
-from dokkan_eza_link_farmer.ai.models import boss_models, card_models, team_models
+import dokkan_scouter.ai as ai_pkg
+from dokkan_scouter.ai.models import boss_models, card_models, team_models
 
 
 class TestModularExtraction:
@@ -37,8 +37,8 @@ class TestModularExtraction:
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module not in {
-                    "dokkan_eza_link_farmer.ai.models",
-                    "dokkan_eza_link_farmer.ai.models.team_models",
+                    "dokkan_scouter.ai.models",
+                    "dokkan_scouter.ai.models.team_models",
                 }
 
     def test_domain_models_strict_layering_and_precomputed_profile(self) -> None:
@@ -48,11 +48,11 @@ class TestModularExtraction:
 
         forbidden = (
             "ui",
-            "dokkan_eza_link_farmer.ui",
-            "dokkan_eza_link_farmer.ai.solver.engine",
-            "dokkan_eza_link_farmer.ai.solver.scoring",
-            "dokkan_eza_link_farmer.ai.parsers.passive_parser",
-            "dokkan_eza_link_farmer.ai.combat.card_heuristics",
+            "dokkan_scouter.ui",
+            "dokkan_scouter.ai.solver.engine",
+            "dokkan_scouter.ai.solver.scoring",
+            "dokkan_scouter.ai.parsers.passive_parser",
+            "dokkan_scouter.ai.combat.card_heuristics",
         )
         for mod in (card_models, boss_models):
             tree = ast.parse(inspect.getsource(mod))
@@ -93,18 +93,18 @@ class TestModularExtraction:
         "import_sequence",
         [
             [
-                "dokkan_eza_link_farmer.ai.models.boss_models",
-                "dokkan_eza_link_farmer.ai.models.card_models",
+                "dokkan_scouter.ai.models.boss_models",
+                "dokkan_scouter.ai.models.card_models",
             ],
             [
-                "dokkan_eza_link_farmer.ai.models.card_models",
-                "dokkan_eza_link_farmer.ai.models.boss_models",
+                "dokkan_scouter.ai.models.card_models",
+                "dokkan_scouter.ai.models.boss_models",
             ],
             [
-                "dokkan_eza_link_farmer.ai",
-                "dokkan_eza_link_farmer.ai.models.card_models",
+                "dokkan_scouter.ai",
+                "dokkan_scouter.ai.models.card_models",
             ],
-            ["dokkan_eza_link_farmer.ai.models.boss_models", "dokkan_eza_link_farmer.ai"],
+            ["dokkan_scouter.ai.models.boss_models", "dokkan_scouter.ai"],
         ],
     )
     def test_no_circular_imports_in_isolated_process(self, import_sequence: list[str]) -> None:
@@ -469,11 +469,11 @@ class TestSchemaSerializationImmutability:
     def test_wildcard_imports_parity(self) -> None:
         """Verifies wildcard import behavior strictly matches __all__ without leakage."""
         loc_boss: dict[str, object] = {}
-        exec("from dokkan_eza_link_farmer.ai.models.boss_models import *", {}, loc_boss)
+        exec("from dokkan_scouter.ai.models.boss_models import *", {}, loc_boss)
         assert set(loc_boss.keys()) == set(boss_models.__all__)
 
         loc_card: dict[str, object] = {}
-        exec("from dokkan_eza_link_farmer.ai.models.card_models import *", {}, loc_card)
+        exec("from dokkan_scouter.ai.models.card_models import *", {}, loc_card)
         assert set(loc_card.keys()) == set(card_models.__all__)
 
     def test_pickle_compatibility(self) -> None:
@@ -487,7 +487,7 @@ class TestSchemaSerializationImmutability:
         assert loaded_card.name == "Pickle Goku"
 
     def test_pyinstaller_hidden_imports(self) -> None:
-        """Verifies build_exe.py uses --collect-submodules dokkan_eza_link_farmer."""
+        """Verifies build_exe.py uses --collect-submodules dokkan_scouter."""
         import ast
         from pathlib import Path
 
@@ -509,15 +509,15 @@ class TestSchemaSerializationImmutability:
                         if isinstance(next_elt, ast.Constant):
                             collect_submodules.append(str(next_elt.value))
 
-        assert "dokkan_eza_link_farmer" in collect_submodules
+        assert "dokkan_scouter" in collect_submodules
 
-        from dokkan_eza_link_farmer.ai.catalogs import boss_catalog
+        from dokkan_scouter.ai.catalogs import boss_catalog
 
         assert not hasattr(boss_catalog, "DEFAULT_BOSS_CATALOG_PATH")
         static_catalog_path = (
             Path(__file__).resolve().parents[2]
             / "src"
-            / "dokkan_eza_link_farmer"
+            / "dokkan_scouter"
             / "assets"
             / "config"
             / "boss_stages.json"
@@ -783,7 +783,7 @@ class TestSchemaSerializationImmutability:
 
     def test_synergy_rotation_pair_from_dict_direct(self) -> None:
         """Verifies RotationPair.from_dict hydrates card instances cleanly using card_models."""
-        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
+        from dokkan_scouter.ai.models.team_models import RotationPair
 
         pair_data = {
             "slot1": {"id": 101, "name": "Partner A"},

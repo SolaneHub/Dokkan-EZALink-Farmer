@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 from rich.console import Console
 
-from dokkan_eza_link_farmer.ai.catalogs.ownership_store import OwnershipStore
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ui.wizards import ai_build_team_for_stage
+from dokkan_scouter.ai.catalogs.ownership_store import OwnershipStore
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ui.wizards import ai_build_team_for_stage
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -40,7 +40,6 @@ def test_ownership_store_atomic_persistence_and_mutual_exclusion(tmp_path: Path)
     import json
 
     raw_saved = json.loads(store_path.read_text(encoding="utf-8"))
-    assert raw_saved["schema_version"] == 3
     assert "version" not in raw_saved
 
     reloaded = OwnershipStore(store_path)
@@ -102,11 +101,11 @@ def test_lazy_box_iterative_exclusion_without_user_box(tmp_path: Path) -> None:
 
     with (
         patch(
-            "dokkan_eza_link_farmer.ai.catalogs.ownership_store.AppPaths.get_base_dir",
+            "dokkan_scouter.ai.catalogs.ownership_store.AppPaths.get_base_dir",
             return_value=str(tmp_path),
         ),
         patch(
-            "dokkan_eza_link_farmer.core.system_tools.AppPaths.get_user_box_path",
+            "dokkan_scouter.core.system_tools.AppPaths.get_user_box_path",
             return_value=str(tmp_path / "missing_user_box.json"),
         ),
         patch("questionary.checkbox") as mock_checkbox,
@@ -150,7 +149,7 @@ def test_lazy_box_iterative_exclusion_without_user_box(tmp_path: Path) -> None:
 
 
 def test_get_playable_catalog_real_compact_schema(tmp_path: Path) -> None:
-    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+    from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
     sample_catalog = [
         {
@@ -185,8 +184,8 @@ def test_get_playable_catalog_real_compact_schema(tmp_path: Path) -> None:
 
 
 def test_load_catalog_pool_prefilters_and_hydrates_only_matching_stubs(tmp_path: Path) -> None:
-    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
-    from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+    from dokkan_scouter.ai.solver.team_builder import TeamBuilder
+    from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
     stubs = [
         {

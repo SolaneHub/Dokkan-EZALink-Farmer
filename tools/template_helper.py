@@ -14,8 +14,8 @@ import cv2
 # Add parent dir to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from dokkan_eza_link_farmer.automation.vision import Vision
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_scouter.automation.vision import Vision
+from dokkan_scouter.integrations.adb_client import ADBClient
 
 
 def main() -> None:
@@ -57,7 +57,7 @@ def main() -> None:
 
     if args.list:
         cats = vision.list_templates_by_category()
-        print("=== Dokkan-EZALink-Farmer UI Templates ===")
+        print("=== Dokkan-Scouter UI Templates ===")
         for cat, files in sorted(cats.items()):
             print(f"[{cat}] ({len(files)} templates):")
             for f in files:

@@ -32,8 +32,8 @@ def _load_release_artifacts() -> ModuleType:
 def test_generate_checksums(tmp_path: Path) -> None:
     """generate_checksums hashes existing files and writes SHA256SUMS.txt format."""
     mod = _load_release_artifacts()
-    file_a = tmp_path / "dokkan-eza-link-windows.zip"
-    file_b = tmp_path / "dokkan-eza-link-macos.zip"
+    file_a = tmp_path / "dokkan-scouter-windows.zip"
+    file_b = tmp_path / "dokkan-scouter-macos.zip"
     missing = tmp_path / "missing.bin"
     file_a.write_bytes(b"binary-a")
     file_b.write_bytes(b"zip-b")
@@ -41,8 +41,8 @@ def test_generate_checksums(tmp_path: Path) -> None:
 
     lines = mod.generate_checksums([file_a, missing, file_b], out_file)
 
-    expected_a = f"{hashlib.sha256(b'binary-a').hexdigest()}  dokkan-eza-link-windows.zip"
-    expected_b = f"{hashlib.sha256(b'zip-b').hexdigest()}  dokkan-eza-link-macos.zip"
+    expected_a = f"{hashlib.sha256(b'binary-a').hexdigest()}  dokkan-scouter-windows.zip"
+    expected_b = f"{hashlib.sha256(b'zip-b').hexdigest()}  dokkan-scouter-macos.zip"
     assert lines == [expected_a, expected_b]
     assert out_file.read_text(encoding="utf-8") == f"{expected_a}\n{expected_b}\n"
 

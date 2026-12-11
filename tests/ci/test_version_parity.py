@@ -19,7 +19,7 @@ def test_version_parity_across_project_files() -> None:
         pyproject_data = tomllib.load(f)
     pyproject_version = str(pyproject_data["project"]["version"])
 
-    version_py = (PROJECT_ROOT / "src" / "dokkan_eza_link_farmer" / "_version.py").read_text(
+    version_py = (PROJECT_ROOT / "src" / "dokkan_scouter" / "_version.py").read_text(
         encoding="utf-8"
     )
     ver_match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', version_py, re.MULTILINE)
@@ -40,5 +40,5 @@ def test_version_parity_across_project_files() -> None:
     release_artifacts = (PROJECT_ROOT / ".github" / "scripts" / "release_artifacts.py").read_text(
         encoding="utf-8"
     )
-    assert "src/dokkan_eza_link_farmer/_version.py" in release_artifacts
-    assert "src/dokkan_eza_link_farmer/__init__.py" not in release_artifacts
+    assert "src/dokkan_scouter/_version.py" in release_artifacts
+    assert "src/dokkan_scouter/__init__.py" not in release_artifacts

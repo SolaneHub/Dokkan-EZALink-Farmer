@@ -13,13 +13,13 @@ import numpy as np
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 
-from dokkan_eza_link_farmer.automation.vision import Vision, VisionProtocol
-from dokkan_eza_link_farmer.automation.vision.game_state import GameState
+from dokkan_scouter.automation.vision import Vision, VisionProtocol
+from dokkan_scouter.automation.vision.game_state import GameState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
+    from dokkan_scouter.automation.tasks.base_task import BaseTask
 
 
 class FastSyntheticFrame(np.ndarray):

@@ -14,15 +14,15 @@ from typing import Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
+from dokkan_scouter.ai.combat.card_heuristics import (
     get_defense_profile,
     resolve_phase_timed_defenses,
 )
-from dokkan_eza_link_farmer.ai.combat.stats_engine import compute_defense_profile
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.ai.solver.gimmicks import build_stage_context
-from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+from dokkan_scouter.ai.combat.stats_engine import compute_defense_profile
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_scouter.ai.solver.gimmicks import build_stage_context
+from dokkan_scouter.ai.solver.scoring import evaluate_card
 
 _FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "mechanics_golden_corpus.json"
 _AUDIT_PATH = Path(__file__).resolve().parents[2] / "tools" / "audit_dokkandb_mechanics.py"

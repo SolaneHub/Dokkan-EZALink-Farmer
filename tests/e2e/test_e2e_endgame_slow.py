@@ -26,14 +26,14 @@ from tests.harness.fake_vision_frames import (
 )
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.ai.endgame.runner import (
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_scouter.automation.endgame import (
     EndgameResult,
     EndgameRunner,
     EndgameRunnerState,
 )
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard, LeaderSkillSpec
-from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
+from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -219,7 +219,6 @@ def _build_enriched_test_box(path: Path) -> Path:
         main_category_ids=[1, 18],
     )
     payload = {
-        "schema_version": 3,
         "cards": [c.to_dict() for c in cards],
     }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

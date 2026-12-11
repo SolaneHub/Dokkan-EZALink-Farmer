@@ -25,10 +25,10 @@ from tests.harness.fake_vision_frames import (
     create_synthetic_team_edit_frame,
 )
 
-from dokkan_eza_link_farmer.automation.tasks.eza_farm import EZAFarmTask
-from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
-from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
-from dokkan_eza_link_farmer.automation.vision import Vision
+from dokkan_scouter.automation.tasks.eza_farm import EZAFarmTask
+from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
+from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
+from dokkan_scouter.automation.vision import Vision
 
 pytestmark = pytest.mark.slow
 

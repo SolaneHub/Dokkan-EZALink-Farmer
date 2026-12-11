@@ -26,15 +26,15 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.automation.scanner.card_registry import register_card
-from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
+from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
+from dokkan_scouter.automation.scanner.card_registry import register_card
+from dokkan_scouter.automation.scanner.catalog_matcher import (
     CatalogMatcher,
     normalize_title,
 )
-from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import detect_rainbow_star
-from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
-from dokkan_eza_link_farmer.automation.vision.game_state import GameState
+from dokkan_scouter.automation.scanner.detail_evaluator import detect_rainbow_star
+from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
+from dokkan_scouter.automation.vision.game_state import GameState
 
 
 def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
@@ -313,7 +313,6 @@ class TestDokkanSyncerInMemory:
         box_file.write_text(
             json.dumps(
                 {
-                    "schema_version": 3,
                     "cards": [{"id": 1001, "is_rainbow": True, "is_eza": True}],
                 }
             ),
@@ -369,7 +368,7 @@ class TestDokkanSyncerInMemory:
 
     def test_syncer_429_retry_and_backoff(self, tmp_path: Path) -> None:
         """Validates that HTTP 429 rate-limiting triggers exponential backoff and retries."""
-        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+        from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
         syncer = DokkanSyncer(
             cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
@@ -388,7 +387,7 @@ class TestDokkanSyncerInMemory:
 
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
+                "dokkan_scouter.integrations.dokkandb.client.requests.get",
                 side_effect=mock_get,
             ),
             VirtualClock(),
@@ -400,7 +399,7 @@ class TestDokkanSyncerInMemory:
 
     def test_syncer_429_exhausted_falls_back_to_cache(self, tmp_path: Path) -> None:
         """Validates that if retries are exhausted on 429, it gracefully falls back to existing cache."""
-        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+        from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
         syncer = DokkanSyncer(
             cache_dir=str(tmp_path), client=DokkanDBClient(cache_dir=str(tmp_path))
@@ -414,7 +413,7 @@ class TestDokkanSyncerInMemory:
 
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
+                "dokkan_scouter.integrations.dokkandb.client.requests.get",
                 side_effect=mock_get_429,
             ),
             VirtualClock(),
@@ -430,7 +429,7 @@ class TestDokkanSyncerInMemory:
         """Validates corrupted JSON caches log diagnostics and fall back cleanly."""
         import requests
 
-        from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+        from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
         catalog_cache = tmp_path / "dokkandb_cards_catalog_glb.json"
         catalog_cache.write_text("{corrupted", encoding="utf-8")
@@ -443,7 +442,7 @@ class TestDokkanSyncerInMemory:
         client = DokkanDBClient(cache_dir=str(tmp_path))
         with (
             patch(
-                "dokkan_eza_link_farmer.integrations.dokkandb.client.requests.get",
+                "dokkan_scouter.integrations.dokkandb.client.requests.get",
                 side_effect=_offline_get,
             ),
             caplog.at_level("WARNING"),
@@ -461,7 +460,7 @@ class TestBoxFilterVerification:
     """Validates Character Box filter enforcement and safe modal interaction."""
 
     def test_filters_already_active_skips_click(self, tmp_path: Path) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
+        from dokkan_scouter.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
@@ -489,7 +488,7 @@ class TestBoxFilterVerification:
         assert adb.tap_history == []
 
     def test_filter_popup_fails_to_open_aborts_without_misclick(self, tmp_path: Path) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
+        from dokkan_scouter.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
@@ -515,7 +514,7 @@ class TestBoxFilterVerification:
         assert all((t["x"], t["y"]) == (850, 1825) for t in adb.tap_history)
 
     def test_filter_popup_opens_and_enforces_ur_lr(self, tmp_path: Path) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.filter_manager import (
+        from dokkan_scouter.automation.scanner.filter_manager import (
             verify_and_enforce_filters,
         )
 
@@ -579,7 +578,6 @@ class TestFreshScanFlag:
     def test_box_scanner_fresh_scan_discards_existing_box(self) -> None:
         with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=False) as tf:
             payload = {
-                "schema_version": 3,
                 "total_cards": 2,
                 "unique_cards": 2,
                 "cards": [
@@ -623,7 +621,7 @@ class TestFreshScanFlag:
 
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ui.wizards import handle_box_scan_interactive
+        from dokkan_scouter.ui.wizards import handle_box_scan_interactive
 
         for flag in ("--fresh", "--clean", "--reset", "-f", "--from-scratch"):
             recorded: list[dict[str, Any]] = []
@@ -649,7 +647,7 @@ class TestDynamicResolutionScaling:
     """Validates dynamic coordinates scaling across 16:9 (1080x1920) and 20:9 (1080x2400)."""
 
     def test_dynamic_crop_and_coordinate_helpers(self) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
+        from dokkan_scouter.automation.scanner.detail_evaluator import (
             get_badge_crop_y,
             get_detail_arrow_l_coords,
             get_detail_arrow_r_coords,
@@ -658,7 +656,7 @@ class TestDynamicResolutionScaling:
             get_potential_page3_crop_y,
             get_sa_crop_y,
         )
-        from dokkan_eza_link_farmer.automation.scanner.swipe_controller import get_counter_crop_y
+        from dokkan_scouter.automation.scanner.swipe_controller import get_counter_crop_y
 
         # Standard 16:9 (1080x1920)
         aspect_16_9 = 1920 / 1080.0  # 1.7778

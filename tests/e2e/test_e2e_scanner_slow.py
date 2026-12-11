@@ -18,11 +18,11 @@ from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 
-from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
-from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import get_detail_dots_y_ratio
-from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
-from dokkan_eza_link_farmer.automation.vision import Vision
-from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
+from dokkan_scouter.automation.scanner.detail_evaluator import get_detail_dots_y_ratio
+from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
+from dokkan_scouter.automation.vision import Vision
+from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 pytestmark = pytest.mark.slow
 

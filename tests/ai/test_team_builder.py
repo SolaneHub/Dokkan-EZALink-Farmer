@@ -20,17 +20,17 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.combat.rotations import select_best_friend_leader
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import CandidateEvaluation
-from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+from dokkan_scouter.ai.solver.engine import CandidateEvaluation
+from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -312,7 +312,6 @@ class TestTeamBuilderUserBoxAndTableFormatting:
     def test_load_user_box_parses_serialized_cards(self, tmp_path: Path) -> None:
         box_file = tmp_path / "test_user_box.json"
         card_data = {
-            "schema_version": 3,
             "cards": [
                 {
                     "id": 1030431,
@@ -342,7 +341,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert card.leader_spec.extra_boost_pct == 50
 
     def test_format_team_summary_table_removes_embedded_newlines(self) -> None:
-        from dokkan_eza_link_farmer.ui.report_formatters import format_team_summary_table
+        from dokkan_scouter.ui.report_formatters import format_team_summary_table
 
         card_with_newline = DokkanCard(
             id=1022381,
@@ -376,7 +375,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
         assert "&\n" not in table
 
     def test_resolve_category_name_fallback_to_global_catalog(self) -> None:
-        from dokkan_eza_link_farmer.ui.report_formatters import _resolve_category_name
+        from dokkan_scouter.ui.report_formatters import _resolve_category_name
 
         # Card has category ID 95 but empty categories list
         card = DokkanCard(id=9999, name="Blank Cats", category_ids=[95], categories=[])
@@ -389,7 +388,7 @@ class TestTeamBuilderUserBoxAndTableFormatting:
     def test_dokkan_card_type_colors_and_rich_formatting(self) -> None:
         from rich.text import Text
 
-        from dokkan_eza_link_farmer.ui.formatters import (
+        from dokkan_scouter.ui.formatters import (
             dokkan_colored_name,
             element_color,
             render_team_summary_table_rich,
@@ -552,7 +551,7 @@ class TestFriendLeaderAndRotationConsistency:
         assert rec.friend_leader.id == 4001
 
         # Tactical guide rendered via ui.report_formatters must include [Friend Leader] and [Leader] badges
-        from dokkan_eza_link_farmer.ui.report_formatters import (
+        from dokkan_scouter.ui.report_formatters import (
             generate_deterministic_tactical_guide,
         )
 
@@ -624,7 +623,7 @@ class TestMultiEnemyAdvisorAndBriefing:
 
     @pytest.fixture
     def multi_enemy_boss_stage(self) -> BossStage:
-        from dokkan_eza_link_farmer.ai.models.boss_models import BossEnemy
+        from dokkan_scouter.ai.models.boss_models import BossEnemy
 
         minions = [
             BossEnemy(
@@ -715,7 +714,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         self,
         multi_enemy_boss_stage: BossStage,
     ) -> None:
-        from dokkan_eza_link_farmer.ui.report_formatters import format_stage_tactical_briefing
+        from dokkan_scouter.ui.report_formatters import format_stage_tactical_briefing
 
         # Italian briefing
         briefing_it = format_stage_tactical_briefing(multi_enemy_boss_stage, language="it")
@@ -740,7 +739,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         from rich.table import Table
         from rich.text import Text
 
-        from dokkan_eza_link_farmer.ui.briefing import render_stage_intel_rich
+        from dokkan_scouter.ui.briefing import render_stage_intel_rich
 
         panel = render_stage_intel_rich(multi_enemy_boss_stage)
         assert panel is not None

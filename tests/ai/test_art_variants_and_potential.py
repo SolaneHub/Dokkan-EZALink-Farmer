@@ -4,16 +4,16 @@ from typing import Any
 
 import numpy as np
 
-from dokkan_eza_link_farmer.ai.models.art_variants import (
+from dokkan_scouter.ai.models.art_variants import (
     are_same_card_identity,
     discover_art_variants_from_catalog,
     get_canonical_card_id,
     is_art_variant,
 )
-from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
+from dokkan_scouter.ai.models.boss_models import BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.automation.scanner.detail_evaluator import (
     DetailEvaluator,
     detect_current_card_detail_page,
     ensure_detail_page_3,
@@ -180,7 +180,7 @@ def test_solver_excludes_variant_and_base_on_same_team() -> None:
     )
 
     # 1. Leader (gives 200% to 'Fused Fighters' - category ID 1)
-    from dokkan_eza_link_farmer.ai.models.card_models import LeaderSkillSpec
+    from dokkan_scouter.ai.models.card_models import LeaderSkillSpec
 
     lead_spec = LeaderSkillSpec(main_category_ids=[1], base_boost_pct=200.0)
     leader = DokkanCard(
@@ -379,7 +379,7 @@ def test_extract_potential_and_rainbow_screen_3() -> None:
 
 
 def test_canonical_potential_percentages_and_snapping() -> None:
-    from dokkan_eza_link_farmer.ai.models.card_models import (
+    from dokkan_scouter.ai.models.card_models import (
         CANONICAL_POTENTIAL_PERCENTAGES,
         snap_potential_percentage,
     )
@@ -437,7 +437,7 @@ def test_card_model_potential_quantization_and_heuristics() -> None:
     assert restored.is_rainbow is False
 
     # Heuristic scoring rewards higher potential%
-    from dokkan_eza_link_farmer.ai.combat.card_heuristics import evaluate_kit_power
+    from dokkan_scouter.ai.combat.card_heuristics import evaluate_kit_power
 
     score_55, b_55 = evaluate_kit_power(c3)
     score_69, b_69 = evaluate_kit_power(c1)
@@ -454,7 +454,7 @@ def test_card_model_potential_quantization_and_heuristics() -> None:
 
 
 def test_is_right_arrow_visible_detection() -> None:
-    from dokkan_eza_link_farmer.automation.scanner.swipe_controller import (
+    from dokkan_scouter.automation.scanner.swipe_controller import (
         is_right_arrow_visible,
     )
 
@@ -472,7 +472,7 @@ def test_is_right_arrow_visible_detection() -> None:
 
 
 def test_advance_to_next_card_polling_and_single_tap() -> None:
-    from dokkan_eza_link_farmer.automation.scanner.swipe_controller import (
+    from dokkan_scouter.automation.scanner.swipe_controller import (
         advance_to_next_card,
     )
 
@@ -545,7 +545,7 @@ def test_base_and_art_variant_sequential_matching_not_marked_as_dupe() -> None:
 
     are both correctly identified as their distinct card IDs and never falsely collapsed as a dupe.
     """
-    from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import (
+    from dokkan_scouter.automation.scanner.catalog_matcher import (
         CatalogMatcher,
     )
 
@@ -607,7 +607,7 @@ def test_base_and_art_variant_sequential_matching_not_marked_as_dupe() -> None:
 
 
 def test_exact_card_not_preempted_by_unrelated_partial_match() -> None:
-    from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
+    from dokkan_scouter.automation.scanner.catalog_matcher import CatalogMatcher
 
     catalog = [
         {
@@ -645,7 +645,7 @@ def test_exact_card_not_preempted_by_unrelated_partial_match() -> None:
 
 
 def test_candidate_tie_resolution_orders_by_release_date_descending() -> None:
-    from dokkan_eza_link_farmer.automation.scanner.catalog_matcher import CatalogMatcher
+    from dokkan_scouter.automation.scanner.catalog_matcher import CatalogMatcher
 
     # Two distinct cards with same title and name released at different dates
     catalog = [

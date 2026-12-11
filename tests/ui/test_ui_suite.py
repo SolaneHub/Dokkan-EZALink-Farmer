@@ -13,13 +13,13 @@ from rich.prompt import Prompt
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
-from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionParser
-from dokkan_eza_link_farmer.automation.vision.game_state import GameState
-from dokkan_eza_link_farmer.ui import briefing, panels, team_presentation, wizards
-from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_scouter.ai.solver.mission_solver import MissionParser
+from dokkan_scouter.automation.vision.game_state import GameState
+from dokkan_scouter.ui import briefing, panels, team_presentation, wizards
+from dokkan_scouter.ui.cli import TerminalCLI
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -83,7 +83,7 @@ def _script_prompts(
 @pytest.fixture
 def isolated_app_dir(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Isolate AppPaths.get_base_dir to a temporary directory for UI tests."""
-    from dokkan_eza_link_farmer.core.system_tools import AppPaths
+    from dokkan_scouter.core.system_tools import AppPaths
 
     monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
     return tmp_path
@@ -242,7 +242,7 @@ class FakeBotEngine:
 
 
 class TestUIPanels:
-    """Verifies presentation panels in dokkan_eza_link_farmer.ui.panels."""
+    """Verifies presentation panels in dokkan_scouter.ui.panels."""
 
     def test_render_banner_and_help(self) -> None:
         console, buf = _create_test_console()
@@ -349,7 +349,7 @@ class TestUIPanels:
 
 
 class TestUIBriefing:
-    """Verifies tactical briefings and visual team presentations in dokkan_eza_link_farmer.ui.briefing."""
+    """Verifies tactical briefings and visual team presentations in dokkan_scouter.ui.briefing."""
 
     def test_render_stage_boss_info(self) -> None:
         boss_info = {
@@ -570,7 +570,7 @@ class TestUIBriefing:
 
 
 class TestUIWizards:
-    """Verifies interactive wizard flows and prompt handling in dokkan_eza_link_farmer.ui.wizards."""
+    """Verifies interactive wizard flows and prompt handling in dokkan_scouter.ui.wizards."""
 
     def test_handle_stage_farm_interactive_direct(self) -> None:
         engine = FakeBotEngine()
@@ -769,7 +769,7 @@ class TestUITerminalCLI:
     """Verifies TerminalCLI command routing and zero-interaction flag handling."""
 
     def test_ui_package_exports(self) -> None:
-        from dokkan_eza_link_farmer import ui
+        from dokkan_scouter import ui
 
         assert hasattr(ui, "TerminalCLI")
         assert hasattr(ui, "briefing")
@@ -779,7 +779,7 @@ class TestUITerminalCLI:
     def test_handle_enrich_box_delegation_and_resilience(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
 
         engine = FakeBotEngine()
         cli = TerminalCLI(engine)
@@ -817,7 +817,7 @@ class TestUITerminalCLI:
         self, isolated_app_dir: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verifies that direct declarative CLI flags bypass interactive wizards entirely."""
-        from dokkan_eza_link_farmer.ai.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
 
         _ = isolated_app_dir
 
@@ -1130,7 +1130,7 @@ class TestUITerminalCLI:
     def test_handle_ai_interactive_resolves_dokkandb_url_pair_and_llm_opt_in(
         self, isolated_app_dir: Any
     ) -> None:
-        from dokkan_eza_link_farmer.ai.models.card_models import (
+        from dokkan_scouter.ai.models.card_models import (
             CardForm,
             LeaderSkillSpec,
             PassiveTags,
@@ -1239,12 +1239,12 @@ class TestUITerminalCLI:
         assert "Prepared for Battle" in out
 
     def test_render_team_summary_table_rich_6_plus_1_columns(self) -> None:
-        from dokkan_eza_link_farmer.ai.models.card_models import (
+        from dokkan_scouter.ai.models.card_models import (
             CardForm,
             LeaderSkillSpec,
             PassiveTags,
         )
-        from dokkan_eza_link_farmer.ui.formatters import render_team_summary_table_rich
+        from dokkan_scouter.ui.formatters import render_team_summary_table_rich
 
         lead = DokkanCard(
             id=101,
@@ -1531,10 +1531,10 @@ def test_extract_six_team_cards_and_mission_category_names_real_models(
 
 def test_briefing_mirrored_domain_leader_always_warns_even_when_friend_is_none() -> None:
     """Mirrored Domain leaders (friend_leader=None or same ID) always print the Domain warning."""
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-    from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
-    from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+    from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_scouter.ai.models.card_models import DokkanCard
+    from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+    from dokkan_scouter.ui.team_presentation import render_team_presentation
 
     domain_lead = DokkanCard(
         id=99051,

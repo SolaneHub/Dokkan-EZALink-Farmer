@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import requests
 
-from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable

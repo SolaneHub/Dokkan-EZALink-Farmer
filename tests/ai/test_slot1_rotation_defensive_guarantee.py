@@ -1,11 +1,11 @@
-from dokkan_eza_link_farmer.ai.combat.rotations import (
+from dokkan_scouter.ai.combat.rotations import (
     evaluate_rotation_pair,
     optimize_rotations_for_team,
 )
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ui.report_formatters import generate_deterministic_tactical_guide
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.ui.report_formatters import generate_deterministic_tactical_guide
 
 
 def test_evaluate_rotation_pair_prioritizes_slot1_viable_unit() -> None:
@@ -229,7 +229,7 @@ def test_turn1_guard_and_higher_dr_outranks_domain_only_guard_revive_in_slot1_wi
         active_skill_effect='Creates the Domain "Lava Field" for 3 turns',
         links=["Shocking Speed", "Fierce Battle", "Legendary Power"],
     )
-    from dokkan_eza_link_farmer.ai.combat.synergy import (
+    from dokkan_scouter.ai.combat.synergy import (
         calculate_slot1_anchor_weight,
         calculate_slot1_def_priority,
     )
@@ -268,10 +268,10 @@ def test_hp_threshold_dodge_and_team_conditional_dr_slot1_anchor_and_inactive_gu
     """HP-gated dodge is not Slot 1 viable; 80% team-DR anchors Slot 1; inactive team Guard is not credited."""
     from rich.console import Console
 
-    from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_slot1_viable
-    from dokkan_eza_link_farmer.ai.combat.synergy import calculate_slot1_anchor_weight
-    from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
-    from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+    from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
+    from dokkan_scouter.ai.combat.synergy import calculate_slot1_anchor_weight
+    from dokkan_scouter.ai.solver.team_builder import TeamBuilder
+    from dokkan_scouter.ui.team_presentation import render_team_presentation
 
     hp_dodge_nuker = DokkanCard(
         id=601,
@@ -285,7 +285,7 @@ def test_hp_threshold_dodge_and_team_conditional_dr_slot1_anchor_and_inactive_gu
         categories=["Mission Execution"],
         category_ids=[97],
     )
-    from dokkan_eza_link_farmer.ai.models.card_models import LeaderSkillSpec
+    from dokkan_scouter.ai.models.card_models import LeaderSkillSpec
 
     team_dr_tank = DokkanCard(
         id=602,

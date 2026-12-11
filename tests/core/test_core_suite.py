@@ -16,8 +16,8 @@ from tests.harness.fake_dokkandb import (
     fake_dokkandb_requests_get,
 )
 
-from dokkan_eza_link_farmer.core.i18n import get_available_languages, get_language, set_language, t
-from dokkan_eza_link_farmer.core.system_tools import (
+from dokkan_scouter.core.i18n import get_available_languages, get_language, set_language, t
+from dokkan_scouter.core.system_tools import (
     AppPaths,
     ToolLocator,
     get_config_path,
@@ -107,7 +107,7 @@ class TestFakeDokkanDBHarness:
         assert "Guards" in card_1001.get("passive_skill_description", "")
 
     def test_search_and_linking_partners(self, fake_dokkandb: FakeDokkanDBClient) -> None:
-        from dokkan_eza_link_farmer.ai.catalogs.syncer import find_best_linking_partners
+        from dokkan_scouter.ai.catalogs.syncer import find_best_linking_partners
 
         goku_cards = fake_dokkandb.search_cards("Goku")
         assert len(goku_cards) > 0
@@ -138,7 +138,7 @@ class TestFakeDokkanDBHarness:
         assert len(resp_cat_lead.json()) > 0
 
     def test_category_leaders_in_memory(self, fake_dokkandb: FakeDokkanDBClient) -> None:
-        from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import build_category_leaders_map
+        from dokkan_scouter.ai.parsers.dokkandb_parser import build_category_leaders_map
 
         leaders = fake_dokkandb.get_category_leaders(1)
         assert len(leaders) > 0
@@ -180,7 +180,6 @@ class TestSystemTools:
         )
         with open(cfg_path, encoding="utf-8") as f:
             raw_cfg = yaml.safe_load(f)
-        assert raw_cfg.get("schema_version") == 3
         assert "ai_teambuilder" not in raw_cfg
         assert "ai" not in raw_cfg
         assert raw_cfg.get("endgame", {}).get("max_attempts") == 5
@@ -201,8 +200,8 @@ class TestAppPaths:
     """Verifies AppPaths single source of truth, fallbacks, and env overrides."""
 
     def test_default_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("DOKKAN_FARMER_HOME", raising=False)
-        expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
+        monkeypatch.delenv("DOKKAN_SCOUTER_HOME", raising=False)
+        expected_base = os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
 
         assert AppPaths.get_base_dir() == expected_base
         assert AppPaths.get_user_box_path() == os.path.join(expected_base, "user_box.json")
@@ -211,11 +210,11 @@ class TestAppPaths:
         assert AppPaths.get_cache_dir() == os.path.join(expected_base, "cache")
         assert AppPaths.get_thumbnails_cache_dir() == os.path.join(expected_base, "cache", "thumbs")
 
-    def test_custom_dokkan_farmer_home_override(
+    def test_custom_dokkan_scouter_home_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         custom_home = tmp_path / "custom_farmer"
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(custom_home))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(custom_home))
 
         expected_base = os.path.abspath(str(custom_home))
         assert AppPaths.get_base_dir() == expected_base
@@ -231,10 +230,10 @@ class TestAppPaths:
         assert AppPaths.get_thumbnails_cache_dir() == expected_thumbs
         assert os.path.isdir(expected_thumbs)
 
-    def test_dokkan_farmer_home_normalization_variants(
+    def test_dokkan_scouter_home_normalization_variants(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        default_base = os.path.join(os.path.expanduser("~"), ".dokkan-farmer")
+        default_base = os.path.join(os.path.expanduser("~"), ".dokkan-scouter")
         target_dir = str(tmp_path / "quoted_dir")
         home_with_slash = str(tmp_path / "trailing_slash") + os.sep
         non_ascii_dir = tmp_path / "farmer_test_é_日本語"
@@ -257,10 +256,10 @@ class TestAppPaths:
             (nested_var, os.path.abspath(str(tmp_path / "sub_farmer"))),
         ]
         for env_val, expected in cases:
-            monkeypatch.setenv("DOKKAN_FARMER_HOME", env_val)
+            monkeypatch.setenv("DOKKAN_SCOUTER_HOME", env_val)
             assert AppPaths.get_base_dir() == expected
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(non_ascii_dir))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(non_ascii_dir))
         assert os.path.isdir(AppPaths.get_cache_dir())
         assert os.path.isdir(AppPaths.get_thumbnails_cache_dir())
         assert AppPaths.get_user_box_path() == str(non_ascii_dir / "user_box.json")
@@ -269,7 +268,7 @@ class TestAppPaths:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         nested_home = tmp_path / "deep" / "nested" / "farmer_home"
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(nested_home))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(nested_home))
 
         assert not nested_home.exists()
         cache_dir = AppPaths.get_cache_dir()
@@ -282,7 +281,7 @@ class TestAppPaths:
     ) -> None:
         readonly_dir = tmp_path / "readonly_home"
         readonly_dir.mkdir()
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(readonly_dir))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(readonly_dir))
         os.chmod(readonly_dir, stat.S_IRUSR | stat.S_IXUSR)
         try:
             cache_dir = AppPaths.get_cache_dir()
@@ -295,11 +294,11 @@ class TestAppPaths:
     def test_canonical_user_box_resolution_with_runtime_home_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import resolve_box_path
+        from dokkan_scouter.automation.scanner.box_storage import resolve_box_path
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         canonical_user_box = tmp_path / "user_box.json"
-        canonical_user_box.write_text('{"schema_version": 3, "cards": []}', encoding="utf-8")
+        canonical_user_box.write_text('{"cards": []}', encoding="utf-8")
 
         resolved = resolve_box_path()
         assert resolved == str(canonical_user_box)
@@ -307,9 +306,9 @@ class TestAppPaths:
     def test_episodic_memory_runtime_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
+        from dokkan_scouter.ai.endgame.memory import EpisodicMemory
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         mem = EpisodicMemory()
         assert str(mem.cache_path) == str(tmp_path / "ai_memory.json")
 
@@ -319,9 +318,9 @@ class TestAppPaths:
         from tests.harness.fake_adb import FakeADBClient
         from tests.harness.scenario_runner import FakeVision
 
-        from dokkan_eza_link_farmer.automation.tasks.box_scanner import BoxScannerTask
+        from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
         def _empty_ocr(_img: Any) -> tuple[None, float]:
             return None, 0.0
@@ -341,10 +340,10 @@ class TestAppPaths:
         from tests.harness.fake_adb import FakeADBClient
         from tests.harness.scenario_runner import FakeVision
 
-        from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
-        from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
+        from dokkan_scouter.automation.endgame import EndgameRunner
+        from dokkan_scouter.automation.vision.game_state import StateDetector
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         fake_vision = FakeVision()
         runner = EndgameRunner(
             adb=FakeADBClient(),
@@ -357,11 +356,11 @@ class TestAppPaths:
     def test_dokkandb_client_candidate_paths_honors_apppaths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
+        from dokkan_scouter.automation.scanner.box_storage import get_user_box_card_ids
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
-        box_file.write_text('{"schema_version": 3, "cards": [{"id": 9999999}]}', encoding="utf-8")
+        box_file.write_text('{"cards": [{"id": 9999999}]}', encoding="utf-8")
 
         ids = get_user_box_card_ids()
         assert 9999999 in ids
@@ -374,14 +373,14 @@ class TestAppPaths:
         from tests.harness.fake_adb import FakeADBClient
         from tests.harness.scenario_runner import FakeVision
 
-        from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner
-        from dokkan_eza_link_farmer.automation.vision.game_state import StateDetector
+        from dokkan_scouter.automation.endgame import EndgameRunner
+        from dokkan_scouter.automation.vision.game_state import StateDetector
 
-        monkeypatch.setenv("DOKKAN_FARMER_HOME", str(tmp_path))
+        monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
         box_file = tmp_path / "user_box.json"
         box_file.write_text(
-            json.dumps({"schema_version": 3, "cards": [{"id": 1001, "name": "LR Goku"}]}),
+            json.dumps({"cards": [{"id": 1001, "name": "LR Goku"}]}),
             encoding="utf-8",
         )
 
@@ -404,10 +403,10 @@ class TestAppPaths:
     ) -> None:
         import numpy as np
 
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+        from dokkan_scouter.core.bot_engine import BotEngine
 
         cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("schema_version: 3\n", encoding="utf-8")
+        cfg_path.write_text("language: en\n", encoding="utf-8")
         engine = BotEngine(config_path=str(cfg_path))
         fake_adb = FakeADBClient(screen_size=(10, 10))
         sample_frame = np.zeros((10, 10, 3), dtype=np.uint8)
@@ -428,7 +427,7 @@ class TestAppPaths:
         import pytest
         import yaml
 
-        from dokkan_eza_link_farmer.core.system_tools import (
+        from dokkan_scouter.core.system_tools import (
             atomic_write_json,
             atomic_write_yaml,
         )
@@ -444,43 +443,38 @@ class TestAppPaths:
         assert list(tmp_path.glob("*.tmp")) == []
 
         yaml_target = tmp_path / "settings.yaml"
-        atomic_write_yaml(yaml_target, {"schema_version": 3, "language": "en"})
+        atomic_write_yaml(yaml_target, {"language": "en"})
         assert yaml.safe_load(yaml_target.read_text(encoding="utf-8")) == {
-            "schema_version": 3,
             "language": "en",
         }
         assert list(tmp_path.glob("*.tmp")) == []
 
-    def test_bot_engine_load_config_deep_merges_defaults_and_converges_schema(
-        self, tmp_path: Path
-    ) -> None:
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+    def test_bot_engine_load_config_deep_merges_defaults(self, tmp_path: Path) -> None:
+        from dokkan_scouter.core.bot_engine import BotEngine
 
-        # Matching schema_version deep-merges user overrides with defaults
+        # Deep-merges user overrides with defaults
         cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("schema_version: 3\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
+        cfg_path.write_text("bot:\n  loop_delay: 1.25\n", encoding="utf-8")
 
         engine = BotEngine(config_path=str(cfg_path))
         loaded = engine.config
 
-        assert loaded["schema_version"] == 3
         assert loaded["bot"]["loop_delay"] == 1.25
         assert "tap_delay" in loaded["bot"]
         assert "device" in loaded
         assert "farming" in loaded
 
-        # Mismatched schema_version backs up to .bak and resets cleanly to v3 defaults
-        legacy_path = tmp_path / "legacy_settings.yaml"
-        legacy_path.write_text("schema_version: 1\nbot:\n  loop_delay: 1.25\n", encoding="utf-8")
-        legacy_engine = BotEngine(config_path=str(legacy_path))
-        assert legacy_engine.config["schema_version"] == 3
-        assert legacy_engine.config["bot"]["loop_delay"] == 0.4
-        assert (tmp_path / "legacy_settings.yaml.bak").exists()
+        # Non-mapping root backs up to .bak and resets cleanly to defaults
+        invalid_path = tmp_path / "invalid_settings.yaml"
+        invalid_path.write_text("- not_a_mapping\n", encoding="utf-8")
+        invalid_engine = BotEngine(config_path=str(invalid_path))
+        assert invalid_engine.config["bot"]["loop_delay"] == 0.4
+        assert (tmp_path / "invalid_settings.yaml.bak").exists()
 
     def test_bot_engine_load_config_corrupted_yaml_falls_back_to_defaults(
         self, tmp_path: Path, caplog: Any
     ) -> None:
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+        from dokkan_scouter.core.bot_engine import BotEngine
 
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.write_text("bot: [unclosed\n", encoding="utf-8")
@@ -489,14 +483,13 @@ class TestAppPaths:
             engine = BotEngine(config_path=str(cfg_path))
         loaded = engine.config
 
-        assert loaded["schema_version"] == 3
         assert "bot" in loaded
         assert any("Failed to parse config" in rec.message for rec in caplog.records)
 
     def test_bot_engine_load_config_unreadable_path_falls_back_to_defaults(
         self, tmp_path: Path, caplog: Any
     ) -> None:
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+        from dokkan_scouter.core.bot_engine import BotEngine
 
         cfg_path = tmp_path / "settings.yaml"
         cfg_path.mkdir()
@@ -505,7 +498,7 @@ class TestAppPaths:
             engine = BotEngine(config_path=str(cfg_path))
         loaded = engine.config
 
-        assert loaded["schema_version"] == 3
+        assert "bot" in loaded
         assert "bot" in loaded
         assert any(rec.levelname == "WARNING" for rec in caplog.records)
 

@@ -2,31 +2,182 @@
 
 Verifies multi-difficulty stages (e.g. Event 1779 'Alternate Art Clash' with Hard & Super3),
 declarative CLI flags, default fallback to highest difficulty, single-difficulty bypass,
-and telemetry rendering.
+and EndgameRunner difficulty selection.
 """
 
+from __future__ import annotations
+
 import io
-from typing import Any
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+import numpy as np
 import pytest
+import questionary
 from rich.console import Console
+from tests.harness.fake_adb import FakeADBClient
+from tests.harness.fake_clock import VirtualClock
+from tests.harness.fake_dokkandb import FakeDokkanDBClient
+from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
-from dokkan_eza_link_farmer.ai.models.boss_models import (
+from dokkan_scouter.ai.models.boss_models import (
     BossStage,
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
-from dokkan_eza_link_farmer.core.bot_engine import BotEngine
-from dokkan_eza_link_farmer.ui import wizards
-from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+from dokkan_scouter.automation.endgame import EndgameRunner
+from dokkan_scouter.core.bot_engine import BotEngine, EndgameRunnerTask
+from dokkan_scouter.ui import wizards
+from dokkan_scouter.ui.cli import TerminalCLI
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+class _ChallengeFakeDokkanDB(FakeDokkanDBClient):
+    """In-memory DokkanDB catalog with multi-difficulty (1779) and single-difficulty (1728) events."""
+
+    EVENT_1779: ClassVar[dict[str, Any]] = {
+        "id": 1779,
+        "name": "Alternate Art Clash",
+        "category": 20,
+        "is_currently_open": True,
+    }
+    EVENT_1728: ClassVar[dict[str, Any]] = {
+        "id": 1728,
+        "name": "Union Master",
+        "category": 20,
+        "is_currently_open": True,
+    }
+    EVENT_OTHER: ClassVar[dict[str, Any]] = {
+        "id": 100,
+        "name": "Cell Max",
+        "category": 20,
+        "is_currently_open": True,
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events = [dict(self.EVENT_1779), dict(self.EVENT_1728), dict(self.EVENT_OTHER)]
+
+    def get_event_details(
+        self, event_id: int, region: str = "glb", force_refresh: bool = False
+    ) -> dict[str, Any] | None:
+        self.calls_log.append(f"get_event_details_{event_id}")
+        if event_id == 1779:
+            return {
+                "id": 1779,
+                "quests": [
+                    {
+                        "quest_id": 1779001,
+                        "quest_name": "Vs. Super Vegito",
+                        "stages": [
+                            {"stage_id": 17790011, "difficulty": 1, "act": 20},
+                            {"stage_id": 17790015, "difficulty": 5, "act": 25},
+                        ],
+                    },
+                    {
+                        "quest_id": 1779002,
+                        "quest_name": "Vs. Super Gogeta",
+                        "stages": [
+                            {"stage_id": 17790021, "difficulty": 1, "act": 20},
+                            {"stage_id": 17790025, "difficulty": 5, "act": 25},
+                        ],
+                    },
+                ],
+            }
+        if event_id == 1728:
+            return {
+                "id": 1728,
+                "quests": [
+                    {
+                        "quest_id": 1728020,
+                        "quest_name": "Stage 20",
+                        "stages": [{"stage_id": 17280205, "difficulty": 5, "act": 0}],
+                    }
+                ],
+            }
+        return super().get_event_details(event_id, region=region, force_refresh=force_refresh)
+
+    def get_stage_boss_info(
+        self, event_id: int, stage_id: int, region: str = "glb", force_refresh: bool = False
+    ) -> dict[str, Any] | None:
+        self.calls_log.append(f"get_stage_boss_info_{stage_id}")
+        if event_id == 1779:
+            return {
+                "phases": [
+                    {
+                        "phase": 1,
+                        "bosses": [
+                            {"name": "Super Gogeta", "type_name": "Super STR", "mechanics": []}
+                        ],
+                    }
+                ]
+            }
+        if event_id == 1728:
+            return {"phases": []}
+        return super().get_stage_boss_info(
+            event_id, stage_id, region=region, force_refresh=force_refresh
+        )
+
+
+class _PromptStub:
+    """Minimal questionary prompt stub returning a preconfigured answer."""
+
+    def __init__(self, answer: Any) -> None:
+        self._answer = answer
+
+    def ask(self) -> Any:
+        return self._answer
+
+
+def _stub_questionary(
+    monkeypatch: pytest.MonkeyPatch,
+    select_answers: list[Any],
+    confirm_answer: bool = True,
+) -> list[str]:
+    """Stubs interactive questionary.select/confirm and records prompted messages."""
+    prompted: list[str] = []
+    answers = iter(select_answers)
+
+    def _fake_select(message: str, **_kwargs: Any) -> _PromptStub:
+        prompted.append(message)
+        return _PromptStub(next(answers))
+
+    def _fake_confirm(_message: str, **_kwargs: Any) -> _PromptStub:
+        return _PromptStub(confirm_answer)
+
+    monkeypatch.setattr(questionary, "select", _fake_select)
+    monkeypatch.setattr(questionary, "confirm", _fake_confirm)
+    return prompted
 
 
 def _create_test_console() -> tuple[Console, io.StringIO]:
     stream = io.StringIO()
     console = Console(file=stream, force_terminal=False, color_system=None, width=120)
     return console, stream
+
+
+@pytest.fixture(scope="module")
+def _module_bot_engine(tmp_path_factory: pytest.TempPathFactory) -> BotEngine:
+    """Module-scoped real BotEngine backed by FakeADBClient and _ChallengeFakeDokkanDB."""
+    cfg_dir = tmp_path_factory.mktemp("challenge_cfg")
+    engine = BotEngine(config_path=str(cfg_dir / "settings.yaml"))
+    cast("Any", engine).adb = FakeADBClient()
+    engine.dokkandb = _ChallengeFakeDokkanDB()
+    engine.team_builder.dokkandb = engine.dokkandb
+    return engine
+
+
+@pytest.fixture
+def challenge_engine(
+    _module_bot_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[BotEngine]:
+    """Resets task/ADB state around each test without spawning background runner threads."""
+    _module_bot_engine.current_task = None
+    cast("FakeADBClient", _module_bot_engine.adb).clear_history()
+    monkeypatch.setattr(_module_bot_engine, "_start_task_thread", lambda: None)
+    yield _module_bot_engine
+    _module_bot_engine.current_task = None
 
 
 class TestDifficultyParsingAndDomain:
@@ -48,13 +199,9 @@ class TestDifficultyParsingAndDomain:
         assert parse_difficulty_code(None) is None
 
     def test_infer_difficulty_from_stage_id(self) -> None:
-        # 1779 002 1 -> Hard (1)
         assert infer_difficulty_from_stage_id(17790021) == 1
-        # 1779 002 5 -> Super3 (5)
         assert infer_difficulty_from_stage_id(17790025) == 5
-        # 795 003 5 -> Super3 (5)
         assert infer_difficulty_from_stage_id("7950035") == 5
-        # Invalid / unknown
         assert infer_difficulty_from_stage_id(None) is None
         assert infer_difficulty_from_stage_id("") is None
         assert infer_difficulty_from_stage_id("abc") is None
@@ -72,7 +219,6 @@ class TestDifficultyParsingAndDomain:
         assert stage.difficulty == 5
         assert stage.difficulty_name == "Super3"
 
-        # Test from_dokkandb with explicit difficulty
         stage_explicit = BossStage.from_dokkandb(
             {
                 "stage_id": 17790021,
@@ -86,7 +232,6 @@ class TestDifficultyParsingAndDomain:
         assert stage_explicit.difficulty == 1
         assert stage_explicit.difficulty_name == "Hard"
 
-        # Test from_dokkandb with inferred difficulty from stage_id
         stage_inferred = BossStage.from_dokkandb(
             {
                 "stage_id": 17790025,
@@ -103,299 +248,164 @@ class TestDifficultyParsingAndDomain:
 class TestEvent1779MultiDifficultyFlows:
     """Verifies event 1779 (Hard & Super3) handling in CLI and interactive wizards."""
 
-    @pytest.fixture
-    def mock_event_1779_setup(self) -> tuple[MagicMock, dict[str, Any]]:
-        engine = MagicMock(spec=BotEngine)
-        engine.dokkandb = MagicMock()
-        engine.adb = MagicMock()
-        engine.adb.is_connected.return_value = True
-
-        mock_event = {
-            "id": 1779,
-            "name": "Alternate Art Clash",
-            "category": 20,
-            "is_currently_open": True,
-        }
-        mock_other_event = {
-            "id": 100,
-            "name": "Cell Max",
-            "category": 20,
-            "is_currently_open": True,
-        }
-        engine.dokkandb.get_challenge_events.return_value = [mock_event, mock_other_event]
-        engine.dokkandb.get_event_details.return_value = {
-            "id": 1779,
-            "quests": [
-                {
-                    "quest_id": 1779001,
-                    "quest_name": "Vs. Super Vegito",
-                    "stages": [
-                        {"stage_id": 17790011, "difficulty": 1, "act": 20},
-                        {"stage_id": 17790015, "difficulty": 5, "act": 25},
-                    ],
-                },
-                {
-                    "quest_id": 1779002,
-                    "quest_name": "Vs. Super Gogeta",
-                    "stages": [
-                        {"stage_id": 17790021, "difficulty": 1, "act": 20},
-                        {"stage_id": 17790025, "difficulty": 5, "act": 25},
-                    ],
-                },
-            ],
-        }
-        engine.dokkandb.get_stage_boss_info.return_value = {
-            "phases": [
-                {
-                    "phase": 1,
-                    "bosses": [{"name": "Super Gogeta", "type_name": "Super STR", "mechanics": []}],
-                }
-            ]
-        }
-        engine.dokkandb.get_challenge_missions.return_value = []
-        return engine, mock_event
-
-    def test_declarative_cli_super3_flag(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+    @pytest.mark.parametrize(
+        ("cli_args", "expected_diff", "expected_pref", "expected_stage_id", "expected_label"),
+        [
+            (["1779", "2", "--super3", "--dry-run", "-y"], 5, "super3", 17790025, "[Super3]"),
+            (["1779", "2", "--hard", "--dry-run", "-y"], 1, "hard", 17790021, "[Hard]"),
+            (
+                ["1779", "2", "--diff", "super3", "--dry-run", "-y"],
+                5,
+                "super3",
+                17790025,
+                "[Super3]",
+            ),
+            (["1779", "2", "-d", "1", "--dry-run", "-y"], 1, "hard", 17790021, "[Hard]"),
+            (
+                ["1779", "2", "--difficulty=super3", "--dry-run", "-y"],
+                5,
+                "super3",
+                17790025,
+                "[Super3]",
+            ),
+            (["1779", "2", "--dry-run", "-y"], 5, "super3", 17790025, "[Super3]"),
+        ],
+    )
+    def test_declarative_cli_difficulty_resolution(
+        self,
+        challenge_engine: BotEngine,
+        cli_args: list[str],
+        expected_diff: int,
+        expected_pref: str,
+        expected_stage_id: int,
+        expected_label: str,
     ) -> None:
-        """Specifying --super3 selects stage_id 17790025 with Super3 difficulty via EndgameRunner."""
-        engine, mock_event = mock_event_1779_setup
-        cli = TerminalCLI(engine)
+        """Declarative CLI flags (and omitted-difficulty default) resolve stage and difficulty."""
+        console, stream = _create_test_console()
+        cli = TerminalCLI(challenge_engine)
+        cli.console = console
 
-        cli.handle_challenge_interactive(args=["1779", "2", "--super3", "-y"])
+        cli.handle_challenge_interactive(args=cli_args)
 
-        engine.start_ai_endgame.assert_called_once()
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["target_event"] == mock_event
-        assert kw["stage_num"] == 2
-        assert kw["preferred_difficulty"] == "super3"
-        assert kw["difficulty"] == 5
-        assert isinstance(kw["stage_identifier"], BossStage)
-        assert kw["stage_identifier"].stage_id == 17790025
-        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
+        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
+        runner = challenge_engine.current_task.runner
+        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1779
+        assert runner.stage_num == 2
+        assert runner.preferred_difficulty == expected_pref
+        assert runner.difficulty == expected_diff
+        assert isinstance(runner.boss_stage, BossStage)
+        assert runner.boss_stage.stage_id == expected_stage_id
+        assert runner.boss_stage.stage_name == "Vs. Super Gogeta"
 
-    def test_declarative_cli_hard_flag(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
-    ) -> None:
-        """Specifying --hard selects stage_id 17790021 with Hard difficulty via EndgameRunner."""
-        engine, mock_event = mock_event_1779_setup
-        cli = TerminalCLI(engine)
-
-        cli.handle_challenge_interactive(args=["1779", "2", "--hard", "-y"])
-
-        engine.start_ai_endgame.assert_called_once()
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["target_event"] == mock_event
-        assert kw["stage_num"] == 2
-        assert kw["preferred_difficulty"] == "hard"
-        assert kw["difficulty"] == 1
-        assert kw["stage_identifier"].stage_id == 17790021
-        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
-
-    def test_declarative_cli_diff_argument_formats(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
-    ) -> None:
-        """Tests --diff super3, -d 1, and --difficulty=super3."""
-        engine, _mock_event = mock_event_1779_setup
-        cli = TerminalCLI(engine)
-
-        # --diff super3
-        engine.reset_mock()
-        cli.handle_challenge_interactive(args=["1779", "2", "--diff", "super3", "-y"])
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["difficulty"] == 5
-        assert kw["stage_identifier"].stage_id == 17790025
-
-        # -d 1
-        engine.reset_mock()
-        cli.handle_challenge_interactive(args=["1779", "2", "-d", "1", "-y"])
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["difficulty"] == 1
-        assert kw["stage_identifier"].stage_id == 17790021
-
-        # --difficulty=super3
-        engine.reset_mock()
-        cli.handle_challenge_interactive(args=["1779", "2", "--difficulty=super3", "-y"])
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["difficulty"] == 5
-        assert kw["stage_identifier"].stage_id == 17790025
-
-    def test_default_picks_highest_difficulty_when_not_specified(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
-    ) -> None:
-        """When difficulty is omitted in headless mode, defaults to highest difficulty (Super3)."""
-        engine, mock_event = mock_event_1779_setup
-        cli = TerminalCLI(engine)
-
-        cli.handle_challenge_interactive(args=["1779", "2", "-y"])
-
-        engine.start_ai_endgame.assert_called_once()
-        kw = engine.start_ai_endgame.call_args[1]
-        assert kw["target_event"] == mock_event
-        assert kw["stage_num"] == 2
-        assert kw["preferred_difficulty"] == "super3"
-        assert kw["difficulty"] == 5
-        assert kw["stage_identifier"].stage_id == 17790025
-        assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
+        output = stream.getvalue()
+        assert "Alternate Art Clash" in output
+        assert "Vs. Super Gogeta" in output
+        assert expected_label in output
 
     def test_interactive_difficulty_prompt_when_multiple_stages(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+        self, challenge_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """When interactive (no args), prompts for event, stage, difficulty, and confirmation."""
-        engine, mock_event = mock_event_1779_setup
-        console, _ = _create_test_console()
-
-        with (
-            patch("questionary.select") as mock_select,
-            patch("questionary.confirm") as mock_confirm,
-        ):
-            mock_stage_choice = {
-                "stage_num": 2,
-                "stage_name": "Vs. Super Gogeta",
-                "stages": [
-                    {"stage_id": 17790021, "difficulty": 1, "act": 20},
-                    {"stage_id": 17790025, "difficulty": 5, "act": 25},
-                ],
-            }
-            mock_diff_choice = {"stage_id": 17790021, "difficulty": 1, "act": 20}
-
-            mock_select_inst1 = MagicMock()
-            mock_select_inst1.ask.return_value = mock_event
-            mock_select_inst2 = MagicMock()
-            mock_select_inst2.ask.return_value = mock_stage_choice
-            mock_select_inst3 = MagicMock()
-            mock_select_inst3.ask.return_value = mock_diff_choice
-            mock_select.side_effect = [mock_select_inst1, mock_select_inst2, mock_select_inst3]
-
-            mock_confirm_inst = MagicMock()
-            mock_confirm_inst.ask.return_value = True
-            mock_confirm.return_value = mock_confirm_inst
-
-            wizards.handle_challenge_interactive(engine, console, [])
-
-            assert mock_select.call_count == 3
-            engine.start_ai_endgame.assert_called_once()
-            kw = engine.start_ai_endgame.call_args[1]
-            assert kw["target_event"] == mock_event
-            assert kw["stage_num"] == 2
-            assert kw["preferred_difficulty"] == "hard"
-            assert kw["difficulty"] == 1
-            assert kw["stage_identifier"].stage_id == 17790021
-            assert kw["stage_identifier"].stage_name == "Vs. Super Gogeta"
-
-    def test_single_difficulty_event_skips_difficulty_prompt(self) -> None:
-        """Single difficulty event (e.g. Red Zone / Union Master 1728) does not prompt for difficulty."""
-        engine = MagicMock(spec=BotEngine)
-        engine.dokkandb = MagicMock()
-        engine.adb = MagicMock()
-        engine.adb.is_connected.return_value = True
-
-        mock_event = {"id": 1728, "name": "Union Master", "category": 20, "is_currently_open": True}
-        mock_other_event = {
-            "id": 100,
-            "name": "Cell Max",
-            "category": 20,
-            "is_currently_open": True,
-        }
-        engine.dokkandb.get_challenge_events.return_value = [mock_event, mock_other_event]
-        engine.dokkandb.get_event_details.return_value = {
-            "id": 1728,
-            "quests": [
-                {
-                    "quest_id": 1728020,
-                    "quest_name": "Stage 20",
-                    "stages": [{"stage_id": 17280205, "difficulty": 5, "act": 0}],
-                }
+        console, stream = _create_test_console()
+        stage_choice = {
+            "stage_num": 2,
+            "stage_name": "Vs. Super Gogeta",
+            "stages": [
+                {"stage_id": 17790021, "difficulty": 1, "act": 20},
+                {"stage_id": 17790025, "difficulty": 5, "act": 25},
             ],
         }
-        engine.dokkandb.get_stage_boss_info.return_value = {"phases": []}
-        engine.dokkandb.get_challenge_missions.return_value = []
-        console, _ = _create_test_console()
+        diff_choice = {"stage_id": 17790021, "difficulty": 1, "act": 20}
+        prompted = _stub_questionary(
+            monkeypatch,
+            [_ChallengeFakeDokkanDB.EVENT_1779, stage_choice, diff_choice],
+        )
 
-        with (
-            patch("questionary.select") as mock_select,
-            patch("questionary.confirm") as mock_confirm,
-        ):
-            mock_stage_choice = {
-                "stage_num": 20,
-                "stage_name": "Stage 20",
-                "stages": [{"stage_id": 17280205, "difficulty": 5, "act": 0}],
-            }
-            mock_select_inst1 = MagicMock()
-            mock_select_inst1.ask.return_value = mock_event
-            mock_select_inst2 = MagicMock()
-            mock_select_inst2.ask.return_value = mock_stage_choice
-            mock_select.side_effect = [mock_select_inst1, mock_select_inst2]
+        with VirtualClock():
+            wizards.handle_challenge_interactive(challenge_engine, console, [])
 
-            mock_confirm_inst = MagicMock()
-            mock_confirm_inst.ask.return_value = True
-            mock_confirm.return_value = mock_confirm_inst
+        assert len(prompted) == 3
+        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
+        runner = challenge_engine.current_task.runner
+        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1779
+        assert runner.stage_num == 2
+        assert runner.preferred_difficulty == "hard"
+        assert runner.difficulty == 1
+        assert runner.boss_stage.stage_id == 17790021
+        assert runner.boss_stage.stage_name == "Vs. Super Gogeta"
+        assert "[Hard]" in stream.getvalue()
 
-            wizards.handle_challenge_interactive(engine, console, [])
+    def test_single_difficulty_event_skips_difficulty_prompt(
+        self, challenge_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Single difficulty event (Union Master 1728) does not prompt for difficulty."""
+        console, stream = _create_test_console()
+        stage_choice = {
+            "stage_num": 20,
+            "stage_name": "Stage 20",
+            "stages": [{"stage_id": 17280205, "difficulty": 5, "act": 0}],
+        }
+        prompted = _stub_questionary(
+            monkeypatch,
+            [_ChallengeFakeDokkanDB.EVENT_1728, stage_choice],
+        )
 
-            assert mock_select.call_count == 2
-            engine.start_ai_endgame.assert_called_once()
-            kw = engine.start_ai_endgame.call_args[1]
-            assert kw["target_event"] == mock_event
-            assert kw["stage_num"] == 20
-            assert kw["preferred_difficulty"] == "super3"
-            assert kw["difficulty"] == 5
-            assert kw["stage_identifier"].stage_id == 17280205
-            assert kw["stage_identifier"].stage_name == "Stage 20"
+        with VirtualClock():
+            wizards.handle_challenge_interactive(challenge_engine, console, [])
+
+        assert len(prompted) == 2
+        assert isinstance(challenge_engine.current_task, EndgameRunnerTask)
+        runner = challenge_engine.current_task.runner
+        assert runner.target_event == _ChallengeFakeDokkanDB.EVENT_1728
+        assert runner.stage_num == 20
+        assert runner.preferred_difficulty == "super3"
+        assert runner.difficulty == 5
+        assert runner.boss_stage.stage_id == 17280205
+        assert runner.boss_stage.stage_name == "Stage 20"
+        assert "Union Master" in stream.getvalue()
+        assert "[Super3]" in stream.getvalue()
 
     def test_select_challenge_boss_stage_wizard_with_multi_difficulty(
-        self, mock_event_1779_setup: tuple[MagicMock, dict[str, Any]]
+        self, challenge_engine: BotEngine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Verifies select_challenge_boss_stage prompts for difficulty and constructs BossStage."""
-        engine, mock_event = mock_event_1779_setup
         console, _ = _create_test_console()
+        stage_choice = {
+            "stage_num": 2,
+            "stage_name": "Vs. Super Gogeta",
+            "stages": [
+                {"stage_id": 17790021, "difficulty": 1, "act": 20},
+                {"stage_id": 17790025, "difficulty": 5, "act": 25},
+            ],
+        }
+        diff_choice = {"stage_id": 17790021, "difficulty": 1, "act": 20}
+        prompted = _stub_questionary(
+            monkeypatch,
+            [_ChallengeFakeDokkanDB.EVENT_1779, stage_choice, diff_choice],
+        )
 
-        with patch("questionary.select") as mock_select:
-            mock_stage_choice = {
-                "stage_num": 2,
-                "stage_name": "Vs. Super Gogeta",
-                "stages": [
-                    {"stage_id": 17790021, "difficulty": 1, "act": 20},
-                    {"stage_id": 17790025, "difficulty": 5, "act": 25},
-                ],
-            }
-            mock_diff_choice = {"stage_id": 17790021, "difficulty": 1, "act": 20}
+        stage = wizards.select_challenge_boss_stage(challenge_engine, console)
 
-            # Prompt 1: select event
-            mock_select_inst1 = MagicMock()
-            mock_select_inst1.ask.return_value = mock_event
-            # Prompt 2: select stage
-            mock_select_inst2 = MagicMock()
-            mock_select_inst2.ask.return_value = mock_stage_choice
-            # Prompt 3: select difficulty
-            mock_select_inst3 = MagicMock()
-            mock_select_inst3.ask.return_value = mock_diff_choice
-            mock_select.side_effect = [mock_select_inst1, mock_select_inst2, mock_select_inst3]
-
-            stage = wizards.select_challenge_boss_stage(engine, console)
-
-            assert mock_select.call_count == 3
-            assert stage is not None
-            assert stage.stage_id == 17790021
-            assert stage.difficulty == 1
-            assert stage.difficulty_name == "Hard"
+        assert len(prompted) == 3
+        assert stage is not None
+        assert stage.stage_id == 17790021
+        assert stage.difficulty == 1
+        assert stage.difficulty_name == "Hard"
 
 
 class TestEndgameRunnerDifficultyAutomation:
     """Verifies that EndgameRunner stores preferred difficulty and resolves STAGE_SELECT taps."""
 
     def test_endgame_runner_difficulty_mapping_and_stage_select(self) -> None:
-        mock_adb = MagicMock()
-        mock_vision = MagicMock()
+        adb = FakeADBClient(screen_size=(1080, 1920))
+        vision = FakeVision()
+        screen = np.zeros((1920, 1080, 3), dtype=np.uint8).view(FastSyntheticFrame)
+        screen.meta_lookup = {"diff_super3": (540, 1200, 0.99)}
 
-        def _find_diff(_scr: Any, key: str) -> tuple[int, int] | None:
-            return (540, 1200) if key == "diff_super3" else None
-
-        mock_vision.find_template.side_effect = _find_diff
         runner = EndgameRunner(
-            adb=mock_adb,
-            vision=mock_vision,
-            dokkandb=MagicMock(),
+            adb=adb,
+            vision=vision,
+            dokkandb=FakeDokkanDBClient(),
             target_event={"id": 1779, "name": "Alternate Art Clash"},
             stage_num=2,
             preferred_difficulty="super3",
@@ -403,5 +413,5 @@ class TestEndgameRunnerDifficultyAutomation:
         )
         assert runner.preferred_difficulty == "super3"
         assert runner.difficulty == 5
-        runner.select_difficulty_on_stage_select(MagicMock(), 1080, 1920, {})
-        mock_adb.tap.assert_called_once_with(540, 1200, delay_after=1.5)
+        runner.select_difficulty_on_stage_select(screen, 1080, 1920, {})
+        assert adb.tap_history == [{"x": 540, "y": 1200, "delay_after": 1.5}]

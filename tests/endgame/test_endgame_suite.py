@@ -27,19 +27,14 @@ from tests.harness.fake_clock import VirtualClock
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tests.harness.scenario_runner import FakeVision
 
-from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import (
+from dokkan_scouter.ai.catalogs.boss_catalog import (
     get_boss_stage,
     list_boss_stages,
     resolve_stage_input,
 )
-from dokkan_eza_link_farmer.ai.endgame import (
-    CombatRingBuffer,
-    EndgameResult,
-    EndgameRunner,
-    EndgameRunnerState,
-)
-from dokkan_eza_link_farmer.ai.endgame.memory import EpisodicMemory
-from dokkan_eza_link_farmer.ai.endgame.telemetry import (
+from dokkan_scouter.ai.endgame import CombatRingBuffer
+from dokkan_scouter.ai.endgame.memory import EpisodicMemory
+from dokkan_scouter.ai.endgame.telemetry import (
     CombatFrame,
     CombatTelemetryTracker,
     CulpritAttribution,
@@ -49,27 +44,32 @@ from dokkan_eza_link_farmer.ai.endgame.telemetry import (
     is_debug_telemetry_enabled,
     set_debug_telemetry,
 )
-from dokkan_eza_link_farmer.ai.models.boss_models import (
+from dokkan_scouter.ai.models.boss_models import (
     BossEnemy,
     BossPhase,
     BossStage,
 )
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
     SATags,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.automation.tasks import (
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.automation.endgame import (
+    EndgameResult,
+    EndgameRunner,
+    EndgameRunnerState,
+)
+from dokkan_scouter.automation.tasks import (
     box_scanner,
     eza_farm,
     link_level_farm,
     stage_farm,
 )
-from dokkan_eza_link_farmer.core import bot_engine
-from dokkan_eza_link_farmer.core.bot_engine import BotEngine
+from dokkan_scouter.core import bot_engine
+from dokkan_scouter.core.bot_engine import BotEngine
 
 _BOSS_FIXTURE_PATH = (
     Path(__file__).resolve().parent.parent / "fixtures" / "boss_stages_fixture.json"
@@ -851,7 +851,6 @@ class TestEpisodicMemoryDecisionTree:
         mem1.save()
 
         mem2 = EpisodicMemory(cache_path=cache_file)
-        assert mem2.schema_version == 3
         s_data = mem2.get_stage_data(1001)
         assert s_data["stage_id"] == 1001
         assert s_data["current_leader_id"] == 1012901
@@ -933,7 +932,7 @@ def test_box_and_stage(
 
     cards = [c1_lead, c2_tank, c3_dps, c4_sup, c5_weak, c6_fill, c7_sub, c8_sub2]
 
-    box_data = {"schema_version": 3, "cards": [c.to_dict() for c in cards]}
+    box_data = {"cards": [c.to_dict() for c in cards]}
     box_path.write_text(json.dumps(box_data, indent=2), encoding="utf-8")
 
     stage = BossStage(
@@ -1412,8 +1411,8 @@ class TestEndgameRunnerEdgeCases:
     @pytest.mark.parametrize(
         ("argv", "expected_stage"),
         [
-            (["dokkan-farmer", "ai-run", "--stage", "10101", "--dry-run"], "10101"),
-            (["dokkan-farmer", "ai-run", "--dry-run"], None),
+            (["dokkan-scouter", "ai-run", "--stage", "10101", "--dry-run"], "10101"),
+            (["dokkan-scouter", "ai-run", "--dry-run"], None),
         ],
     )
     def test_cli_ai_run_argument_parsing(
@@ -1424,9 +1423,9 @@ class TestEndgameRunnerEdgeCases:
     ) -> None:
         import sys
 
-        from dokkan_eza_link_farmer.__main__ import main
-        from dokkan_eza_link_farmer.core.system_tools import SingleInstanceMutex
-        from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+        from dokkan_scouter.__main__ import main
+        from dokkan_scouter.core.system_tools import SingleInstanceMutex
+        from dokkan_scouter.ui.cli import TerminalCLI
 
         calls: list[tuple[Any, bool, int | None]] = []
 
@@ -1454,10 +1453,10 @@ class TestEndgameRunnerEdgeCases:
         assert calls == [(expected_stage, True, None)]
 
     def test_dokkandb_user_box_cache_path_priority(self, tmp_path: Path) -> None:
-        from dokkan_eza_link_farmer.automation.scanner.box_storage import get_user_box_card_ids
+        from dokkan_scouter.automation.scanner.box_storage import get_user_box_card_ids
 
         test_box = tmp_path / "user_box.json"
-        test_payload = {"schema_version": 3, "cards": [{"id": 1099991, "name": "Test Card"}]}
+        test_payload = {"cards": [{"id": 1099991, "name": "Test Card"}]}
         test_box.write_text(json.dumps(test_payload), encoding="utf-8")
 
         box_ids = get_user_box_card_ids(path=str(test_box))
@@ -1554,23 +1553,28 @@ class TestSubsystemIsolation:
                     assert "endgame" not in mod_name
 
     def test_canonical_endgame_modules(self) -> None:
-        """Verifies that endgame package and its canonical modules remain operational."""
-        from dokkan_eza_link_farmer.ai import endgame
-        from dokkan_eza_link_farmer.ai.endgame.runner import EndgameRunner as CanonicalRunner
-        from dokkan_eza_link_farmer.ai.endgame.telemetry import (
+        """Verifies that ai.endgame (pure) and automation.endgame (runner) remain operational."""
+        from dokkan_scouter.ai import endgame as ai_endgame
+        from dokkan_scouter.ai.endgame.telemetry import (
             CombatRingBuffer as CanonicalRingBuffer,
+        )
+        from dokkan_scouter.automation import endgame as automation_endgame
+        from dokkan_scouter.automation.endgame.runner import (
+            EndgameRunner as CanonicalRunner,
         )
 
         assert CanonicalRunner is EndgameRunner
         assert CanonicalRingBuffer is CombatRingBuffer
-        assert endgame.runner.EndgameRunner is EndgameRunner
-        assert endgame.telemetry.CombatRingBuffer is CombatRingBuffer
-        assert "runner" in endgame.__all__
-        assert "telemetry" in endgame.__all__
+        assert automation_endgame.runner.EndgameRunner is EndgameRunner
+        assert ai_endgame.telemetry.CombatRingBuffer is CombatRingBuffer
+        assert "runner" in automation_endgame.__all__
+        assert "telemetry" in ai_endgame.__all__
+        assert "memory" in ai_endgame.__all__
+        assert "runner" not in ai_endgame.__all__
 
     def test_ai_package_contains_zero_rich_imports(self) -> None:
-        """Verifies via AST that no module in dokkan_eza_link_farmer.ai imports rich."""
-        ai_dir = Path(__file__).resolve().parents[2] / "src" / "dokkan_eza_link_farmer" / "ai"
+        """Verifies via AST that no module in dokkan_scouter.ai imports rich."""
+        ai_dir = Path(__file__).resolve().parents[2] / "src" / "dokkan_scouter" / "ai"
         for py_file in ai_dir.rglob("*.py"):
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
@@ -1593,7 +1597,7 @@ class TestSubsystemIsolation:
         """Verifies multi-MissionBatch execution and Challenge banner navigation in EndgameRunner."""
         import numpy as np
 
-        from dokkan_eza_link_farmer.ai.solver.mission_solver import ChallengeMission, MissionBatch
+        from dokkan_scouter.ai.solver.mission_solver import ChallengeMission, MissionBatch
 
         _cards, stage, box_path, memory_path = test_box_and_stage
         m1 = ChallengeMission(id=1, name="Pure Saiyans", description="6 Pure Saiyans")
@@ -1912,7 +1916,7 @@ class TestDeterministicModeAndTacticalNotes:
     def test_default_teambuilder_and_endgame_make_zero_ollama_http_calls(
         self, test_box_and_stage: tuple[list[DokkanCard], BossStage, Path, Path]
     ) -> None:
-        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+        from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 
         _cards, stage, box_path, memory_path = test_box_and_stage
 
@@ -1961,8 +1965,8 @@ class TestDeterministicModeAndTacticalNotes:
             assert "Rotation A:" in runner.last_recommendation.tactical_analysis
 
     def test_deterministic_tactical_notes_include_gimmicks_timers_and_matchup(self) -> None:
-        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair
-        from dokkan_eza_link_farmer.ui.report_formatters import (
+        from dokkan_scouter.ai.models.team_models import RotationPair
+        from dokkan_scouter.ui.report_formatters import (
             generate_deterministic_tactical_guide,
         )
 

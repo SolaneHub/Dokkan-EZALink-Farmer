@@ -12,17 +12,17 @@ from __future__ import annotations
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
-from dokkan_eza_link_farmer.ai.combat.synergy import (
+from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+from dokkan_scouter.ai.combat.synergy import (
     calculate_slot1_def_priority,
     calculate_slot2_partner_weight,
 )
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,
     parse_passive_tags,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 
 
 class TestKiSpherePassiveParsing:
@@ -287,11 +287,11 @@ class TestDualConditionTeamBypass:
         """Verifies Ki-with-1-orb, on-receive DEF%, Additional SA, Support, 72->54% DR split, and Side B Super team evaluation."""
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-        from dokkan_eza_link_farmer.ai.models.card_models import CardForm, LeaderSkillSpec
-        from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
-        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
-        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+        from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+        from dokkan_scouter.ai.models.card_models import CardForm, LeaderSkillSpec
+        from dokkan_scouter.ai.solver.scoring import evaluate_card
+        from dokkan_scouter.ai.solver.team_builder import TeamBuilder
+        from dokkan_scouter.ui.team_presentation import render_team_presentation
 
         side_b_passive = (
             "*Basic effect(s)*\n"

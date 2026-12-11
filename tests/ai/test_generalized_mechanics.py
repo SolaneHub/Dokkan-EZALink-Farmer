@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dokkan_eza_link_farmer.ai.combat.card_heuristics import evaluate_kit_power
-from dokkan_eza_link_farmer.ai.models.boss_models import BossEnemy, BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-from dokkan_eza_link_farmer.ai.parsers.card_mechanics_parser import parse_active_skill_structured
-from dokkan_eza_link_farmer.ai.parsers.mechanics_extractor import extract_generalized_mechanics
-from dokkan_eza_link_farmer.ai.solver.gimmicks import build_stage_context, evaluate_boss_gimmicks
+from dokkan_scouter.ai.combat.card_heuristics import evaluate_kit_power
+from dokkan_scouter.ai.models.boss_models import BossEnemy, BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.parsers.card_mechanics_parser import parse_active_skill_structured
+from dokkan_scouter.ai.parsers.mechanics_extractor import extract_generalized_mechanics
+from dokkan_scouter.ai.solver.gimmicks import build_stage_context, evaluate_boss_gimmicks
 
 
 def test_survival_split_regular_passive_and_comma_dr() -> None:
@@ -206,7 +206,7 @@ def test_heuristic_solver_rewards_generalized_mechanics_and_penalizes_decay() ->
 
 def test_ki_gain_ki_thresholds_and_category_ally_conditionals() -> None:
     """Verifies Ki gain, Ki threshold requirements, and Category/Name ally conditionals."""
-    from dokkan_eza_link_farmer.ai.parsers.skill_tag_parser import parse_team_conditional_buff_data
+    from dokkan_scouter.ai.parsers.skill_tag_parser import parse_team_conditional_buff_data
 
     passive_ki = (
         "*Basic effect(s)*\n"
@@ -267,7 +267,7 @@ def test_ki_gain_ki_thresholds_and_category_ally_conditionals() -> None:
 
 def test_offensive_damage_and_stage_clear_simulation() -> None:
     """Verifies multiplicative offensive damage estimation and stage clear simulation."""
-    from dokkan_eza_link_farmer.ai.combat.damage_engine import (
+    from dokkan_scouter.ai.combat.damage_engine import (
         estimate_unit_turn_damage,
         simulate_team_vs_stage,
     )
@@ -324,7 +324,7 @@ def test_offensive_damage_and_stage_clear_simulation() -> None:
 
 def test_slot1_buff_and_on_hit_crit_tank_prefers_slot1_over_slot2_tank() -> None:
     """Units with Slot-1 DR/buff + on-hit DEF/Crit (like SS4 Goku DAIMA) must anchor Slot 1."""
-    from dokkan_eza_link_farmer.ai.combat.rotations import evaluate_rotation_pair
+    from dokkan_scouter.ai.combat.rotations import evaluate_rotation_pair
 
     goku_daima = DokkanCard(
         id=910020,

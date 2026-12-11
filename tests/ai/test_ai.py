@@ -3,35 +3,35 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
-from dokkan_eza_link_farmer.ai.catalogs.support_catalog import (
+from dokkan_scouter.ai.catalogs.support_catalog import (
     get_recommended_support_items,
     get_recommended_support_memory,
 )
-from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
+from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_kit_power,
     get_tactical_form_timeline,
     is_covered_by_leader,
     is_slot1_viable,
 )
-from dokkan_eza_link_farmer.ai.combat.rotations import (
+from dokkan_scouter.ai.combat.rotations import (
     optimize_rotations_for_team,
     select_best_friend_leader,
 )
-from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy, rate_sub_unit
-from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.combat.synergy import calculate_link_synergy, rate_sub_unit
+from dokkan_scouter.ai.models.boss_models import BossStage
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.solver.mission_solver import (
+from dokkan_scouter.ai.solver.mission_solver import (
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
-from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.ai.solver.team_builder import TeamBuilder
+from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -318,7 +318,7 @@ class TestDokkanAI:
             assert "Defenders of Justice" in card["category_names"]
 
     def test_mission_parser_and_bundler(self) -> None:
-        from dokkan_eza_link_farmer.ai.solver.mission_solver import MissionBundler, MissionParser
+        from dokkan_scouter.ai.solver.mission_solver import MissionBundler, MissionParser
 
         m1_data = {
             "id": 1,
@@ -358,7 +358,7 @@ class TestDokkanAI:
         assert batches[0].required_categories[0][1] == "Dragon Ball Seekers"
 
     def test_endgame_runner_initialization_and_bundling(self) -> None:
-        from dokkan_eza_link_farmer.ai.endgame import EndgameRunner
+        from dokkan_scouter.automation.endgame import EndgameRunner
 
         mock_adb = MagicMock()
         mock_vision = MagicMock()
@@ -392,7 +392,7 @@ class TestDokkanAI:
         assert batches[0].required_categories[0][1] == "Pure Saiyans"
 
     def test_build_best_team_for_batch_and_retry_permutation(self) -> None:
-        from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+        from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 
         tb = TeamBuilder()
 
@@ -849,8 +849,8 @@ class TestDokkanAI:
 
     def test_cli_challenge_interactive_stage_selection(self) -> None:
         """Verifies that CLI handle_challenge_interactive queries stages and starts EndgameRunner with correct stage."""
-        from dokkan_eza_link_farmer.core.bot_engine import BotEngine
-        from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+        from dokkan_scouter.core.bot_engine import BotEngine
+        from dokkan_scouter.ui.cli import TerminalCLI
 
         engine = MagicMock(spec=BotEngine)
         engine.dokkandb = MagicMock()
@@ -921,7 +921,7 @@ class TestDokkanAI:
         assert kw["stage_identifier"].stage_name == "Vs. Gohan & Piccolo"
 
     def test_cli_ai_interactive_challenge_event_selection(self) -> None:
-        from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+        from dokkan_scouter.ui.cli import TerminalCLI
 
         engine = MagicMock()
         engine.adb.is_connected.return_value = True
@@ -995,9 +995,9 @@ class TestDokkanAI:
 
         from rich.table import Table
 
-        from dokkan_eza_link_farmer.ai.models.card_models import DokkanCard
-        from dokkan_eza_link_farmer.ai.models.team_models import RotationPair, TeamRecommendation
-        from dokkan_eza_link_farmer.ui.cli import TerminalCLI
+        from dokkan_scouter.ai.models.card_models import DokkanCard
+        from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+        from dokkan_scouter.ui.cli import TerminalCLI
 
         engine = MagicMock()
         cli = TerminalCLI(engine)

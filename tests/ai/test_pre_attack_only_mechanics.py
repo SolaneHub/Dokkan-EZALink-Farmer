@@ -6,19 +6,19 @@ from __future__ import annotations
 
 import pytest
 
-from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
-from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import parse_defense_mechanics
-from dokkan_eza_link_farmer.ai.solver.engine import (
+from dokkan_scouter.ai.parsers.passive_parser import parse_defense_mechanics
+from dokkan_scouter.ai.solver.engine import (
     DokkanConstraintSolver,
 )
-from dokkan_eza_link_farmer.ui.report_formatters import (
+from dokkan_scouter.ui.report_formatters import (
     format_team_summary_table,
     generate_deterministic_tactical_guide,
 )

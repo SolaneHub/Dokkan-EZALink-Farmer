@@ -160,7 +160,7 @@ def draw_detail_page_dot(
     detail_page: int = 3,
 ) -> None:
     """Highlights the requested pagination dot (1..5) in orange for detect_current_card_detail_page."""
-    from dokkan_eza_link_farmer.automation.scanner.detail_evaluator import (
+    from dokkan_scouter.automation.scanner.detail_evaluator import (
         DOT_X_RATIOS,
         get_detail_dots_y_ratio,
     )
@@ -235,7 +235,7 @@ def paste_template_on_canvas(
     If vision is not provided, instantiates a default Vision().
     """
     if vision is None:
-        from dokkan_eza_link_farmer.automation.vision import Vision
+        from dokkan_scouter.automation.vision import Vision
 
         vision = Vision()
 

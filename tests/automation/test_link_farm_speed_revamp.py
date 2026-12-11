@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
+import os
+import statistics
+import subprocess
 import time
 from typing import TYPE_CHECKING, Any
-from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -16,19 +19,25 @@ from tests.harness.fake_vision_frames import (
 )
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_eza_link_farmer.automation.stamina_meat import (
+from dokkan_scouter.automation import stamina_meat
+from dokkan_scouter.automation import vision as vision_mod
+from dokkan_scouter.automation.stamina_meat import (
     AGED_MEAT_STA_VALUES,
     AgedMeatPlanner,
+    MeatItemDetection,
+    RestoreStaInspection,
     inspect_restore_sta_screen,
 )
-from dokkan_eza_link_farmer.automation.tasks.base_task import BaseTask
-from dokkan_eza_link_farmer.automation.tasks.link_level_farm import LinkLevelFarmTask
-from dokkan_eza_link_farmer.automation.tasks.stage_farm import StageFarmTask
-from dokkan_eza_link_farmer.automation.vision import Vision
-from dokkan_eza_link_farmer.automation.vision.game_state import GameState, StateDetector
-from dokkan_eza_link_farmer.integrations.adb_client import ADBClient
+from dokkan_scouter.automation.tasks.base_task import BaseTask
+from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
+from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
+from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, Vision
+from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
+from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.integrations.adb_client import ADBClient
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -89,7 +98,7 @@ class TestADBPerformance:
             return fake_proc
 
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.integrations.adb_client.subprocess.Popen",
+            "dokkan_scouter.integrations.adb_client.subprocess.Popen",
             fake_popen,
         )
 
@@ -127,11 +136,11 @@ class TestADBPerformance:
             return broken_proc
 
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.integrations.adb_client.subprocess.Popen",
+            "dokkan_scouter.integrations.adb_client.subprocess.Popen",
             fake_popen,
         )
         monkeypatch.setattr(
-            "dokkan_eza_link_farmer.integrations.adb_client.subprocess.run",
+            "dokkan_scouter.integrations.adb_client.subprocess.run",
             fake_run,
         )
 
@@ -211,9 +220,6 @@ class TestVisionPyramidDownscaling:
         assert "auto_button" in meta2
 
     def test_pyramid_find_template_latency_under_35ms(self) -> None:
-        import os
-        import statistics
-
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         tmpl = np.zeros((80, 80, 3), dtype=np.uint8)
         cv2.circle(tmpl, (40, 40), 30, (200, 200, 50), -1)
@@ -305,9 +311,11 @@ class TestFarmingBoostAndFriendReset:
             abs(tap["x"] - 540) <= 15 and abs(tap["y"] - 1200) <= 15 for tap in fake_adb.tap_history
         )
 
-    def test_boost_toggle_on_attempt_again_modal_does_not_false_deplete(self) -> None:
+    def test_boost_toggle_on_attempt_again_modal_does_not_false_deplete(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         config = {"farming": {}}
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
@@ -332,9 +340,11 @@ class TestFarmingBoostAndFriendReset:
             abs(tap["x"] - 750) <= 20 and abs(tap["y"] - 1400) <= 20 for tap in fake_adb.tap_history
         )
 
-    def test_boost_depletion_on_modal_confirm_when_alert_covers_cancel(self) -> None:
+    def test_boost_depletion_on_modal_confirm_when_alert_covers_cancel(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         config = {"farming": {}}
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
         task.use_boost = True
@@ -357,9 +367,9 @@ class TestFarmingBoostAndFriendReset:
             abs(tap["x"] - 540) <= 15 and abs(tap["y"] - 1200) <= 15 for tap in fake_adb.tap_history
         )
 
-    def test_friend_select_first_card_fallback(self) -> None:
+    def test_friend_select_first_card_fallback(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = FakeVision(fallback=shared_vision)
         config = {"farming": {"friend_selection_mode": "reset_on_confirm"}}
         task = BaseTask(adb=fake_adb, vision=vision, config=config)
 
@@ -368,9 +378,9 @@ class TestFarmingBoostAndFriendReset:
         assert fake_adb.tap_history[0]["x"] == int(1080 * 0.50)
         assert fake_adb.tap_history[0]["y"] == int(2400 * 0.32)
 
-    def test_stamina_refill_never_uses_dragon_stones(self) -> None:
+    def test_stamina_refill_never_uses_dragon_stones(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = FakeVision(fallback=shared_vision)
 
         # Case 1: Refill mode disabled -> Cancel
         config1 = {"farming": {"stamina_refill_mode": "none"}}
@@ -393,9 +403,9 @@ class TestFarmingBoostAndFriendReset:
 class TestLinkLevelFarmingRevamp:
     """Verifies team preservation, slot_y ratio fix, and animation skipping in link farm."""
 
-    def test_link_farm_preserves_deck_default(self) -> None:
+    def test_link_farm_preserves_deck_default(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = FakeVision(fallback=shared_vision)
         config = {"link_leveling": {}}
         task = LinkLevelFarmTask(adb=fake_adb, vision=vision, config=config)
 
@@ -438,9 +448,9 @@ class TestLinkLevelFarmingRevamp:
         assert any(abs(x - 950) <= 20 and abs(y - 2112) <= 20 for x, y in taps)
         assert len(taps) >= 8
 
-    def test_link_farm_boost_toggle_called_when_boost_is_false(self) -> None:
+    def test_link_farm_boost_toggle_called_when_boost_is_false(self, shared_vision: Vision) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         config = {"link_leveling": {"rebuild_team_every_run": False}}
         task = LinkLevelFarmTask(
             adb=fake_adb,
@@ -503,7 +513,7 @@ class TestAutoControlHardening:
         gray3 = cv2.cvtColor(cv2.cvtColor(on_tmpl, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
         desat_on = cv2.addWeighted(on_tmpl, 0.55, gray3, 0.45, 0)
 
-        from dokkan_eza_link_farmer.automation.vision import screen_finders
+        from dokkan_scouter.automation.vision import screen_finders
 
         canvas_on = np.zeros((2400, 1080, 3), dtype=np.uint8)
         canvas_on[2078 : 2078 + on_tmpl.shape[0], 620 : 620 + on_tmpl.shape[1]] = desat_on
@@ -574,9 +584,11 @@ class TestAutoControlHardening:
         assert fake_adb.tap_history == []
         assert fake_adb.swipe_history == []
 
-    def test_dismiss_results_never_clicks_right_shifted_ok_when_prefer_again(self) -> None:
+    def test_dismiss_results_never_clicks_right_shifted_ok_when_prefer_again(
+        self, shared_vision: Vision
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = FakeVision(fallback=shared_vision)
         task = BaseTask(adb=fake_adb, vision=vision, config={})
         screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
         meta = {"ok_button": (780, 2050)}  # Right-shifted OK next to Attempt Again
@@ -589,8 +601,32 @@ class TestAutoControlHardening:
         assert fake_adb.tap_history[0]["y"] == 2050
 
 
+def _stub_adb_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[list[str], str | None], str],
+) -> None:
+    """Stubs subprocess.run at the ADB OS boundary, passing (adb_args, serial) to handler."""
+
+    def fake_subprocess_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if len(cmd) >= 3 and cmd[1] == "-s":
+            serial: str | None = cmd[2]
+            args = cmd[3:]
+        else:
+            serial = None
+            args = cmd[1:]
+        stdout = handler(args, serial)
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+
+
 class TestADBWirelessDiscovery:
     """Verifies automatic Wi-Fi Wireless Debugging discovery without USB."""
+
+    @pytest.fixture
+    def isolated_app_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        return tmp_path
 
     def test_build_cmd_skips_serial_for_global_commands(self) -> None:
         client = ADBClient(serial="192.168.1.169:5555", adb_path="adb")
@@ -620,18 +656,15 @@ class TestADBWirelessDiscovery:
         assert ADBClient.parse_mdns_services_output(raw) == ["192.168.1.169:46879"]
 
     def test_auto_connect_discovers_wifi_phone_and_prefers_over_emulator(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.core.system_tools import AppPaths
-
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
         mdns_out = "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
         connected_wifi = False
 
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+        def handle(args: list[str], _serial: str | None) -> str:
             nonlocal connected_wifi
-            _ = timeout
             if args == ["devices", "-l"]:
                 if not connected_wifi:
                     return (
@@ -652,35 +685,38 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        _stub_adb_subprocess(monkeypatch, handle)
         serial = client.auto_connect()
         assert serial == "192.168.1.169:46879"
         assert client.get_screen_size() == (1080, 2400)
 
-    def test_pair_wireless_pairs_and_connects(self) -> None:
+    def test_pair_wireless_pairs_and_connects(
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
-        with (
-            patch.object(
-                client, "run_cmd", return_value="Successfully paired to 192.168.1.169:33055"
-            ) as mock_run,
-            patch.object(
-                client, "probe_and_connect_wireless", return_value=["192.168.1.169:46879"]
-            ) as mock_probe,
-        ):
-            out = client.pair_wireless("192.168.1.169:33055", "599596")
-            assert "Successfully paired" in out
-            mock_run.assert_called_once_with(["pair", "192.168.1.169:33055", "599596"], timeout=15)
-            mock_probe.assert_called_once()
+        seen_cmds: list[list[str]] = []
+
+        def handle(args: list[str], _serial: str | None) -> str:
+            seen_cmds.append(args)
+            if args == ["pair", "192.168.1.169:33055", "599596"]:
+                return "Successfully paired to 192.168.1.169:33055"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:46879\n"
+            if args == ["connect", "192.168.1.169:46879"]:
+                return "connected to 192.168.1.169:46879"
+            return ""
+
+        _stub_adb_subprocess(monkeypatch, handle)
+        out = client.pair_wireless("192.168.1.169:33055", "599596")
+        assert "Successfully paired" in out
+        assert ["pair", "192.168.1.169:33055", "599596"] in seen_cmds
+        assert ["connect", "192.168.1.169:46879"] in seen_cmds
 
     def test_auto_connect_matches_rebooted_phone_by_device_id_when_ip_port_changes(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import json
-
-        from dokkan_eza_link_farmer.core.system_tools import AppPaths
-
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
-        cache_path = tmp_path / "wireless_devices.json"
+        cache_path = isolated_app_dir / "wireless_devices.json"
         cache_path.write_text(
             json.dumps(
                 [
@@ -698,8 +734,7 @@ class TestADBWirelessDiscovery:
 
         client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
 
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
-            _ = timeout
+        def handle(args: list[str], serial: str | None) -> str:
             if args == ["devices", "-l"]:
                 return (
                     "List of devices attached\n"
@@ -707,12 +742,12 @@ class TestADBWirelessDiscovery:
                     "192.168.1.205:41234 device product:a53x model:SM_A536B\n"
                 )
             if args == ["shell", "getprop", "ro.serialno"]:
-                return "OTHER123" if client.serial == "192.168.1.201:39001" else "RZCTB0ETG9L"
+                return "OTHER123" if serial == "192.168.1.201:39001" else "RZCTB0ETG9L"
             if args == ["shell", "wm", "size"]:
                 return "Physical size: 1080x2400"
             return ""
 
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        _stub_adb_subprocess(monkeypatch, handle)
         chosen = client.auto_connect()
         assert chosen == "192.168.1.205:41234"
         assert client.device_id == "RZCTB0ETG9L"
@@ -723,18 +758,15 @@ class TestADBWirelessDiscovery:
         assert cache[0]["device_id"] == "RZCTB0ETG9L"
 
     def test_list_devices_disconnects_stale_offline_wireless(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from dokkan_eza_link_farmer.core.system_tools import AppPaths
-
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
         disconnected: list[str] = []
         reconnected = False
 
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+        def handle(args: list[str], _serial: str | None) -> str:
             nonlocal reconnected
-            _ = timeout
             if args == ["devices", "-l"]:
                 if not reconnected:
                     return "List of devices attached\n192.168.1.169:46879 offline transport_id:1\n"
@@ -752,123 +784,93 @@ class TestADBWirelessDiscovery:
                 return "connected to 192.168.1.169:49999"
             return ""
 
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
+        _stub_adb_subprocess(monkeypatch, handle)
         devices = client.list_devices(discover_wireless=True)
         assert disconnected == ["192.168.1.169:46879"]
         assert [d["serial"] for d in devices] == ["192.168.1.169:49999"]
 
     def test_run_cmd_hot_reconnects_when_wireless_device_reboots(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import subprocess
-
-        from dokkan_eza_link_farmer.core.system_tools import AppPaths
-
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+        _ = isolated_app_dir
         client = ADBClient(serial="192.168.1.169:46879", adb_path="adb")
         client.device_id = "RZCTB0ETG9L"
         reconnected = False
 
-        def fake_subprocess_run(
-            cmd: list[str], **_kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def handle(args: list[str], serial: str | None) -> str:
             nonlocal reconnected
-            if "-s" in cmd and "192.168.1.169:46879" in cmd:
+            if serial == "192.168.1.169:46879":
                 raise subprocess.CalledProcessError(
-                    1, cmd, stderr="error: device '192.168.1.169:46879' not found"
+                    1, ["adb", "-s", serial, *args], stderr=f"error: device '{serial}' not found"
                 )
-            if cmd[1:] == ["disconnect", "192.168.1.169:46879"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout="disconnected\n", stderr="")
-            if cmd[1:] == ["mdns", "services"]:
-                return subprocess.CompletedProcess(
-                    cmd,
-                    0,
-                    stdout="adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n",
-                    stderr="",
-                )
-            if cmd[1:] == ["connect", "192.168.1.169:49999"]:
+            if args == ["disconnect", "192.168.1.169:46879"]:
+                return "disconnected\n"
+            if args == ["mdns", "services"]:
+                return "adb-RZCTB0ETG9L-M36txo\t_adb-tls-connect._tcp.\t192.168.1.169:49999\n"
+            if args == ["connect", "192.168.1.169:49999"]:
                 reconnected = True
-                return subprocess.CompletedProcess(
-                    cmd, 0, stdout="connected to 192.168.1.169:49999\n", stderr=""
-                )
-            if cmd[1:] == ["devices", "-l"]:
-                out = (
+                return "connected to 192.168.1.169:49999\n"
+            if args == ["devices", "-l"]:
+                return (
                     "List of devices attached\n"
                     "192.168.1.169:49999 device product:a53x model:SM_A536B\n"
                     if reconnected
                     else "List of devices attached\n"
                 )
-                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
-            if "-s" in cmd and "192.168.1.169:49999" in cmd:
-                if cmd[-2:] == ["getprop", "ro.serialno"]:
-                    return subprocess.CompletedProcess(cmd, 0, stdout="RZCTB0ETG9L\n", stderr="")
-                if cmd[-2:] == ["wm", "size"]:
-                    return subprocess.CompletedProcess(
-                        cmd, 0, stdout="Physical size: 1080x2400\n", stderr=""
-                    )
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            if serial == "192.168.1.169:49999":
+                if args[-2:] == ["getprop", "ro.serialno"]:
+                    return "RZCTB0ETG9L\n"
+                if args[-2:] == ["wm", "size"]:
+                    return "Physical size: 1080x2400\n"
+            return ""
 
-        monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+        _stub_adb_subprocess(monkeypatch, handle)
         out = client.run_cmd(["shell", "wm", "size"])
         assert out == "Physical size: 1080x2400"
         assert client.serial == "192.168.1.169:49999"
 
-    def test_pair_wireless_auto_discovers_mdns_endpoint(
-        self, monkeypatch: pytest.MonkeyPatch
+    def test_pair_wireless_auto_and_qr_discovery(
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        client = ADBClient(adb_path="adb")
-
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
-            _ = timeout
-            if args == ["mdns", "services"]:
-                return "adb-RZCTB0ETG9L-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
-            return ""
-
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
-        with patch.object(
-            client, "pair_wireless", return_value="Successfully paired to 192.168.1.169:33055"
-        ) as mock_pair:
-            out = client.pair_wireless_auto("599596")
-            assert "Successfully paired" in out
-            mock_pair.assert_called_once_with("192.168.1.169:33055", "599596")
-
-    def test_build_and_pair_wireless_qr(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _ = isolated_app_dir
         svc, pwd, payload = ADBClient.build_wireless_qr_payload("ADB_WIFI_test123", "secretpw")
         assert payload == "WIFI:T:ADB;S:ADB_WIFI_test123;P:secretpw;;"
-        qr_art = ADBClient.render_qr_terminal(payload)
-        assert len(qr_art.splitlines()) > 5
+        assert len(ADBClient.render_qr_terminal(payload).splitlines()) > 5
 
         client = ADBClient(adb_path="adb")
+        seen_pairs: list[tuple[str, str]] = []
 
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
-            _ = timeout
+        def handle(args: list[str], _serial: str | None) -> str:
             if args == ["mdns", "services"]:
-                return "ADB_WIFI_test123\t_adb-tls-pairing._tcp.\t192.168.1.169:37777\n"
+                return (
+                    "adb-RZCTB0ETG9L-123\t_adb-tls-pairing._tcp.\t192.168.1.169:33055\n"
+                    "ADB_WIFI_test123\t_adb-tls-pairing._tcp.\t192.168.1.169:37777\n"
+                )
+            if args[0] == "pair":
+                seen_pairs.append((args[1], args[2]))
+                return f"Successfully paired to {args[1]}"
             return ""
 
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
-        with patch.object(
-            client, "pair_wireless", return_value="Successfully paired to 192.168.1.169:37777"
-        ) as mock_pair:
-            out = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
-            assert "Successfully paired" in out
-            mock_pair.assert_called_once_with("192.168.1.169:37777", "secretpw")
+        _stub_adb_subprocess(monkeypatch, handle)
+        out_auto = client.pair_wireless_auto("599596")
+        assert "Successfully paired" in out_auto
 
-    def test_enable_wifi_from_usb(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        from dokkan_eza_link_farmer.core.system_tools import AppPaths
+        out_qr = client.pair_wireless_qr(svc, pwd, timeout_s=2.0, poll_interval_s=0.05)
+        assert "Successfully paired" in out_qr
+        assert seen_pairs == [
+            ("192.168.1.169:33055", "599596"),
+            ("192.168.1.169:37777", "secretpw"),
+        ]
 
-        monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
-
-        def fake_sleep(_seconds: float) -> None:
-            return None
-
-        monkeypatch.setattr(time, "sleep", fake_sleep)
+    def test_enable_wifi_from_usb(
+        self, isolated_app_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _ = isolated_app_dir
         client = ADBClient(adb_path="adb")
         wifi_connected = False
 
-        def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
+        def handle(args: list[str], _serial: str | None) -> str:
             nonlocal wifi_connected
-            _ = timeout
             if args == ["devices", "-l"]:
                 base = "List of devices attached\nRZCTB0ETG9L device product:a53x model:SM_A536B\n"
                 if wifi_connected:
@@ -887,8 +889,9 @@ class TestADBWirelessDiscovery:
                 return "Physical size: 1080x2400"
             return ""
 
-        monkeypatch.setattr(client, "run_cmd", fake_run_cmd)
-        serial = client.enable_wifi_from_usb()
+        _stub_adb_subprocess(monkeypatch, handle)
+        with VirtualClock():
+            serial = client.enable_wifi_from_usb()
         assert serial == "192.168.1.169:5555"
         assert client.serial == "192.168.1.169:5555"
 
@@ -939,8 +942,10 @@ class TestHomogeneousAgedMeatRefill:
         assert total_sta >= 27
         assert plan == ["S", "M"]
 
-    def test_ocr_inspection_ignores_dragon_stone_and_parses_meat_counts(self) -> None:
-        vision = Vision()
+    def test_ocr_inspection_ignores_dragon_stone_and_parses_meat_counts(
+        self, shared_vision: Vision
+    ) -> None:
+        vision = shared_vision
         screen = np.full((2400, 1080, 3), 20, dtype=np.uint8)
         paste_template_on_canvas(screen, "button_ok", 720, 1650, vision=vision)
         fake_ocr_results = [
@@ -966,9 +971,11 @@ class TestHomogeneousAgedMeatRefill:
         assert insp.items["M"].tap_coords == (850, 1120)
         assert insp.items["L"].tap_coords == (850, 1320)
 
-    def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(self) -> None:
+    def test_use_meat_flag_overrides_config_and_selects_highest_stock_meat(
+        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         # Even though config has stamina_refill_mode='none', use_meat=True enables meat refill
         config = {"farming": {"stamina_refill_mode": "none"}}
         task = StageFarmTask(adb=fake_adb, vision=vision, config=config, use_meat=True)
@@ -986,24 +993,22 @@ class TestHomogeneousAgedMeatRefill:
             ([[820, 1300], [880, 1300], [880, 1340], [820, 1340]], "+"),
         ]
 
-        def _fake_ocr_engine(_img: Any) -> tuple[list[Any], None]:
+        def _fake_ocr(_img: Any) -> tuple[list[Any], None]:
             return (fake_ocr_results, None)
 
         non_blank = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         paste_template_on_canvas(non_blank, "button_ok", 720, 1650, vision=vision)
         fake_adb.set_current_frame(non_blank)
-        with patch(
-            "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-            return_value=_fake_ocr_engine,
-        ):
-            ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
-            assert ok is True
-            # Must tap S (+ button at 850, 920) then OK (near 720, 1650)
-            assert fake_adb.tap_history[0]["x"] == 850
-            assert fake_adb.tap_history[0]["y"] == 920
-            assert abs(fake_adb.tap_history[1]["x"] - 720) <= 15
-            assert abs(fake_adb.tap_history[1]["y"] - 1650) <= 15
-            assert task.meat_planner.session_used == {"S": 1, "M": 0, "L": 0}
+        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _fake_ocr)
+
+        ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (324, 1440)})
+        assert ok is True
+        # Must tap S (+ button at 850, 920) then OK (near 720, 1650)
+        assert fake_adb.tap_history[0]["x"] == 850
+        assert fake_adb.tap_history[0]["y"] == 920
+        assert abs(fake_adb.tap_history[1]["x"] - 720) <= 15
+        assert abs(fake_adb.tap_history[1]["y"] - 1650) <= 15
+        assert task.meat_planner.session_used == {"S": 1, "M": 0, "L": 0}
 
     def test_zero_overflow_never_exceeds_max_sta(self) -> None:
         planner = AgedMeatPlanner()
@@ -1020,86 +1025,85 @@ class TestHomogeneousAgedMeatRefill:
         assert planner.choose_next_size(counts, current_sta=410, max_sta=422) is None
         assert AgedMeatPlanner.compute_safe_quantity("S", current_sta=410, max_sta=422) == 0
 
-    def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(self) -> None:
+    def test_real_3screen_flow_switches_from_l_to_s_and_clamps_quantity_under_max_sta(
+        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         fake_adb = FakeADBClient()
-        vision = Vision()
+        vision = shared_vision
         task = BaseTask(adb=fake_adb, vision=vision, config={}, use_meat=True)
         task.last_sta_required = 54  # e.g. Boosted Area 39-3
 
-        from dokkan_eza_link_farmer.automation.stamina_meat import (
-            MeatItemDetection,
-            RestoreStaInspection,
-        )
-
         # Simulate Screen 1 (choice) -> Screen 2 (5x L = 523/422!) -> Change -> Screen 3 (S=225, M=143, L=68) -> Screen 2 (5x S = 123/422) -> 3x minus -> Screen 2 (2x S = 63/422) -> OK -> Screen 4 (confirm_use 63/422) -> OK -> Screen 5 (restored) -> OK
-        seq = [
-            RestoreStaInspection(
-                modal_kind="choice",
-                generic_meat_button=(847, 1381),
-                cancel_button=(538, 1770),
-                current_sta=23,
-                max_sta=422,
-            ),
-            RestoreStaInspection(
-                modal_kind="confirm_item",
-                selected_size="L",
-                qty_to_use=5,
-                current_sta=23,
-                max_sta=422,
-                after_sta=523,
-                change_button=(845, 1026),
-                minus_button=(329, 1275),
-                plus_button=(751, 1274),
-                ok_button=(778, 1582),
-                cancel_button=(303, 1575),
-            ),
-            RestoreStaInspection(
-                modal_kind="select_item",
-                items={
-                    "S": MeatItemDetection(size="S", tap_coords=(215, 1055), owned_count=225),
-                    "M": MeatItemDetection(size="M", tap_coords=(430, 1055), owned_count=143),
-                    "L": MeatItemDetection(size="L", tap_coords=(634, 1056), owned_count=68),
-                },
-                back_button=(153, 1692),
-            ),
-            RestoreStaInspection(
-                modal_kind="confirm_item",
-                selected_size="S",
-                qty_to_use=5,
-                current_sta=23,
-                max_sta=422,
-                after_sta=123,
-                change_button=(845, 1026),
-                minus_button=(329, 1275),
-                plus_button=(751, 1274),
-                ok_button=(778, 1582),
-                cancel_button=(303, 1575),
-            ),
-            RestoreStaInspection(
-                modal_kind="confirm_item",
-                selected_size="S",
-                qty_to_use=2,
-                current_sta=23,
-                max_sta=422,
-                after_sta=63,
-                change_button=(845, 1026),
-                minus_button=(329, 1275),
-                plus_button=(751, 1274),
-                ok_button=(778, 1582),
-                cancel_button=(303, 1575),
-            ),
-            RestoreStaInspection(
-                modal_kind="confirm_use",
-                after_sta=63,
-                max_sta=422,
-                ok_button=(776, 1457),
-                cancel_button=(302, 1450),
-            ),
-            RestoreStaInspection(
-                modal_kind="restored",
-                ok_button=(542, 1335),
-            ),
-        ]
+        seq = iter(
+            [
+                RestoreStaInspection(
+                    modal_kind="choice",
+                    generic_meat_button=(847, 1381),
+                    cancel_button=(538, 1770),
+                    current_sta=23,
+                    max_sta=422,
+                ),
+                RestoreStaInspection(
+                    modal_kind="confirm_item",
+                    selected_size="L",
+                    qty_to_use=5,
+                    current_sta=23,
+                    max_sta=422,
+                    after_sta=523,
+                    change_button=(845, 1026),
+                    minus_button=(329, 1275),
+                    plus_button=(751, 1274),
+                    ok_button=(778, 1582),
+                    cancel_button=(303, 1575),
+                ),
+                RestoreStaInspection(
+                    modal_kind="select_item",
+                    items={
+                        "S": MeatItemDetection(size="S", tap_coords=(215, 1055), owned_count=225),
+                        "M": MeatItemDetection(size="M", tap_coords=(430, 1055), owned_count=143),
+                        "L": MeatItemDetection(size="L", tap_coords=(634, 1056), owned_count=68),
+                    },
+                    back_button=(153, 1692),
+                ),
+                RestoreStaInspection(
+                    modal_kind="confirm_item",
+                    selected_size="S",
+                    qty_to_use=5,
+                    current_sta=23,
+                    max_sta=422,
+                    after_sta=123,
+                    change_button=(845, 1026),
+                    minus_button=(329, 1275),
+                    plus_button=(751, 1274),
+                    ok_button=(778, 1582),
+                    cancel_button=(303, 1575),
+                ),
+                RestoreStaInspection(
+                    modal_kind="confirm_item",
+                    selected_size="S",
+                    qty_to_use=2,
+                    current_sta=23,
+                    max_sta=422,
+                    after_sta=63,
+                    change_button=(845, 1026),
+                    minus_button=(329, 1275),
+                    plus_button=(751, 1274),
+                    ok_button=(778, 1582),
+                    cancel_button=(303, 1575),
+                ),
+                RestoreStaInspection(
+                    modal_kind="confirm_use",
+                    after_sta=63,
+                    max_sta=422,
+                    ok_button=(776, 1457),
+                    cancel_button=(302, 1450),
+                ),
+                RestoreStaInspection(
+                    modal_kind="restored",
+                    ok_button=(542, 1335),
+                ),
+            ]
+        )
 
         select_item_frame = np.zeros((2400, 1080, 3), dtype=np.uint8)
         paste_template_on_canvas(
@@ -1110,10 +1114,15 @@ class TestHomogeneousAgedMeatRefill:
         fake_adb.add_transition(845, 1026, radius=40, next_frame=select_item_frame)
         fake_adb.add_transition(153, 1692, radius=40, next_frame=blank_frame)
 
-        with patch(
-            "dokkan_eza_link_farmer.automation.tasks.base_task.inspect_restore_sta_screen",
-            side_effect=seq,
-        ):
+        def _next_inspection(*_args: Any, **_kwargs: Any) -> RestoreStaInspection:
+            return next(seq)
+
+        monkeypatch.setattr(
+            "dokkan_scouter.automation.tasks.base_task.inspect_restore_sta_screen",
+            _next_inspection,
+        )
+
+        with VirtualClock():
             ok = task.handle_stamina_refill(1080, 2400, {"cancel_button": (538, 1770)})
 
         assert ok is True
@@ -1136,7 +1145,7 @@ class TestHomogeneousAgedMeatRefill:
     def test_crop_ocr_reads_missing_qty_and_distinguishes_confirm_use_and_restored(
         self, shared_vision: Vision
     ) -> None:
-        from dokkan_eza_link_farmer.automation.stamina_meat import inspect_restore_sta_screen
+        from dokkan_scouter.automation.stamina_meat import inspect_restore_sta_screen
 
         vision = shared_vision
         # Simulate non-zero Confirm Item frame where full-screen OCR skips middle digit '7',
@@ -1205,7 +1214,7 @@ class TestHomogeneousAgedMeatRefill:
         assert insp_done.ok_button == (540, int(2400 * 0.556))
 
     def test_record_stage_sta_avoids_double_boost_and_refreshes_please_confirm(
-        self, shared_vision: Vision
+        self, shared_vision: Vision, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_adb = FakeADBClient()
         vision = shared_vision
@@ -1220,47 +1229,43 @@ class TestHomogeneousAgedMeatRefill:
             return ([(None, "STA 27", 0.99)], None)
 
         # Case 1: Boost already ON (no button_boost_off on screen), banner already shows 54 -> must NOT double to 108
-        with patch(
-            "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-            return_value=_ocr_54,
-        ):
-            task.record_stage_sta_from_row(screen, 800, 1080, 2400)
+        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _ocr_54)
+        task.record_stage_sta_from_row(screen, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 2: Boost OFF on screen (button_boost_off visible), banner shows 27 -> doubles to 54
         screen_boost_off = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         paste_template_on_canvas(screen_boost_off, "button_boost_off", 700, 1850, vision=vision)
-        with patch(
-            "dokkan_eza_link_farmer.automation.vision.get_shared_ocr",
-            return_value=_ocr_27,
-        ):
-            task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
+        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", _ocr_27)
+        task.record_stage_sta_from_row(screen_boost_off, 800, 1080, 2400)
         assert task.last_sta_required == 54
 
         # Case 3: Attempt Again modal dismiss refreshes screencap after toggling Boost ON before parsing STA Required
         before_screen = np.zeros((2400, 1080, 3), dtype=np.uint8)
-        after_screen = np.ones((2400, 1080, 3), dtype=np.uint8)
+        after_screen = np.full((2400, 1080, 3), 25, dtype=np.uint8)
         fake_adb.set_current_frame(before_screen)
         fake_adb.add_transition(685, 1310, radius=40, next_frame=after_screen)
-        parsed_screens: list[np.ndarray] = []
+        seen_pixels: list[int] = []
 
-        def fake_parse(sc: np.ndarray) -> tuple[int, int, int]:
-            parsed_screens.append(sc)
-            return (54, 22, 422)
-
-        with patch(
-            "dokkan_eza_link_farmer.automation.tasks.base_task.parse_confirm_sta_requirements",
-            side_effect=fake_parse,
-        ):
-            task.dismiss_results_and_popups(
-                1080,
-                2400,
-                {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
-                screen=before_screen,
+        def fake_confirm_ocr(sc: np.ndarray) -> tuple[list[Any], None]:
+            seen_pixels.append(int(sc[0, 0, 0]))
+            return (
+                [
+                    ([[100, 900], [400, 900], [400, 940], [100, 940]], "STA Required 54", 0.99),
+                    ([[100, 1000], [300, 1000], [300, 1040], [100, 1040]], "22/422", 0.99),
+                ],
+                None,
             )
 
-        assert len(parsed_screens) == 1
-        assert parsed_screens[0] is after_screen
+        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", fake_confirm_ocr)
+        task.dismiss_results_and_popups(
+            1080,
+            2400,
+            {"ok_button": (776, 1671), "cancel_button": (304, 1672), "boost_off": (685, 1310)},
+            screen=before_screen,
+        )
+
+        assert seen_pixels == [25]
         assert task.last_sta_required == 54
         assert task.last_sta_current == 22
         assert task.last_sta_max == 422
@@ -1314,18 +1319,18 @@ class TestHomogeneousAgedMeatRefill:
         assert "button_start" not in calls
         assert "diff_super" not in calls
 
-    def test_shared_ocr_single_instance_and_dokkandb_no_cv2(self) -> None:
+    def test_shared_ocr_single_instance_and_dokkandb_no_cv2(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         import inspect
 
-        from dokkan_eza_link_farmer.automation import stamina_meat
-        from dokkan_eza_link_farmer.automation import vision as vision_mod
-        from dokkan_eza_link_farmer.automation.tasks import box_scanner
-        from dokkan_eza_link_farmer.integrations.dokkandb import client as dokkandb_client
+        from dokkan_scouter.automation.tasks import box_scanner
+        from dokkan_scouter.integrations.dokkandb import client as dokkandb_client
 
         assert box_scanner.get_shared_ocr is vision_mod.get_shared_ocr
         assert box_scanner.SHARED_OCR_CACHE is vision_mod.SHARED_OCR_CACHE
-        with patch.object(vision_mod, "get_shared_ocr", return_value="sentinel_ocr"):
-            assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
+        monkeypatch.setitem(SHARED_OCR_CACHE, "instance", "sentinel_ocr")
+        assert stamina_meat.get_ocr_engine() == "sentinel_ocr"
 
         src = inspect.getsource(dokkandb_client)
         assert "import cv2" not in src

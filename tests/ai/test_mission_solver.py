@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.ai.solver.mission_solver import (
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.ai.solver.mission_solver import (
     ChallengeMission,
     MissionBatch,
     MissionBundler,
     MissionParser,
 )
-from dokkan_eza_link_farmer.ai.solver.team_builder import TeamBuilder
+from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 
 
 def make_card(

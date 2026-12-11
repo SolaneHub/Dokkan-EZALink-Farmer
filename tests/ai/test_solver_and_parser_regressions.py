@@ -7,31 +7,31 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from dokkan_eza_link_farmer.ai.catalogs.syncer import parse_leader_spec, parse_passive_tags
-from dokkan_eza_link_farmer.ai.combat.card_heuristics import (
+from dokkan_scouter.ai.catalogs.syncer import parse_leader_spec, parse_passive_tags
+from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_kit_power,
     get_effective_potential_percent,
     is_covered_by_leader,
 )
-from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
-from dokkan_eza_link_farmer.ai.models.boss_models import (
+from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+from dokkan_scouter.ai.models.boss_models import (
     BossEnemy,
     BossPhase,
     BossStage,
 )
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import infer_eza_seza_flags
-from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+from dokkan_scouter.ai.parsers.dokkandb_parser import infer_eza_seza_flags
+from dokkan_scouter.ai.parsers.passive_parser import (
     parse_defense_mechanics,
     parse_dodge_percentage_from_text,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
-from dokkan_eza_link_farmer.integrations.dokkandb.client import DokkanDBClient
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
+from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 
 class TestEzaSezaAndEnrichmentRegressions:
@@ -75,7 +75,7 @@ class TestEzaSezaAndEnrichmentRegressions:
         assert lr_seza_true is True
 
     def test_enrich_card_populates_super_attack(self) -> None:
-        from dokkan_eza_link_farmer.ai.catalogs.syncer import enrich_card_data
+        from dokkan_scouter.ai.catalogs.syncer import enrich_card_data
 
         client = DokkanDBClient()
         sample_api_card = {
@@ -685,7 +685,7 @@ class TestEnemyConditionalDrRestorationRegressions:
     def test_teq_god_goku_gets_77_dr_against_matching_bosses_and_zero_against_zamasu(
         self,
     ) -> None:
-        from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import get_boss_stage
+        from dokkan_scouter.ai.catalogs.boss_catalog import get_boss_stage
 
         god_goku = self._build_teq_god_goku()
         leader = DokkanCard(
@@ -722,7 +722,7 @@ class TestEnemyConditionalDrRestorationRegressions:
     def test_ui_ssbe_remains_0_pre_hit_dr_with_conditional_dr_restored(self) -> None:
         from unittest.mock import patch
 
-        from dokkan_eza_link_farmer.ai.catalogs.boss_catalog import get_boss_stage
+        from dokkan_scouter.ai.catalogs.boss_catalog import get_boss_stage
 
         ui_ssbe = DokkanCard(
             id=1032921,
@@ -748,7 +748,7 @@ class TestEnemyConditionalDrRestorationRegressions:
         )
         rz_broly = get_boss_stage("10101", file_path=_BOSS_FIXTURE_PATH)
         with patch(
-            "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
+            "dokkan_scouter.ai.solver.scoring._try_structured_profile",
             return_value=None,
         ):
             ev = DokkanConstraintSolver().evaluate_card(ui_ssbe, leader, rz_broly)
@@ -762,7 +762,7 @@ class TestEnemyConditionalDrRestorationRegressions:
     ) -> None:
         from unittest.mock import MagicMock
 
-        from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+        from dokkan_scouter.ai.models.boss_models import BossStage
 
         client = DokkanDBClient(cache_dir=str(tmp_path))
         raw_stage_stats = [
@@ -1506,7 +1506,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         from unittest.mock import patch
 
         with patch(
-            "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
+            "dokkan_scouter.ai.solver.scoring._try_structured_profile",
             return_value=None,
         ):
             self._run_sot_def_pct_and_est_sot_def_scale_realistically()
@@ -1714,7 +1714,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         assert not any("Heavy Normal Vulnerability" in p for p in ev_tank.penalty_points)
 
     def test_slot1_fallback_prefers_f1_dodge_over_on_hit_defense_when_both_s1_false(self) -> None:
-        from dokkan_eza_link_farmer.ai.combat.rotations import evaluate_rotation_pair
+        from dokkan_scouter.ai.combat.rotations import evaluate_rotation_pair
 
         teq_ui = DokkanCard(
             id=1029051,
@@ -1761,7 +1761,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
 
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+        from dokkan_scouter.ui.team_presentation import render_team_presentation
 
         ui_ssbe = DokkanCard(
             id=1032921,
@@ -1826,8 +1826,8 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
 
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ai.combat.rotations import evaluate_rotation_pair
-        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+        from dokkan_scouter.ai.combat.rotations import evaluate_rotation_pair
+        from dokkan_scouter.ui.team_presentation import render_team_presentation
 
         ssbe = DokkanCard(
             id=1030571,
@@ -1907,7 +1907,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         )
         console = Console(record=True, width=160)
         with patch(
-            "dokkan_eza_link_farmer.ai.combat.stats_engine.compute_defense_profile",
+            "dokkan_scouter.ai.combat.stats_engine.compute_defense_profile",
             side_effect=RuntimeError("isolated"),
         ):
             render_team_presentation(rec, console=console)
@@ -1920,9 +1920,9 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
 
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ai.catalogs.syncer import parse_transformation_ids
-        from dokkan_eza_link_farmer.ai.models.card_models import CardForm, PassiveTags
-        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+        from dokkan_scouter.ai.catalogs.syncer import parse_transformation_ids
+        from dokkan_scouter.ai.models.card_models import CardForm, PassiveTags
+        from dokkan_scouter.ui.team_presentation import render_team_presentation
 
         assert parse_transformation_ids("[4032931]") == [4032931]
         assert parse_transformation_ids(None) == []
@@ -2021,7 +2021,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
         )
         console = Console(record=True, width=160)
         with patch(
-            "dokkan_eza_link_farmer.ai.combat.stats_engine.compute_defense_profile",
+            "dokkan_scouter.ai.combat.stats_engine.compute_defense_profile",
             side_effect=RuntimeError("isolated"),
         ):
             render_team_presentation(rec, console=console)
@@ -2034,7 +2034,7 @@ class TestMultiPhaseWorstCaseAndSotDefRegressions:
 
         from rich.console import Console
 
-        from dokkan_eza_link_farmer.ui.team_presentation import render_team_presentation
+        from dokkan_scouter.ui.team_presentation import render_team_presentation
 
         lr_eza = DokkanCard(
             id=1030571,
@@ -2263,7 +2263,7 @@ def test_solver_counts_leader_2x_and_penalizes_dead_rotation_synergy() -> None:
 def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> None:
     from unittest.mock import patch
 
-    from dokkan_eza_link_farmer.ai.combat.stats_engine import StructuredDefenseProfile
+    from dokkan_scouter.ai.combat.stats_engine import StructuredDefenseProfile
 
     cell = DokkanCard(
         id=998001,
@@ -2356,7 +2356,7 @@ def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> 
 
     solver = DokkanConstraintSolver()
     with patch(
-        "dokkan_eza_link_farmer.ai.solver.scoring._try_structured_profile",
+        "dokkan_scouter.ai.solver.scoring._try_structured_profile",
         side_effect=_fake_prof,
     ):
         ev_cell = solver.evaluate_card(cell, cell, boss)
@@ -2369,9 +2369,9 @@ def test_no_false_natural_guard_tank_and_post_sa_dr_survives_cancels_dodge() -> 
 
 
 def test_revive_only_unit_without_dr_not_slot1_viable_against_lethal_sa() -> None:
-    from dokkan_eza_link_farmer.ai.combat.card_heuristics import is_slot1_viable
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.models.card_models import CardForm, DokkanCard, PassiveTags
+    from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
+    from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard, PassiveTags
 
     revive_card = DokkanCard(
         id=999101,
@@ -2405,7 +2405,7 @@ def test_revive_only_unit_without_dr_not_slot1_viable_against_lethal_sa() -> Non
 def test_temp_entrance_dr_guard_does_not_leak_and_caches_non_empty() -> None:
     from typing import Any
 
-    from dokkan_eza_link_farmer.ai.combat import stats_engine
+    from dokkan_scouter.ai.combat import stats_engine
 
     stats_engine._PROFILE_MEM_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
     fake_rows = [
@@ -2452,8 +2452,8 @@ def test_temp_entrance_dr_guard_does_not_leak_and_caches_non_empty() -> None:
 
 
 def test_boss_stage_from_dokkandb_item_slots_and_support_catalog() -> None:
-    from dokkan_eza_link_farmer.ai.catalogs.support_catalog import get_recommended_support_items
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossStage
+    from dokkan_scouter.ai.catalogs.support_catalog import get_recommended_support_items
+    from dokkan_scouter.ai.models.boss_models import BossStage
 
     explicit = BossStage.from_dokkandb(
         {"stage_id": 1, "event_id": 1, "event_name": "Red Zone", "max_item_slots": 2}
@@ -2478,16 +2478,16 @@ def test_boss_stage_from_dokkandb_item_slots_and_support_catalog() -> None:
 def test_team_def_reduces_damage_in_evaluate_card(monkeypatch: object) -> None:
     from typing import Any
 
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.models.card_models import (
+    from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_scouter.ai.models.card_models import (
         CardForm,
         DokkanCard,
         LeaderSkillSpec,
         PassiveTags,
         TeamConditionalBuff,
     )
-    from dokkan_eza_link_farmer.ai.solver import scoring as solver_scoring
-    from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+    from dokkan_scouter.ai.solver import scoring as solver_scoring
+    from dokkan_scouter.ai.solver.scoring import evaluate_card
 
     lead = DokkanCard(
         id=999201,
@@ -2571,14 +2571,14 @@ def test_team_def_reduces_damage_in_evaluate_card(monkeypatch: object) -> None:
 
 
 def test_reversible_exchange_uses_switch_form_on_late_phases() -> None:
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.models.card_models import (
+    from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_scouter.ai.models.card_models import (
         CardForm,
         DokkanCard,
         LeaderSkillSpec,
         PassiveTags,
     )
-    from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+    from dokkan_scouter.ai.solver.scoring import evaluate_card
 
     lead = DokkanCard(
         id=999301,
@@ -2637,17 +2637,17 @@ def test_reversible_exchange_uses_switch_form_on_late_phases() -> None:
 
 
 def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> None:
-    from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
-    from dokkan_eza_link_farmer.ai.models.boss_models import BossPhase, BossStage
-    from dokkan_eza_link_farmer.ai.models.card_models import (
+    from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+    from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
+    from dokkan_scouter.ai.models.card_models import (
         CardForm,
         DokkanCard,
         LeaderSkillSpec,
         PassiveTags,
     )
-    from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
-    from dokkan_eza_link_farmer.ai.parsers.skill_parser import parse_passive_snapshot
-    from dokkan_eza_link_farmer.ai.solver.scoring import evaluate_card
+    from dokkan_scouter.ai.parsers.passive_parser import get_defense_profile
+    from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
+    from dokkan_scouter.ai.solver.scoring import evaluate_card
 
     passive_txt = (
         '*When there is another "Realm of Gods" or "Power Beyond Super Saiyan" '
@@ -2714,8 +2714,8 @@ def test_reversible_exchange_disjunctive_unlock_and_turn1_phase_selection() -> N
 
 def test_reversible_exchange_compound_or_buff_and_class_unlock_turn() -> None:
     """Golden Frieza + Gogeta style multiline class-count unlock (T3 vs T5) and OR DR without double-counting."""
-    from dokkan_eza_link_farmer.ai.combat.defense_profile import resolve_exchange_unlock_turn
-    from dokkan_eza_link_farmer.ai.parsers.passive_parser import (
+    from dokkan_scouter.ai.combat.defense_profile import resolve_exchange_unlock_turn
+    from dokkan_scouter.ai.parsers.passive_parser import (
         calculate_team_conditional_defense,
         get_defense_profile,
     )
@@ -2832,7 +2832,7 @@ def test_parse_transformations_enriches_catalog_stub_from_detail_loader() -> Non
 
     from typing import Any
 
-    from dokkan_eza_link_farmer.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
+    from dokkan_scouter.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
 
     def _loader(fid: int) -> dict[str, Any] | None:
         return detail_4031731 if fid == 4031731 else None
@@ -2852,10 +2852,10 @@ def test_parse_transformations_enriches_catalog_stub_from_detail_loader() -> Non
 
 def test_rotation_ki_links_and_symmetric_team_conditional_leader_preference() -> None:
     """Expanded Ki links are recognized and owned 220% team-conditional Slot 1 leaders win symmetrically."""
-    from dokkan_eza_link_farmer.ai.combat.rotations import optimize_rotations_for_team
-    from dokkan_eza_link_farmer.ai.combat.synergy import calculate_link_synergy
-    from dokkan_eza_link_farmer.ai.parsers.passive_parser import get_defense_profile
-    from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver
+    from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
+    from dokkan_scouter.ai.combat.synergy import calculate_link_synergy
+    from dokkan_scouter.ai.parsers.passive_parser import get_defense_profile
+    from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 
     db_a = DokkanCard(
         id=1, name="Bulma (Youth)", links=["The Incredible Adventure", "Fierce Battle"]

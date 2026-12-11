@@ -24,14 +24,14 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from dokkan_eza_link_farmer.ai.models.boss_models import BossEnemy, BossPhase, BossStage
-from dokkan_eza_link_farmer.ai.models.card_models import (
+from dokkan_scouter.ai.models.boss_models import BossEnemy, BossPhase, BossStage
+from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
     LeaderSkillSpec,
     PassiveTags,
 )
-from dokkan_eza_link_farmer.ai.solver.engine import DokkanConstraintSolver, calculate_damage_taken
+from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver, calculate_damage_taken
 
 _IS_CI = bool(os.environ.get("CI"))
 TARGET_SOLVE_MS = 30.0 if _IS_CI else 15.0
