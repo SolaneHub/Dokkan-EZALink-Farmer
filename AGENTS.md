@@ -1,4 +1,4 @@
-# AI Agent & Developer Directives: Dokkan-EZALink-Farmer
+# AI Agent & Developer Directives: Dokkan-Scouter
 
 Imperative directives for LLMs and developers modifying this codebase. Zero ambiguity, zero fluff.
 
@@ -6,33 +6,34 @@ Imperative directives for LLMs and developers modifying this codebase. Zero ambi
 
 Always verify changes using [`uv`](https://github.com/astral-sh/uv). Never push unverified code.
 
-- **Verification Matrix (`tools/run_matrix.py`)**:
-  - `uv run python tools/run_matrix.py --tier fast` *(Ruff lint, Ruff format, Pyright, fast logical unit tests)*
-  - `uv run python tools/run_matrix.py --tier pr` *(fast + `tools/bench_solver.py` + packaging smoke check)*
-  - `uv run python tools/run_matrix.py --tier release` *(pr + CI invariant tests + slow E2E tests)*
-  - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: slow E2E & fuzz/soak tests)*
+- **4-Tier Verification Matrix (`tools/run_matrix.py`)**:
+  - `uv run python tools/run_matrix.py --tier fast` *(SLA < 20.0s: ruff lint/format, pyright, AST/version/persistence gates, fast logical tests)*
+  - `uv run python tools/run_matrix.py --tier pr` *(SLA < 25.0s: fast + `bench_solver.py` + `bench_vision.py` + `build_exe.py --help`)*
+  - `uv run python tools/run_matrix.py --tier release` *(SLA < 60.0s: pr + CI invariant tests + slow E2E tests)*
+  - `uv run python tools/run_matrix.py --tier soak` *(Opt-in: full suite + solver/DokkanDB fuzzers + `audit_dokkandb_mechanics.py --strict`)*
   - Add `--strict-sla` to fail the run if any tier exceeds its SLA budget.
+- **Architecture Diagrams**:
+  `uv run python tools/generate_diagrams.py` *(regenerates `docs/architecture_pipeline.svg`)*
 
 ## 2. Core Engineering Directives
 
-1. **Radical Feature Parsimony (YAGNI)**: Reject speculative abstractions, unrequested config knobs, and redundant shims. Keep `pyproject.toml` dependencies minimal and justified.
-2. **5-Layer Architectural Separation (See `ARCHITECTURE.md`)**:
-   - `ui/`: Interactive CLI menus, Rich panels, wizards (`ui/cli.py`, `ui/wizards/`, `ui/panels.py`, `ui/briefing.py`). Must NOT depend on direct ADB taps or OpenCV/OCR internals.
-   - `core/`: Lifecycle, task dispatch, config/paths, i18n, updater (`core/bot_engine.py`, `core/system_tools.py`, `core/i18n.py`, `core/updater.py`).
-   - `ai/`: Deterministic team solving, passive/skill parsing, endgame retry (`ai/models/`, `ai/parsers/`, `ai/catalogs/`, `ai/combat/`, `ai/solver/`, `ai/endgame/`). Keep all pure `ai/` subpackages 100% pure — never import `ADBClient` or `Vision` outside `ai/endgame/`.
-   - `automation/`: Screen state machine, template matching, OCR, box scanner, stateless-per-tick tasks (`automation/vision/`, `automation/scanner/`, `automation/tasks/`).
-   - `integrations/`: External I/O (`integrations/adb_client.py`, `integrations/dokkandb/`).
-3. **Performance & Resource Protection**:
-   - Reuse `Vision.frame_context(screen)` per tick so grayscale conversions and scaled pyramids are cached.
-   - Lazily initialize RapidOCR once via `get_shared_ocr()` (`SHARED_OCR_CACHE`).
-   - Keep `DokkanConstraintSolver` precomputing `StageContext` and `SolveEvalCache` once per solve.
-   - Keep `tasks/` stateless across ticks so `auto_restart_app` recovers cleanly from any `GameState`.
-4. **Dry-Run & Harness-First Testing**: Test observable contracts via `tests/harness/` (`FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, `scenario_runner`).
-5. **Zero Suppressed Warnings & Strict Typing**: 100% Pyright `strict` compliance and Ruff `ALL` compliance (as configured in `pyproject.toml`, with `S110` active globally in `src/`). Zero `# type: ignore` in `src/`, and avoid unmotivated `# noqa`.
-6. **Size & Boundary Gates**: Enforce `<= 1,000` LOC per file and `<= 350` LOC per function/method across `src/` (`tests/ci/test_architectural_invariants.py`).
+1. **Radical Feature Parsimony (YAGNI)**: Reject speculative abstractions, unrequested config knobs, and legacy compatibility shims (`schema_version` and deprecated `ai`/`discord` config sections are permanently pruned).
+2. **5-Layer Architectural Hierarchy (AST-Enforced)**: Lower layers never import disallowed upper layers (`tests/ci/test_architectural_invariants.py`):
+   - Tier 0 (`integrations/`): `adb_client`, `adb_discovery`, `dokkandb/` (`client`, `stage_queries`, `stage_parser`, `dokkaninfo_fallback`, `cache`)
+   - Tier 1 (`ai/`): `models/`, `parsers/`, `catalogs/`, `combat/`, `solver/`, `endgame/` (`memory`, `telemetry`) — 100% pure (zero `automation/`, `adb_client`, `cv2`, `core.i18n`, HTTP clients)
+   - Tier 2 (`automation/`): `vision/`, `scanner/`, `tasks/`, `endgame/` (`runner`, `navigation`), `stamina_meat`, `team_formation`
+   - Tier 3 (`core/`): `bot_engine`, `system_tools`, `i18n`, `updater`
+   - Tier 4 (`ui/`): `cli`, `wizards/`, `panels`, `briefing`, `formatters`, `report_formatters`, `team_presentation`
+3. **Resource-Critical Loop Protection**:
+   - *Frame Caching*: Wrap every screen tick in `Vision.frame_context(screen)` so grayscale conversions and scaled pyramids are cached; short-circuit `StateDetector` on critical interrupts and `_DEFAULT_ORDER`.
+   - *OCR Singleton*: Lazily initialize RapidOCR once via `get_shared_ocr()` (`SHARED_OCR_CACHE`).
+   - *Solver Precomputation*: Keep `DokkanConstraintSolver` precomputing `StageContext` and `SolveEvalCache` once per solve (`LeaderSkillSpec` O(1) set operations) with `slots=True` dataclasses.
+   - *Stateless Ticks & Persistent Shell*: Keep `automation/tasks/` stateless across ticks so `auto_restart_app` recovers from any `GameState`; keep `ADBClient` persistent shell hot path (`tap_fast`, `tap_burst`, `swipe`) free of extra wrappers.
+4. **Dry-Run & Integration-First**: Test observable contracts via `tests/harness/` (`FakeADBClient`, `VirtualClock`, `FakeDokkanDBClient`, `fake_vision_frames`, `scenario_runner`).
+5. **Hard Stop on Semi-Reversible Choices**: Never add dependencies to `pyproject.toml` (8 runtime + 4 dev) without explicit justification, break atomic persistence contracts (`user_box.json`, `ownership.json`, `ai_memory.json`, `settings.yaml`), or diverge version parity (`pyproject.toml`, `_version.py`, `README.md`, `CHANGELOG.md`).
+6. **Zero Suppressed Warnings & Hard Size Gates**: 100% Pyright `strict` and Ruff `ALL` compliance (`S110` active globally in `src/`). Zero `# type: ignore` in `src/`, avoid unmotivated `# noqa`, no manual `.spec` or re-export shims, and enforce `<= 1,000` LOC/file and `<= 350` LOC/function (`tests/ci/test_architectural_invariants.py`).
 
 ## 3. Code Conventions
 
-- **Python 3.12+**: `from __future__ import annotations`, built-in generics (`list[str]`, `dict[str, Any]`), union syntax (`X | None`), and typed `Protocol` interfaces (`VisionProtocol`, `ADBProtocol`, `BotEngineProtocol`).
-- **Line Endings**: LF (`\n`) enforced via `.gitattributes`.
-- **Version Parity**: `pyproject.toml`, `src/dokkan_eza_link_farmer/_version.py` (`__version__`), `README.md` release badge, and `CHANGELOG.md` latest header must always match (enforced by `tests/ci/test_version_parity.py`).
+- **Python 3.12+**: `from __future__ import annotations`, PEP 695 `type` aliases, built-in generics (`list[str]`, `dict[str, Any]`), union syntax (`X | None`), `slots=True` dataclasses, and typed `Protocol` interfaces (`VisionProtocol`, `ADBProtocol`, `BotEngineProtocol`).
+- **Cross-Platform Primitives & Formatting**: Route atomic file writes, path resolution, and OS helpers through `core/system_tools.py`; enforce LF (`\n`) via `.gitattributes` and 100-character max line length via Ruff.

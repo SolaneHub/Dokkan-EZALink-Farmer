@@ -1,13 +1,13 @@
 # Privacy Policy
 
 **Effective Date:** September 2026  
-**Project:** Dokkan-EZALink-Farmer (`Dokkan-EZALink-Farmer`)  
+**Project:** Dokkan-Scouter (`Dokkan-Scouter`)  
 **Maintainer:** SolaneHub  
 
 ---
 
 ## 1. Overview
-This Privacy Policy outlines how the **Dokkan-EZALink-Farmer** automation companion application ("the Software") interacts with your system, connected Android devices, and Discord. We are committed to complete privacy and transparency.
+This Privacy Policy outlines how the **Dokkan-Scouter** automation companion application ("the Software") interacts with your system, connected Android devices, and Discord. We are committed to complete privacy and transparency.
 
 ## 2. Zero Data Collection & Storage
 - **No Personal Data Collected**: The Software does **not** collect, store, transmit, or harvest any personal information, credentials, Dokkan Battle account transfer codes, passwords, or personal files.
@@ -25,8 +25,8 @@ If you enable the optional Discord Bot integration:
 - No unauthorized messages, friend lists, or server data are accessed or stored.
 
 ## 5. GitHub Releases & Update Checks
-If update checks are requested, the Software queries the public GitHub REST API (`https://api.github.com/repos/SolaneHub/Dokkan-EZALink-Farmer/releases/latest`) solely to compare the local version string against the latest published release tag. No user identifiers or machine fingerprints are transmitted.
+If update checks are requested, the Software queries the public GitHub REST API (`https://api.github.com/repos/SolaneHub/Dokkan-Scouter/releases/latest`) solely to compare the local version string against the latest published release tag. No user identifiers or machine fingerprints are transmitted.
 
 ## 6. Contact & Questions
 For any questions regarding this policy or the software's privacy architecture, please open an issue or inquiry on the official repository:  
-[GitHub Repository - SolaneHub/Dokkan-EZALink-Farmer](https://github.com/SolaneHub/Dokkan-EZALink-Farmer)
+[GitHub Repository - SolaneHub/Dokkan-Scouter](https://github.com/SolaneHub/Dokkan-Scouter)

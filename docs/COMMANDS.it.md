@@ -2,12 +2,12 @@
 
 ---
 
-# 🎮 Guida ai Comandi e Utilizzo - Dokkan-EZALink-Farmer
+# 🎮 Guida ai Comandi e Utilizzo - Dokkan-Scouter
 
 > ⚠️ **FUNZIONALITÀ ENDGAME SPECIALIZZATE:**  
 > 1. **Extreme Z-Battle (EZA fino a Lv. 999):** Scalata automatica e farming infinito di Statue di Mister Satan di Platino (~1.5M Zeni a vittoria).
 > 2. **Stanza dello Spirito e del Tempo / Quest Link Leveling:** Link Level farming ad alta velocità con ricambio continuo e automatico del team.
-> 3. **Scanner Autonomo del Box Personaggi:** Catalogazione OCR on-device del box in `~/.dokkan-farmer/user_box.json` arricchita con DokkanDB.
+> 3. **Scanner Autonomo del Box Personaggi:** Catalogazione OCR on-device del box in `~/.dokkan-scouter/user_box.json` arricchita con DokkanDB.
 > 4. **AI Team Builder & Risolutore Missioni:** Risoluzione strategica delle missioni (DeepSeek/Qwen) e ottimizzazione matematica delle rotazioni.
 
 ---
@@ -15,9 +15,9 @@
 ## 💻 1. Avvio del Bot (Launcher 1-Click & Standalone)
 
 Puoi avviare il bot direttamente con un **doppio clic** (senza aprire manualmente il terminale):
-* **Su Windows:** Doppio clic su `Launch-Dokkan-EZALink.bat`.
-* **Su macOS:** Doppio clic su `Launch-Dokkan-EZALink.command` (apre automaticamente il Terminale ed esegue il binario standalone; rimuove in automatico la quarantena di Gatekeeper).
-* **Su Linux:** Doppio clic su `Launch-Dokkan-EZALink.sh` (oppure `./Launch-Dokkan-EZALink.sh` da terminale).
+* **Su Windows:** Doppio clic su `Dokkan-Scouter.bat`.
+* **Su macOS:** Doppio clic su `Dokkan-Scouter.command` (apre automaticamente il Terminale ed esegue il binario standalone; rimuove in automatico la quarantena di Gatekeeper).
+* **Su Linux:** Doppio clic su `Dokkan-Scouter.sh` (oppure `./Dokkan-Scouter.sh` da terminale).
 
 > 💡 **Nota macOS:** Se esegui il binario direttamente da terminale invece di usare `.command`, rimuovi l'attributo di quarantena scaricato dal browser con: `xattr -dr com.apple.quarantine .`
 
@@ -27,12 +27,12 @@ In alternativa, puoi aprirlo da qualsiasi riga di comando:
 
 ```bash
 # Windows (PowerShell / CMD):
-.\Launch-Dokkan-EZALink.bat
+.\Dokkan-Scouter.bat
 # oppure con Python:
-python -m dokkan_eza_link_farmer
+python -m dokkan_scouter
 
 # macOS / Linux:
-./Launch-Dokkan-EZALink
+./Dokkan-Scouter
 ```
 
 ---
@@ -51,13 +51,13 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 | `--stage` | `[stage_id\|run]` | Esegue lo stage target per l'Endgame AI (es. `10101`, `rz_broly`) oppure lo stage ripetuto per farming |
 | `--ur` | *nessuno* | Filtra il box dei personaggi per rarità UR durante il Link Level farming (cumulabile con `--lr`) |
 | `--lr` | *nessuno* | Filtra il box dei personaggi per rarità LR durante il Link Level farming (cumulabile con `--ur`) |
-| `--scan-box` | `[max_cards]` | Esegue la scansione autonoma del box tramite RapidOCR on-device, sincronizza e arricchisce i dati da DokkanDB, salvando in `~/.dokkan-farmer/user_box.json` e registrando i log di debug in `~/.dokkan-farmer/box_scan.log` |
+| `--scan-box` | `[max_cards]` | Esegue la scansione autonoma del box tramite RapidOCR on-device, sincronizza e arricchisce i dati da DokkanDB, salvando in `~/.dokkan-scouter/user_box.json` e registrando i log di debug in `~/.dokkan-scouter/box_scan.log` |
 | `--ai-run` | `[stage_id]` | Avvia il loop autonomo di Trial & Error con memoria episodica contro i boss di Red Zone e Blue Zone (default: `10101` Broly) |
 | `--team` | `[stage\|url]` | Avvia il Team Builder deterministico per un URL DokkanDB, evento/stage, alias o selettore interattivo |
 | `--yes`, `-y` | *nessuno* | Salta le conferme interattive e i prompt di selezione missioni |
 | `--dry-run` | *nessuno* | Esegue il loop AI Endgame o i task in modalità dry-run (simulazione senza tap sul dispositivo) |
 | `--force-solve` | *nessuno* | Ignora i team vincenti in cache e forza il ricalcolo del solver |
-| `--challenge` | `[nome_evento]`| Analizza le missioni dell'evento con l'AI e genera la composizione ottimale del team attingendo da `~/.dokkan-farmer/user_box.json` |
+| `--challenge` | `[nome_evento]`| Analizza le missioni dell'evento con l'AI e genera la composizione ottimale del team attingendo da `~/.dokkan-scouter/user_box.json` |
 | `--boost` / `--no-boost` | *nessuno* | Attiva (`--boost`) o disattiva forzatamente (`--no-boost`) l'uso delle cariche Boost durante il Link Level farming |
 | `--meat` / `--no-meat` | *nessuno* | Attiva (`--meat`) o disattiva (`--no-meat`) il ripristino stamina bilanciato con Aged Meat (S/M/L) |
 | `--scrcpy` | *nessuno* | Apre la finestra di mirroring a latenza zero dello schermo del telefono |
@@ -66,44 +66,44 @@ Puoi passare argomenti diretti all'eseguibile per eseguire compiti specifici sen
 ### Esempi Rapidi:
 ```bash
 # Sincronizza e scansiona il tuo Box completo con arricchimento DokkanDB:
-dokkan-farmer scan-box
+dokkan-scouter scan-box
 
 # Avvia la modalità AI Trial & Error contro Broly Red Zone:
-dokkan-farmer ai-run --stage 10101
+dokkan-scouter ai-run --stage 10101
 # oppure con lo slug testuale:
-dokkan-farmer ai-run --stage rz_broly
+dokkan-scouter ai-run --stage rz_broly
 
 # Avvia l'AI Trial & Error contro Beast Gohan (Blue Zone / SMB):
-dokkan-farmer ai-run --stage 20101
+dokkan-scouter ai-run --stage 20101
 
 # Esegui la diagnosi preliminare dell'ambiente (ADB, Scrcpy, risoluzioni):
-./Launch-Dokkan-EZALink --doctor
+./Dokkan-Scouter --doctor
 
 # Esegui la diagnosi forzando l'interfaccia in italiano:
-./Launch-Dokkan-EZALink --lang it --doctor
+./Dokkan-Scouter --lang it --doctor
 
 # Avvia direttamente la scalata continua dell'EZA senza conferme:
-./Launch-Dokkan-EZALink --eza
+./Dokkan-Scouter --eza
 
 # Esegui 30 run di Link Leveling combinando carte UR e LR:
-./Launch-Dokkan-EZALink --link 30 --ur --lr
+./Dokkan-Scouter --link 30 --ur --lr
 
 # Esegui il Link Leveling filtrando solo le carte LR:
-./Launch-Dokkan-EZALink --link --lr
+./Dokkan-Scouter --link --lr
 
-# Scansiona l'intero box di carte e aggiorna ~/.dokkan-farmer/user_box.json:
-./Launch-Dokkan-EZALink --scan-box
+# Scansiona l'intero box di carte e aggiorna ~/.dokkan-scouter/user_box.json:
+./Dokkan-Scouter --scan-box
 
 # Scansiona le prime 100 carte del box:
-./Launch-Dokkan-EZALink --scan-box 100
+./Dokkan-Scouter --scan-box 100
 
 # Apri la finestra video di mirroring dello smartphone sul computer:
-./Launch-Dokkan-EZALink --scrcpy
+./Dokkan-Scouter --scrcpy
 ```
 
 ---
 
-## ⌨️ 3. Console Interattiva CLI (`dokkan-farmer>`)
+## ⌨️ 3. Console Interattiva CLI (`dokkan-scouter>`)
 
 Eseguire il file senza parametri avvia la console interattiva Rich con log colorati in tempo reale e statistiche di farming.
 
@@ -121,7 +121,7 @@ Eseguire il file senza parametri avvia la console interattiva Rich con log color
 | `eza` | `eza [livello\|auto]` | Apre il menu interattivo DokkanDB (frecce e ricerca) o avvia la scalata fino a 999 |
 | `link` | `link [run] [--ur] [--lr] [--boost]` | Apre il menu a tendina interattivo per la scelta dello stage (Area 39 Stage 3, Area 35 Stage 1, Stanza dello Spirito e del Tempo). Supporta i flag cumulabili `--ur` e `--lr`. Riavvia istantaneamente tramite "Attempt Again" e controlla i filtri solo alla Run 1 |
 | `stage` / `farm` | `stage [run] [--boost]` | Ripete il clear dello stage selezionato manualmente nel gioco finché non finisce la stamina (o per N run). Utilizza "Attempt Again" per riavviare istantaneamente e termina in automatico non appena la stamina si esaurisce |
-| `scan-box` | `scan-box [max]` | Scansiona il box di carte a cicli di scorrimento continui, estraendo titoli, stelle rainbow, copie e salvando in `~/.dokkan-farmer/user_box.json` con log di debug in `~/.dokkan-farmer/box_scan.log` |
+| `scan-box` | `scan-box [max]` | Scansiona il box di carte a cicli di scorrimento continui, estraendo titoli, stelle rainbow, copie e salvando in `~/.dokkan-scouter/user_box.json` con log di debug in `~/.dokkan-scouter/box_scan.log` |
 | `ai-run` | `ai-run [stage_id]` | Avvia il loop autonomo Trial & Error con telemetria di combattimento contro i boss di Red Zone e Blue Zone (es. `10101`, `20101`, `rz_broly`) |
 | `challenge` / `ai-team` | `challenge [evento]` | Sintetizza la squadra e le rotazioni ottimali per le missioni tramite AI dal box scansionato |
 | `status` | `status` | Mostra lo stato attuale del bot, le statistiche Zeni e l'attività in corso |
@@ -136,12 +136,12 @@ Eseguire il file senza parametri avvia la console interattiva Rich con log color
 
 ## 🧠 4. AI Autonomous Endgame Runner & Box Scanner (Red Zone / Blue Zone)
 
-Dokkan-EZALink-Farmer combina un Risolutore di Vincoli Matematici (`DokkanConstraintSolver`) con una memoria episodica per affrontare e superare in completa autonomia gli stage più difficili di Dokkan Battle:
+Dokkan-Scouter combina un Risolutore di Vincoli Matematici (`DokkanConstraintSolver`) con una memoria episodica per affrontare e superare in completa autonomia gli stage più difficili di Dokkan Battle:
 
 ### 1. Scansione del Box (`scan-box`):
-Esegue la scansione visiva del box tramite OCR on-device, interroga DokkanDB per arricchire abilità passive, skill leader e link skill, salvando l'inventario in `~/.dokkan-farmer/user_box.json` e memorizzando costantemente i log di debug in `~/.dokkan-farmer/box_scan.log`.
+Esegue la scansione visiva del box tramite OCR on-device, interroga DokkanDB per arricchire abilità passive, skill leader e link skill, salvando l'inventario in `~/.dokkan-scouter/user_box.json` e memorizzando costantemente i log di debug in `~/.dokkan-scouter/box_scan.log`.
 ```bash
-dokkan-farmer scan-box
+dokkan-scouter scan-box
 ```
 
 ### 2. Catalogo Boss Endgame (`boss_stages.json`):
@@ -168,14 +168,14 @@ Contiene gli stage iconici completi di fasi sequenziali, elementi e gimmick real
 
 ```bash
 # Esempio di esecuzione:
-dokkan-farmer ai-run --stage 10101
+dokkan-scouter ai-run --stage 10101
 ```
 
 ---
 
 ## 🛠️ 5. Compilazione dell'Eseguibile Standalone (`build_exe.py`)
 
-Se modifichi il codice sorgente e desideri ricompilare il pacchetto `dist/Launch-Dokkan-EZALink`:
+Se modifichi il codice sorgente e desideri ricompilare il pacchetto `dist/Dokkan-Scouter`:
 
 ```bash
 # Compilazione in cartella distribuibile (--onedir)
@@ -189,4 +189,4 @@ Lo script di compilazione include automaticamente:
 2. Modalità `console=True` (binario console puro, zero interfacce grafiche pesanti).
 3. Tutti i template grafici di Dokkan da `templates/glb/`.
 4. Copia di `config/settings.yaml`, cataloghi traduzioni `locales/` e guide in `docs/`.
-5. Creazione dei file 1-click (`Launch-Dokkan-EZALink.bat`, `Launch-Dokkan-EZALink.command`, `Launch-Dokkan-EZALink.sh`).
+5. Creazione dei file 1-click (`Dokkan-Scouter.bat`, `Dokkan-Scouter.command`, `Dokkan-Scouter.sh`).

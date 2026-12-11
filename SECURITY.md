@@ -7,7 +7,7 @@
 | v1.0.x  | :white_check_mark: |
 | < v1.0  | :x:                |
 
-We strongly advise all users to always run the latest release available on [GitHub Releases](https://github.com/SolaneHub/Dokkan-EZALink-Farmer/releases).
+We strongly advise all users to always run the latest release available on [GitHub Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases).
 
 ---
 
@@ -22,10 +22,10 @@ All executables published under GitHub Releases undergo rigorous automated verif
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability or security-sensitive issue within Dokkan-EZALink-Farmer, please do **NOT** open a public issue.
+If you discover a security vulnerability or security-sensitive issue within Dokkan-Scouter, please do **NOT** open a public issue.
 
 Instead, please report it privately:
-- Through GitHub's [Private Vulnerability Reporting](https://github.com/SolaneHub/Dokkan-EZALink-Farmer/security/advisories/new) feature on the repository.
+- Through GitHub's [Private Vulnerability Reporting](https://github.com/SolaneHub/Dokkan-Scouter/security/advisories/new) feature on the repository.
 - Or by contacting the maintainer directly via GitHub profile.
 
 Reports will be acknowledged promptly and investigated as quickly as possible.
