@@ -15,15 +15,15 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 DEFAULT_CHECKSUM_FILES: tuple[Path, ...] = (
-    Path("dokkan-eza-link-windows.zip"),
-    Path("dokkan-eza-link-macos.zip"),
-    Path("dokkan-eza-link-linux-x64.zip"),
+    Path("dokkan-scouter-windows.zip"),
+    Path("dokkan-scouter-macos.zip"),
+    Path("dokkan-scouter-linux-x64.zip"),
 )
 DEFAULT_CHECKSUMS_OUTPUT = Path("SHA256SUMS.txt")
 DEFAULT_CHANGELOG_PATH = Path("CHANGELOG.md")
 DEFAULT_RELEASE_NOTES_OUTPUT = Path("RELEASE_NOTES.md")
 DEFAULT_PYPROJECT_PATH = Path("pyproject.toml")
-DEFAULT_VERSION_PATH = Path("src/dokkan_eza_link_farmer/_version.py")
+DEFAULT_VERSION_PATH = Path("src/dokkan_scouter/_version.py")
 
 
 def _sha256_file(path: Path) -> str:
@@ -105,7 +105,7 @@ def resolve_release_tag(
 
     raise ValueError(
         "Unable to resolve release version. Neither input tag/ref, pyproject.toml, "
-        "nor src/dokkan_eza_link_farmer/_version.py provided a valid version string."
+        "nor src/dokkan_scouter/_version.py provided a valid version string."
     )
 
 

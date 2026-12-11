@@ -1,4 +1,4 @@
-"""Cross-OS 4-tier verification matrix orchestrator for Dokkan-EZALink-Farmer.
+"""Cross-OS 4-tier verification matrix orchestrator for Dokkan-Scouter.
 
 Supports four execution granularities:
 - fast:    Ruff lint/format, Pyright, fast in-memory tests (SLA < 20.0s)
@@ -101,6 +101,7 @@ _COMMON_CHECKS: list[MatrixStep] = [
             "pytest",
             "tests/ci/test_architectural_invariants.py",
             "tests/ci/test_version_parity.py",
+            "tests/ci/test_persistence_contracts.py",
             "-q",
         ),
         env_overrides=_THREAD_GUARDS,
@@ -133,6 +134,7 @@ _RELEASE_EXTRA_STEPS: list[MatrixStep] = [
             "ci",
             "--ignore=tests/ci/test_architectural_invariants.py",
             "--ignore=tests/ci/test_version_parity.py",
+            "--ignore=tests/ci/test_persistence_contracts.py",
             "-v",
         ),
         env_overrides=_THREAD_GUARDS,
@@ -204,7 +206,7 @@ def get_steps_for_tier(tier: TierName) -> list[MatrixStep]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for the verification matrix runner."""
     parser = argparse.ArgumentParser(
-        description="Run Dokkan-EZALink-Farmer verification matrix at the specified granularity."
+        description="Run Dokkan-Scouter verification matrix at the specified granularity."
     )
     parser.add_argument(
         "--tier",
@@ -283,7 +285,7 @@ def run_tier(tier: TierName, *, strict_sla: bool = False) -> int:
     total_start = time.monotonic()
 
     print("=" * 72)
-    print(f"  DOKKAN-EZALINK-FARMER — MATRIX RUNNER (TIER: {tier.upper()})")
+    print(f"  DOKKAN-SCOUTER — MATRIX RUNNER (TIER: {tier.upper()})")
     print("=" * 72)
 
     parallel_steps = [step for step in steps if step.name not in BENCHMARK_STEP_NAMES]

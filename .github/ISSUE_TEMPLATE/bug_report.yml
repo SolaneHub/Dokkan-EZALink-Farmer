@@ -11,7 +11,7 @@ body:
     id: os
     attributes:
       label: Operating System
-      description: What operating system are you running Dokkan-EZALink-Farmer on?
+      description: What operating system are you running Dokkan-Scouter on?
       options:
         - Windows 11 (64-bit)
         - Windows 10 (64-bit)
@@ -26,8 +26,8 @@ body:
       label: Execution Environment
       description: How are you running the application?
       options:
-        - Standalone Pre-Compiled Release (Launch-Dokkan-EZALink)
-        - Python Source via uv (uv run dokkan-farmer)
+        - Standalone Pre-Compiled Release (Dokkan-Scouter)
+        - Python Source via uv (uv run dokkan-scouter)
         - Python Source via pip / virtualenv
     validations:
       required: true
@@ -50,7 +50,7 @@ body:
     id: version
     attributes:
       label: Application Version
-      description: Which version of Dokkan-EZALink-Farmer are you using? (e.g. v1.0.3)
+      description: Which version of Dokkan-Scouter are you using? (e.g. v1.0.3)
       placeholder: "v1.0.3"
     validations:
       required: true
@@ -68,8 +68,8 @@ body:
       label: Steps to Reproduce
       description: How can maintainers reproduce the behavior?
       placeholder: |
-        1. Connect device with 'uv run dokkan-farmer --doctor'
-        2. Launch with 'uv run dokkan-farmer --eza 50'
+        1. Connect device with 'uv run dokkan-scouter --doctor'
+        2. Launch with 'uv run dokkan-scouter --eza 50'
         3. Observe freeze at result screen...
     validations:
       required: true
@@ -77,7 +77,7 @@ body:
     id: logs
     attributes:
       label: Terminal Logs / Doctor Diagnostics
-      description: Paste the output of `uv run dokkan-farmer --doctor` or error tracebacks here.
+      description: Paste the output of `uv run dokkan-scouter --doctor` or error tracebacks here.
       render: shell
     validations:
       required: false
