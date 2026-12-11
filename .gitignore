@@ -44,7 +44,7 @@ cache/
 !templates/**/*.png
 !assets/**/*.png
 !docs/**/*.*
-!src/dokkan_eza_link_farmer/assets/**/*.*
+!src/dokkan_scouter/assets/**/*.*
 !tests/fixtures/**/*.png
 # Local User Configurations & Box Caches
 /config/

@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "dokkan-eza-link-farmer"
+name = "dokkan-scouter"
 version = "3.8.0"
 description = "Specialized endgame automation for DBZ Dokkan Battle - Extreme Z-Battle (EZA 999 Zeni), Link Leveling, Character Box Scanner & AI Team Builder"
 readme = "README.md"
@@ -23,7 +23,6 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Games/Entertainment",
 ]
 dependencies = [
@@ -49,10 +48,10 @@ dev = [
 link-mode = "copy"
 
 [project.scripts]
-dokkan-farmer = "dokkan_eza_link_farmer.__main__:main"
+dokkan-scouter = "dokkan_scouter.__main__:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/dokkan_eza_link_farmer"]
+packages = ["src/dokkan_scouter"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -125,20 +124,19 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"src/dokkan_eza_link_farmer/automation/**" = ["BLE001"]
-"src/dokkan_eza_link_farmer/integrations/**" = ["BLE001"]
-"src/dokkan_eza_link_farmer/ui/**" = ["BLE001"]
-"src/dokkan_eza_link_farmer/ai/endgame/**" = ["BLE001"]
-"src/dokkan_eza_link_farmer/core/bot_engine.py" = ["BLE001"]
-"src/dokkan_eza_link_farmer/core/updater.py" = ["BLE001"]
-"src/dokkan_eza_link_farmer/__main__.py" = ["BLE001"]
+"src/dokkan_scouter/automation/**" = ["BLE001"]
+"src/dokkan_scouter/integrations/**" = ["BLE001"]
+"src/dokkan_scouter/ui/**" = ["BLE001"]
+"src/dokkan_scouter/core/bot_engine.py" = ["BLE001"]
+"src/dokkan_scouter/core/updater.py" = ["BLE001"]
+"src/dokkan_scouter/__main__.py" = ["BLE001"]
 "tests/**" = ["S101", "S102", "S301", "S311", "SLF001", "INP001", "BLE001", "S110"]
 "tools/**" = ["S101", "INP001", "S103", "S311", "S605", "BLE001", "S110"]
 ".github/scripts/**" = ["S101", "INP001", "S310", "PERF203", "BLE001", "S110"]
 "build_exe.py" = ["INP001", "S103", "BLE001", "S110"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["dokkan_eza_link_farmer"]
+known-first-party = ["dokkan_scouter"]
 
 [tool.pyright]
 include = ["src", "build_exe.py", "tools", "tests", ".github/scripts"]
@@ -161,5 +159,5 @@ reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportUnnecessaryTypeIgnoreComment = true
 executionEnvironments = [
-    { root = "src/dokkan_eza_link_farmer/ai", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
+    { root = "src/dokkan_scouter/ai", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
 ]

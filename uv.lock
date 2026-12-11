@@ -165,7 +165,7 @@ wheels = [
 ]
 
 [[package]]
-name = "dokkan-eza-link-farmer"
+name = "dokkan-scouter"
 version = "3.8.0"
 source = { editable = "." }
 dependencies = [

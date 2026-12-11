@@ -1,9 +1,9 @@
 """
-Build script to compile Dokkan-EZALink-Farmer into a standalone distribution in dist/.
-Produces standalone, zero-dependency distribution with Launch-Dokkan-EZALink executable and launchers:
-- Windows: dist/Launch-Dokkan-EZALink/ (Launch-Dokkan-EZALink.exe & Launch-Dokkan-EZALink.bat)
-- macOS: dist/Launch-Dokkan-EZALink/ (Launch-Dokkan-EZALink & Launch-Dokkan-EZALink.command)
-- Linux: dist/Launch-Dokkan-EZALink/ (Launch-Dokkan-EZALink & Launch-Dokkan-EZALink.sh)
+Build script to compile Dokkan-Scouter into a standalone distribution in dist/.
+Produces standalone, zero-dependency distribution with Dokkan-Scouter executable and launchers:
+- Windows: dist/Dokkan-Scouter/ (Dokkan-Scouter.exe & Dokkan-Scouter.bat)
+- macOS: dist/Dokkan-Scouter/ (Dokkan-Scouter & Dokkan-Scouter.command)
+- Linux: dist/Dokkan-Scouter/ (Dokkan-Scouter & Dokkan-Scouter.sh)
 
 Usage:
   python build_exe.py
@@ -69,8 +69,8 @@ def build(onefile: bool = False) -> None:
 
     # 2. Paths configuration
     root_dir = os.path.abspath(os.path.dirname(__file__))
-    main_py = os.path.join(root_dir, "src", "dokkan_eza_link_farmer", "__main__.py")
-    pkg_assets_dir = os.path.join(root_dir, "src", "dokkan_eza_link_farmer", "assets")
+    main_py = os.path.join(root_dir, "src", "dokkan_scouter", "__main__.py")
+    pkg_assets_dir = os.path.join(root_dir, "src", "dokkan_scouter", "assets")
 
     templates_dir = (
         os.path.join(pkg_assets_dir, "templates")
@@ -93,14 +93,14 @@ def build(onefile: bool = False) -> None:
     add_templates = f"{templates_dir}{sep}templates"
     add_locales = f"{locales_dir}{sep}locales"
     add_config = f"{config_dir}{sep}config"
-    add_pkg_assets = f"{pkg_assets_dir}{sep}dokkan_eza_link_farmer/assets"
+    add_pkg_assets = f"{pkg_assets_dir}{sep}dokkan_scouter/assets"
 
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
         "--name",
-        "Launch-Dokkan-EZALink",
+        "Dokkan-Scouter",
         "--console",
         "--clean",
         "--noconfirm",
@@ -115,7 +115,7 @@ def build(onefile: bool = False) -> None:
         "--paths",
         os.path.join(root_dir, "src"),
         "--collect-submodules",
-        "dokkan_eza_link_farmer",
+        "dokkan_scouter",
         "--hidden-import",
         "cv2",
         "--hidden-import",
@@ -152,44 +152,44 @@ def build(onefile: bool = False) -> None:
 
     # 3. Post-build distribution directory setup
     print("\n📦 Setting up distribution package in dist/...")
-    target_output_dir = dist_dir if onefile else os.path.join(dist_dir, "Launch-Dokkan-EZALink")
+    target_output_dir = dist_dir if onefile else os.path.join(dist_dir, "Dokkan-Scouter")
 
     copy_docs(root_dir, target_output_dir)
 
     # Generate 1-click desktop launcher for the target OS
     if sys.platform == "win32":
-        launcher_bat = os.path.join(target_output_dir, "Launch-Dokkan-EZALink.bat")
+        launcher_bat = os.path.join(target_output_dir, "Dokkan-Scouter.bat")
         with open(launcher_bat, "w", encoding="utf-8") as f:
-            f.write('@echo off\r\ncd /d "%~dp0"\r\nLaunch-Dokkan-EZALink.exe %*\r\npause\r\n')
-        print("✓ Created 1-click launcher: Launch-Dokkan-EZALink.bat (Windows)")
+            f.write('@echo off\r\ncd /d "%~dp0"\r\nDokkan-Scouter.exe %*\r\npause\r\n')
+        print("✓ Created 1-click launcher: Dokkan-Scouter.bat (Windows)")
     elif sys.platform == "darwin":
-        launcher_mac = os.path.join(target_output_dir, "Launch-Dokkan-EZALink.command")
+        launcher_mac = os.path.join(target_output_dir, "Dokkan-Scouter.command")
         with open(launcher_mac, "w", encoding="utf-8", newline="\n") as f:
             f.write(
                 "#!/bin/bash\n"
                 'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
                 'cd "$DIR"\n'
                 'xattr -dr com.apple.quarantine "$DIR" 2>/dev/null || true\n'
-                'if [ -f "./Launch-Dokkan-EZALink" ]; then\n'
-                '    ./Launch-Dokkan-EZALink "$@"\n'
-                'elif [ -f "./dokkan-eza-link" ]; then\n'
-                '    ./dokkan-eza-link "$@"\n'
+                'if [ -f "./Dokkan-Scouter" ]; then\n'
+                '    ./Dokkan-Scouter "$@"\n'
+                'elif [ -f "./dokkan-scouter" ]; then\n'
+                '    ./dokkan-scouter "$@"\n'
                 "fi\n"
             )
         with contextlib.suppress(Exception):
             os.chmod(launcher_mac, 0o755)
-        print("✓ Created 1-click launcher: Launch-Dokkan-EZALink.command (macOS)")
+        print("✓ Created 1-click launcher: Dokkan-Scouter.command (macOS)")
     else:
-        launcher_linux = os.path.join(target_output_dir, "Launch-Dokkan-EZALink.sh")
+        launcher_linux = os.path.join(target_output_dir, "Dokkan-Scouter.sh")
         with open(launcher_linux, "w", encoding="utf-8", newline="\n") as f:
             f.write(
-                '#!/bin/bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\ncd "$DIR"\n./Launch-Dokkan-EZALink\n'
+                '#!/bin/bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\ncd "$DIR"\n./Dokkan-Scouter\n'
             )
         with contextlib.suppress(Exception):
             os.chmod(launcher_linux, 0o755)
-        print("✓ Created 1-click launcher: Launch-Dokkan-EZALink.sh (Linux)")
+        print("✓ Created 1-click launcher: Dokkan-Scouter.sh (Linux)")
 
-    bin_name = "Launch-Dokkan-EZALink.exe" if sys.platform == "win32" else "Launch-Dokkan-EZALink"
+    bin_name = "Dokkan-Scouter.exe" if sys.platform == "win32" else "Dokkan-Scouter"
     bin_path = os.path.join(target_output_dir, bin_name)
 
     print("\n" + "=" * 60)
@@ -199,18 +199,16 @@ def build(onefile: bool = False) -> None:
     print(f"Terminal binary:        {bin_path}")
     print("\nYou can test it now from your terminal:")
     if sys.platform == "win32":
-        print(f"  .\\dist\\Launch-Dokkan-EZALink\\{bin_name} --doctor")
-        print(f"  .\\dist\\Launch-Dokkan-EZALink\\{bin_name} --lang it --doctor")
+        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --doctor")
+        print(f"  .\\dist\\Dokkan-Scouter\\{bin_name} --lang it --doctor")
     else:
-        print(f"  ./dist/Launch-Dokkan-EZALink/{bin_name} --doctor")
-        print(f"  ./dist/Launch-Dokkan-EZALink/{bin_name} --lang it --doctor")
+        print(f"  ./dist/Dokkan-Scouter/{bin_name} --doctor")
+        print(f"  ./dist/Dokkan-Scouter/{bin_name} --lang it --doctor")
     print("=" * 60)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Standalone terminal builder for Dokkan-EZALink-Farmer"
-    )
+    parser = argparse.ArgumentParser(description="Standalone terminal builder for Dokkan-Scouter")
     parser.add_argument(
         "--onefile",
         action="store_true",
