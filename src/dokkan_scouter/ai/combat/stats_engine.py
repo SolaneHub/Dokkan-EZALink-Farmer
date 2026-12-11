@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
+from dokkan_scouter.ai.parsers._coerce import safe_float, safe_int
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
@@ -87,46 +88,32 @@ class StructuredDefenseProfile:
     temp_pre_hit_guard: bool = False
 
 
-def _to_int(val: Any, default: int = 0) -> int:
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return default
-
-
-def _to_float(val: Any, default: float = 0.0) -> float:
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return default
-
-
 def _is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
     """Return True if row is unconditional or an Entrance-turn (causality_type=34) buff."""
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
     for c in causality_rows:
-        ctype = _to_int(c.get("causality_type"), -1)
+        ctype = safe_int(c.get("causality_type"), -1)
         if ctype in _CONDITIONAL_CAUSALITY_TYPES:
             return False
-    return all(_to_int(c.get("causality_type"), -1) == 34 for c in causality_rows)
+    return all(safe_int(c.get("causality_type"), -1) == 34 for c in causality_rows)
 
 
 def _is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
     """Return True if a Phase 2 row is unconditional, SA-triggered, or <=18 Ki on attack."""
-    if _to_int(row.get("probability"), 100) < 100:
+    if safe_int(row.get("probability"), 100) < 100:
         return False
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return True
-    timing = _to_int(row.get("exec_timing_type"), -1)
+    timing = safe_int(row.get("exec_timing_type"), -1)
     for c in causality_rows:
-        ctype = _to_int(c.get("causality_type"), -1)
+        ctype = safe_int(c.get("causality_type"), -1)
         if ctype in _PHASE_2_ATTACK_CAUSALITY_TYPES:
             continue
         # DokkanDB Ki-meter SA trigger (causality_type=3, <=18 Ki => cau_val1 in [0, 600])
-        if ctype == 3 and timing in (4, 7) and 0 <= _to_int(c.get("cau_val1"), 0) <= 600:
+        if ctype == 3 and timing in (4, 7) and 0 <= safe_int(c.get("cau_val1"), 0) <= 600:
             continue
         return False
     return True
@@ -138,21 +125,21 @@ def _is_filtered_ally_support_row(row: dict[str, Any]) -> bool:
     DokkanDB's stats calculator does not unconditionally credit filtered ally support rows to self.
     """
     return (
-        _to_int(row.get("target_type"), 0) == 2
-        and _to_int(row.get("sub_target_type_set_id"), 0) > 0
+        safe_int(row.get("target_type"), 0) == 2
+        and safe_int(row.get("sub_target_type_set_id"), 0) > 0
     )
 
 
 def _is_slot23_position_row(row: dict[str, Any]) -> bool:
     """Return True if a timing=11 row targets Slot 2 or Slot 3 (causality_type=19, cau_val1 in {1, 2})."""
-    if _to_int(row.get("probability"), 100) < 100:
+    if safe_int(row.get("probability"), 100) < 100:
         return False
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
         return False
-    if not all(_to_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
+    if not all(safe_int(c.get("causality_type"), -1) == 19 for c in causality_rows):
         return False
-    return any(_to_int(c.get("cau_val1"), -1) in (1, 2) for c in causality_rows)
+    return any(safe_int(c.get("cau_val1"), -1) in (1, 2) for c in causality_rows)
 
 
 _SA_DEF_EXPLICIT_RE = re.compile(
@@ -196,39 +183,41 @@ def _extract_sa_def_raise_pct(card: dict[str, Any]) -> float:
 
 
 def _extract_def_pct(row: dict[str, Any]) -> float:
-    eff = _to_int(row.get("efficacy_type"), -1)
-    calc = _to_int(row.get("calc_option"), -1)
+    eff = safe_int(row.get("efficacy_type"), -1)
+    calc = safe_int(row.get("calc_option"), -1)
     if calc != 2:
         return 0.0
     if eff == 2:
-        return _to_float(row.get("eff_value1"))
+        return safe_float(row.get("eff_value1"))
     if eff == 3:
-        return _to_float(row.get("eff_value2"))
+        return safe_float(row.get("eff_value2"))
     return 0.0
 
 
 def _extract_dr_pct(row: dict[str, Any]) -> float:
-    eff = _to_int(row.get("efficacy_type"), -1)
-    calc = _to_int(row.get("calc_option"), -1)
-    prob = _to_int(row.get("probability"), 100)
+    eff = safe_int(row.get("efficacy_type"), -1)
+    calc = safe_int(row.get("calc_option"), -1)
+    prob = safe_int(row.get("probability"), 100)
     if prob < 100:
         return 0.0
     if eff == 13 and calc in (0, 2):
         # In DokkanDB, efficacy_type=13 stores residual damage taken % (e.g. 60 => 40% DR).
-        return max(0.0, 100.0 - _to_float(row.get("eff_value1")))
+        return max(0.0, 100.0 - safe_float(row.get("eff_value1")))
     return 0.0
 
 
 def _extract_dodge_pct(row: dict[str, Any]) -> float:
-    eff = _to_int(row.get("efficacy_type"), -1)
-    calc = _to_int(row.get("calc_option"), -1)
-    if eff == 91 and (calc == 2 or (calc == 0 and _to_int(row.get("eff_value1")) == 100)):
-        return _to_float(row.get("eff_value1"))
+    eff = safe_int(row.get("efficacy_type"), -1)
+    calc = safe_int(row.get("calc_option"), -1)
+    if eff == 91 and (calc == 2 or (calc == 0 and safe_int(row.get("eff_value1")) == 100)):
+        return safe_float(row.get("eff_value1"))
     return 0.0
 
 
 def _is_guard_row(row: dict[str, Any]) -> bool:
-    return _to_int(row.get("efficacy_type"), -1) == 78 and _to_int(row.get("calc_option"), -1) == 0
+    return (
+        safe_int(row.get("efficacy_type"), -1) == 78 and safe_int(row.get("calc_option"), -1) == 0
+    )
 
 
 def _compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
@@ -238,16 +227,18 @@ def _compute_base_def_55(card: dict[str, Any], stats: dict[str, Any]) -> int:
         tbl = stats.get(table_key)
         if isinstance(tbl, dict):
             tbl_dict = cast("dict[Any, Any]", tbl)
-            val_55 = _to_int(tbl_dict.get("55") if "55" in tbl_dict else tbl_dict.get(55), 0)
+            val_55 = safe_int(tbl_dict.get("55") if "55" in tbl_dict else tbl_dict.get(55), 0)
             if val_55 > 0:
                 return val_55
-    eza_def = _to_int(stats.get("def_max_eza"))
+    eza_def = safe_int(stats.get("def_max_eza"))
     base_def = (
-        eza_def if eza_def > 0 else (_to_int(stats.get("def_max")) or _to_int(card.get("def_max")))
+        eza_def
+        if eza_def > 0
+        else (safe_int(stats.get("def_max")) or safe_int(card.get("def_max")))
     )
     if base_def <= 0:
         return 0
-    rarity = _to_int(card.get("rarity"))
+    rarity = safe_int(card.get("rarity"))
     # Standard DFE/LR/summonable UR receive +2000 DEF at 55%; F2P/lower-rarity receive +1200.
     hipo_bonus = 2000 if rarity >= 4 else 1200
     return base_def + hipo_bonus
@@ -431,7 +422,7 @@ def compute_defense_profile(
             temp_dr_turns=0,
             sa_def_raise_pct=0.0,
         )
-    element = _to_int(card.get("element"), -1)
+    element = safe_int(card.get("element"), -1)
     int_free_dodge = 5.0 if element in INT_ELEMENTS else 0.0
 
     if link_ids:
@@ -483,13 +474,13 @@ def compute_defense_profile(
     for row in rows:
         if _is_filtered_ally_support_row(row):
             continue
-        timing = _to_int(row.get("exec_timing_type"), -1)
-        turn = _to_int(row.get("turn"), 1)
-        is_once = _to_int(row.get("is_once"), 0)
+        timing = safe_int(row.get("exec_timing_type"), -1)
+        turn = safe_int(row.get("turn"), 1)
+        is_once = safe_int(row.get("is_once"), 0)
 
         if timing in PHASE_1_TIMINGS and _is_unconditional_or_entrance(row):
             raw_turn = row.get("turn")
-            is_t1_only = is_once == 1 and raw_turn is not None and _to_int(raw_turn, 0) <= 1
+            is_t1_only = is_once == 1 and raw_turn is not None and safe_int(raw_turn, 0) <= 1
             phase1_def_pct += _extract_def_pct(row)
             dr = _extract_dr_pct(row)
             if dr > 0:
@@ -515,24 +506,24 @@ def compute_defense_profile(
         elif timing in PHASE_2_TIMINGS and _is_phase2_attack_eligible(row):
             phase2_def_pct += _extract_def_pct(row)
             post_attack_dr_add += _extract_dr_pct(row)
-            eff = _to_int(row.get("efficacy_type"), -1)
-            v3 = _to_int(row.get("eff_value3"), -1)
+            eff = safe_int(row.get("efficacy_type"), -1)
+            v3 = safe_int(row.get("eff_value3"), -1)
             # Incremental DEF per attack performed (efficacy_type=98, eff_value3=1): 1 attack conservative
-            if eff == 98 and v3 == 1 and _to_int(row.get("calc_option"), -1) == 2:
-                step = _to_float(row.get("eff_value1"))
-                cap = _to_float(row.get("eff_value2"))
+            if eff == 98 and v3 == 1 and safe_int(row.get("calc_option"), -1) == 2:
+                step = safe_float(row.get("eff_value1"))
+                cap = safe_float(row.get("eff_value2"))
                 phase2_def_pct += min(cap, step) if cap > 0 else step
             # Incremental within-the-turn DR per attack (efficacy_type=98, eff_value3=4, turn=1)
             elif timing == 4 and eff == 98 and v3 == 4 and turn == 1:
-                step = _to_float(row.get("eff_value1"))
-                cap = _to_float(row.get("eff_value2"))
+                step = safe_float(row.get("eff_value1"))
+                cap = safe_float(row.get("eff_value2"))
                 post_attack_dr_add += min(cap, step * 3.0) if cap > 0 else step * 3.0
             if _is_guard_row(row):
                 post_attack_guard = True
         elif (
             timing == 6
             and not (row.get("causality_rows") or [])
-            and _to_int(row.get("probability"), 100) >= 100
+            and safe_int(row.get("probability"), 100) >= 100
         ):
             # Unconditional "when receiving an attack" buffs: DEF multiplies in Phase 2, DR/Guard apply pre-hit.
             phase2_def_pct += _extract_def_pct(row)
@@ -628,7 +619,7 @@ def compute_card_mechanics(
     tids = tuple(
         t
         for x in (cast("list[Any]", raw_tids) if isinstance(raw_tids, list) else [])
-        if (t := _to_int(x, 0)) > 0
+        if (t := safe_int(x, 0)) > 0
     )
     standby_form_card = (
         stats_client.get_card(tids[0], region=region, cache_only=cache_only)
@@ -727,7 +718,7 @@ def hydrate_defense_profiles(
                 raw_tids: Any = card.get("transformation_ids") or []
                 if isinstance(raw_tids, list):
                     for raw_tid in cast("list[Any]", raw_tids):
-                        tid = _to_int(raw_tid, 0)
+                        tid = safe_int(raw_tid, 0)
                         if tid > 0 and tid not in seen:
                             queue.append(tid)
     if hydrated > 0:

@@ -88,7 +88,7 @@ def _add_farming_and_ai_arguments(parser: argparse.ArgumentParser) -> None:
         nargs="?",
         const="",
         default=None,
-        help="Directly start autonomous AI Endgame Trial & Error run (e.g. --ai-run --stage 10101)",
+        help="Directly start autonomous AI Endgame Trial & Error run (e.g. --ai-run --stage 17370143)",
     )
     parser.add_argument(
         "--scan-box",
@@ -187,7 +187,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         nargs="?",
         const="",
         default=None,
-        help="Specify stage for farming, or target stage for AI Endgame run (e.g. 10101, rz_broly)",
+        help="Specify stage for farming, or target stage for AI Endgame run (e.g. 17370143)",
     )
     parser.add_argument(
         "--dry-run",

@@ -1,7 +1,6 @@
 """Endgame Boss Catalog with dynamic DokkanDB fetching and local stage cache.
 
-Persists normalized ``BossStage`` payloads under ``~/.dokkan-scouter/cache/stages/``
-and maintains legacy alias mappings (e.g. ``rz_broly`` / ``10101`` -> ``17370143``).
+Persists normalized ``BossStage`` payloads under ``~/.dokkan-scouter/cache/stages/``.
 Static JSON loading is supported only when ``file_path`` is explicitly supplied
 (e.g. offline test fixtures).
 """
@@ -23,28 +22,6 @@ from dokkan_scouter.core.system_tools import AppPaths, atomic_write_json
 logger = logging.getLogger(__name__)
 
 DEFAULT_STAGE_CACHE_TTL_SECONDS = 43200
-
-# Maps legacy catalog slugs and 5-digit stage IDs to (event_id, stage_id) on DokkanDB.
-LEGACY_STAGE_ALIASES: dict[str, tuple[int, int]] = {
-    "rz_broly": (1737, 17370143),
-    "10101": (1737, 17370143),
-    "rz_cell_max": (1737, 17370263),
-    "10102": (1737, 17370263),
-    "rz_zamasu": (1737, 17370313),
-    "10103": (1737, 17370313),
-    "rz_kid_buu": (1737, 17370423),
-    "10104": (1737, 17370423),
-    "rz_omega": (1737, 17370073),
-    "10105": (1737, 17370073),
-    "smb_beast_gohan": (1738, 17380083),
-    "20101": (1738, 17380083),
-    "smb_gogeta": (1738, 17380073),
-    "20102": (1738, 17380073),
-    "smb_evo_ui": (1738, 17380143),
-    "20103": (1738, 17380143),
-    "rz_pure_saiyans_6": (1737, 17370765),
-    "stage_76": (1737, 17370765),
-}
 
 
 def get_stage_cache_dir(cache_dir: str | Path | None = None) -> Path:
@@ -186,9 +163,6 @@ def load_boss_catalog(
         for alias in cast("list[Any]", raw_dict.get("aliases") or []):
             if isinstance(alias, str) and alias.strip():
                 catalog[alias.strip().lower()] = stage
-        for alias_key, (_ev_id, target_st_id) in LEGACY_STAGE_ALIASES.items():
-            if target_st_id == stage.stage_id and alias_key not in catalog:
-                catalog[alias_key] = stage
     return catalog
 
 
@@ -490,39 +464,6 @@ def get_boss_stage(
             stage_identifier = ev_id
             key = str(ev_id)
 
-    # 2. Legacy slug / legacy 5-digit ID alias resolution
-    if key in LEGACY_STAGE_ALIASES:
-        alias_ev_id, alias_st_id = LEGACY_STAGE_ALIASES[key]
-        if use_cache and not force_refresh:
-            cached = load_cached_stage(alias_st_id, cache_dir=cache_dir)
-            if cached is not None and cached.phases:
-                return cached
-        client = _get_dokkandb_client(dokkandb)
-        if client is not None:
-            try:
-                stage = _fetch_and_cache_stage(
-                    client,
-                    alias_ev_id,
-                    alias_st_id,
-                    aliases=[key],
-                    cache_dir=cache_dir,
-                    persist=persist_cache,
-                )
-                if stage is not None and stage.phases:
-                    return stage
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-                logger.debug(
-                    "Error fetching legacy alias '%s' (%s/%s): %s",
-                    key,
-                    alias_ev_id,
-                    alias_st_id,
-                    exc,
-                )
-        if use_cache:
-            stale = load_cached_stage(alias_st_id, cache_dir=cache_dir, allow_stale=True)
-            if stale is not None:
-                return stale
-
     # 3. Cached stage hit by ID, alias, or name
     if use_cache and not force_refresh:
         cached_catalog = load_boss_catalog(cache_dir=cache_dir)
@@ -624,15 +565,11 @@ def get_boss_stage(
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             logger.debug("Error searching DokkanDB events for '%s': %s", key, exc)
 
-    raise KeyError(
-        f"Boss stage '{stage_identifier}' not found in cache or DokkanDB. "
-        f"Known aliases: {sorted(LEGACY_STAGE_ALIASES.keys())}"
-    )
+    raise KeyError(f"Boss stage '{stage_identifier}' not found in cache or DokkanDB.")
 
 
 __all__ = [
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",
-    "LEGACY_STAGE_ALIASES",
     "get_boss_stage",
     "get_cached_stage_path",
     "get_stage_cache_dir",

@@ -14,7 +14,6 @@ from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
 from dokkan_scouter.core.catalogs.boss_catalog import (
     DEFAULT_STAGE_CACHE_TTL_SECONDS,
-    LEGACY_STAGE_ALIASES,
     get_boss_stage,
     get_stage_cache_dir,
     list_boss_stages,
@@ -244,7 +243,6 @@ def load_catalog_pool(
 
 __all__ = [
     "DEFAULT_STAGE_CACHE_TTL_SECONDS",
-    "LEGACY_STAGE_ALIASES",
     "DokkanSyncer",
     "enrich_box_cards",
     "enrich_card_data",

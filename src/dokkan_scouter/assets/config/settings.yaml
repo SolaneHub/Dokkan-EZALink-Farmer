@@ -2,7 +2,6 @@ bot:
   loop_delay: 0.4
 device:
   adb_path: adb
-  package_name: com.bandainamcogames.dbzdokkanww
   scrcpy_path: scrcpy
   serial: ''
 endgame:
