@@ -83,7 +83,7 @@ def save_box(
     card_list = list(scanned_cards.values())
     if enrich and dokkandb:
         try:
-            from dokkan_scouter.ai.catalogs.syncer import enrich_box_cards
+            from dokkan_scouter.core.catalogs.syncer import enrich_box_cards
 
             card_list = enrich_box_cards(dokkandb, card_list)
             for ec in card_list:

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.models.card_models import (
     CardForm,
-    SATags,
     build_defense_profile,
     snap_potential_percentage,
 )
+from dokkan_scouter.ai.models.skill_models import SATags
 from dokkan_scouter.ai.parsers._coerce import safe_int, safe_str
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
@@ -34,8 +32,11 @@ from dokkan_scouter.ai.parsers.skill_parser import (
     parse_passive_snapshot,
     parse_sa_tags_data,
 )
-from dokkan_scouter.core.system_tools import AppPaths
-from dokkan_scouter.integrations.dokkandb.client import SUPABASE_CHAR_THUMB_URL_TEMPLATE
+
+DEFAULT_CHAR_THUMB_URL_TEMPLATE = (
+    "https://enaskhebnjtktdfszdcb.supabase.co/storage/v1/object/public/assets"
+    "/character/thumb/card_{thumb_id}_thumb_folder/card_{thumb_id}_thumb.png"
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -207,21 +208,6 @@ def _select_detail_skill_texts(
     return leader_str, passive_str, special_text
 
 
-def _load_default_cached_detail(tid: int) -> dict[str, Any] | None:
-    cache_dir = os.path.join(AppPaths.get_cache_dir(), "cards")
-    for reg in ("glb", "jp"):
-        cp = os.path.join(cache_dir, f"card_{tid}_{reg}.json")
-        if os.path.exists(cp):
-            with (
-                contextlib.suppress(OSError, json.JSONDecodeError, TypeError, ValueError),
-                open(cp, encoding="utf-8") as fh,
-            ):
-                loaded = json.load(fh)
-                if isinstance(loaded, dict):
-                    return cast("dict[str, Any]", loaded)
-    return None
-
-
 def _extract_transform_detail_fields(
     tdetail: dict[str, Any] | None,
     *,
@@ -280,7 +266,7 @@ def _parse_transformations(
     _ = (active_cond, active_eff)
     base_name = str(data.get("name") or "")
     transformations: list[CardForm] = []
-    loader = cached_detail_loader or _load_default_cached_detail
+    loader = cached_detail_loader
     trans_data = data.get("transformation_data")
     if isinstance(trans_data, list) and trans_data:
         for idx, raw_trans in enumerate(cast("list[Any]", trans_data), start=1):
@@ -299,7 +285,7 @@ def _parse_transformations(
             t_pass_text = safe_str(trans.get("passive_skill_description"), "")
             t_links = _extract_links(trans)
             t_link_ids = _safe_int_list(trans.get("link_ids") or [])
-            if (not t_pass_text or not t_links) and fid > 0:
+            if (not t_pass_text or not t_links) and fid > 0 and loader is not None:
                 d_pass, d_sa, d_links, d_lids = _extract_transform_detail_fields(
                     loader(fid),
                     card_is_eza=card_is_eza,
@@ -353,7 +339,7 @@ def _parse_transformations(
         telem = safe_int(t_elems[idx], base_element) if idx < len(t_elems) else base_element
 
         t_pass, t_sa_text, t_links, t_link_ids = _extract_transform_detail_fields(
-            loader(tid) if tid else None,
+            loader(tid) if (tid and loader is not None) else None,
             card_is_eza=card_is_eza,
             card_is_seza=card_is_seza,
             has_seza_data=has_seza_data,
@@ -429,7 +415,7 @@ def parse_card_from_dokkandb(
 
     cid = safe_int(data.get("id") or data.get("real_id"), 0)
     thumb_id = str(cid)[:-1] + "0" if cid else "0"
-    thumb_url = SUPABASE_CHAR_THUMB_URL_TEMPLATE.format(thumb_id=thumb_id)
+    thumb_url = DEFAULT_CHAR_THUMB_URL_TEMPLATE.format(thumb_id=thumb_id)
     rarity = safe_int(data.get("rarity"), 4) or 4
     element = safe_int(data.get("element"), 0)
     name = str(data.get("name") or "Unknown")
@@ -475,9 +461,10 @@ def parse_card_from_dokkandb(
     parsed_active = parse_active_skill_structured(data)
     parsed_domain = parse_domain_structured(data)
     raw_tids = _safe_int_list(data.get("transformation_ids") or [])
-    eff_loader = cached_detail_loader or _load_default_cached_detail
     standby_form_detail = (
-        eff_loader(raw_tids[0]) if (raw_tids and (standby_name or standby_eff)) else None
+        cached_detail_loader(raw_tids[0])
+        if (cached_detail_loader is not None and raw_tids and (standby_name or standby_eff))
+        else None
     )
     parsed_standby = parse_standby_structured(data, raw_tids, standby_form_data=standby_form_detail)
     transformations = _parse_transformations(

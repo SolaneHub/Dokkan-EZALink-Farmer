@@ -12,11 +12,9 @@ from dokkan_scouter.ai.models.boss_models import (
 from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-    SATags,
     parse_dodge_percentage_from_text,
 )
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
 from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
 
 __all__ = [

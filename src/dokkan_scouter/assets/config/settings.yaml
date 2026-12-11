@@ -1,8 +1,5 @@
 bot:
-  auto_restart_app: true
   loop_delay: 0.4
-  max_unknown_screens: 15
-  tap_delay: 0.2
 device:
   adb_path: adb
   package_name: com.bandainamcogames.dbzdokkanww
@@ -12,9 +9,6 @@ endgame:
   max_attempts: 5
 farming:
   eza_target_level: 999
-  friend_refresh_coords:
-  - 0.82
-  - 0.18
   friend_selection_mode: reset_on_confirm
   stamina_refill_mode: none
 language: en
@@ -32,5 +26,4 @@ link_leveling:
   use_boost: false
 vision:
   confidence_threshold: 0.78
-  debug_save_screens: false
   template_dir: templates/glb

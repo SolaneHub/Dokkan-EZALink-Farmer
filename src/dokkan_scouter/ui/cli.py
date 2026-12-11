@@ -42,8 +42,8 @@ def _get_flag_val(flags: list[str], *flag_names: str) -> str | None:
 def _resolve_boss_stage(
     dokkandb: Any, target_stage: Any, difficulty: int | str | None = None
 ) -> Any | None:
-    from dokkan_scouter.ai.catalogs.boss_catalog import resolve_stage_input
     from dokkan_scouter.ai.models.boss_models import BossStage
+    from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
 
     if isinstance(target_stage, BossStage):
         return target_stage
@@ -356,7 +356,7 @@ class TerminalCLI:
 
     def handle_enrich_box(self, args: list[str] | None = None) -> None:
         """Enriches user box (from AppPaths user_box.json) with DokkanDB deep data."""
-        from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 
         args = args or []
         force = "--force" in args or "-f" in args

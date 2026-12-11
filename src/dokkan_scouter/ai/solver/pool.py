@@ -4,18 +4,81 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from dokkan_scouter.ai.catalogs.category_catalog import get_category_id_by_name
 from dokkan_scouter.ai.combat.card_heuristics import get_effective_potential_percent
-from dokkan_scouter.ai.models.card_models import LeaderSkillSpec
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
 from dokkan_scouter.ai.parsers.passive_parser import parse_leader_spec
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.card_models import DokkanCard
-    from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 logger = logging.getLogger(__name__)
+
+
+class DokkanDBSolverProtocol(Protocol):
+    """Minimal protocol for optional DokkanDB category/leader metadata injected into the solver."""
+
+    def get_categories(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]: ...
+
+    def get_category_leaders(
+        self, category_id: int, *args: Any, **kwargs: Any
+    ) -> list[dict[str, Any]]: ...
+
+
+def _build_categories_map(dokkandb: DokkanDBSolverProtocol | None) -> dict[int, str]:
+    """Builds a pure in-memory category_id -> name map from an optional injected client."""
+    cat_map: dict[int, str] = {}
+    if dokkandb is None:
+        return cat_map
+    try:
+        cats: Any = dokkandb.get_categories()
+        if isinstance(cats, list):
+            for raw_item in cast("list[Any]", cats):
+                if isinstance(raw_item, dict) and "id" in raw_item and "name" in raw_item:
+                    item = cast("dict[str, Any]", raw_item)
+                    cat_map[int(item["id"])] = str(item["name"])
+    except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
+        logger.debug("Failed loading categories map from dokkandb: %s", e)
+    return cat_map
+
+
+def _get_category_id_in_memory(
+    cat_name: str,
+    dokkandb: DokkanDBSolverProtocol | None = None,
+    categories_map: dict[int, str] | None = None,
+) -> int | None:
+    target_lower = cat_name.strip().lower()
+    if not target_lower:
+        return None
+    cmap = categories_map if categories_map is not None else _build_categories_map(dokkandb)
+    for cid, name in cmap.items():
+        if name.strip().lower() == target_lower:
+            return cid
+    return None
+
+
+def _resolve_category_name_in_memory(
+    cid: int,
+    card: Any,
+    leader: Any,
+    categories_map: dict[int, str] | None = None,
+) -> str:
+    c_ids = getattr(card, "category_ids", None) or ()
+    c_names = getattr(card, "categories", None) or ()
+    for item_id, item_name in zip(c_ids, c_names, strict=False):
+        if item_id == cid and item_name:
+            return str(item_name)
+
+    l_ids = getattr(leader, "category_ids", None) or ()
+    l_names = getattr(leader, "categories", None) or ()
+    for item_id, item_name in zip(l_ids, l_names, strict=False):
+        if item_id == cid and item_name:
+            return str(item_name)
+
+    if categories_map and cid in categories_map:
+        return categories_map[cid]
+    return str(cid)
 
 
 def deduplicate_pool(candidate_pool: list[DokkanCard]) -> list[DokkanCard]:
@@ -90,13 +153,20 @@ def apply_mission_pre_filters(
 def enrich_leader_specs(
     unique_pool: list[DokkanCard],
     mission_batch: Any | None,
-    dokkandb: DokkanDBClient | None,
+    dokkandb: DokkanDBSolverProtocol | None,
 ) -> dict[int, dict[int, dict[str, Any]]]:
     """Populates missing LeaderSkillSpecs and fetches official category leader maps."""
     category_leaders_by_cat: dict[int, dict[int, dict[str, Any]]] = {}
+    categories_map = (
+        _build_categories_map(dokkandb)
+        if (mission_batch is not None and dokkandb is not None)
+        else {}
+    )
     if mission_batch is not None and dokkandb is not None:
         for _req_cnt, req_cat in getattr(mission_batch, "required_categories", []):
-            cat_id = get_category_id_by_name(req_cat, dokkandb=dokkandb)
+            cat_id = _get_category_id_in_memory(
+                req_cat, dokkandb=dokkandb, categories_map=categories_map
+            )
             if cat_id is None:
                 continue
             try:
@@ -118,6 +188,14 @@ def enrich_leader_specs(
         nonlocal cats_catalog, cats_loaded
         if not cats_loaded:
             cats_catalog = dokkandb.get_categories() if dokkandb else None
+            if not cats_catalog:
+                by_id: dict[int, str] = {}
+                for card in unique_pool:
+                    for cid, cname in zip(card.category_ids, card.categories, strict=False):
+                        if cid and cname and cid not in by_id:
+                            by_id[int(cid)] = str(cname)
+                if by_id:
+                    cats_catalog = [{"id": cid, "name": name} for cid, name in by_id.items()]
             cats_loaded = True
         return cats_catalog
 
@@ -184,22 +262,18 @@ def analyze_leader_mission_coverage(
     card: DokkanCard,
     mission_batch: Any | None,
     category_leaders_by_cat: dict[int, dict[int, dict[str, Any]]],
-    dokkandb: Any,
+    dokkandb: DokkanDBSolverProtocol | None,
 ) -> tuple[bool, bool, bool]:
     """Determines `(main_match, extra_match, personal_match)` of a leader against mission categories."""
-    from dokkan_scouter.ai.catalogs.category_catalog import (
-        get_category_id_by_name,
-        resolve_category_name,
-    )
-
     if not mission_batch:
         return False, False, False
+    categories_map = _build_categories_map(dokkandb)
     main_match = extra_match = personal_match = False
     for _req_cnt, req_cat in getattr(mission_batch, "required_categories", []):
         r_lower = req_cat.strip().lower()
         if any(c_cat.strip().lower() == r_lower for c_cat in card.categories):
             personal_match = True
-        cid = get_category_id_by_name(req_cat, dokkandb=dokkandb)
+        cid = _get_category_id_in_memory(req_cat, dokkandb=dokkandb, categories_map=categories_map)
         if (
             cid is not None
             and cid in category_leaders_by_cat
@@ -210,10 +284,20 @@ def analyze_leader_mission_coverage(
             extra_match = extra_match or bool(off.get("is_extra_leader"))
         if card.leader_spec:
             for l_cid in card.leader_spec.main_category_ids:
-                if resolve_category_name(l_cid, card, card).strip().lower() == r_lower:
+                if (
+                    _resolve_category_name_in_memory(l_cid, card, card, categories_map)
+                    .strip()
+                    .lower()
+                    == r_lower
+                ):
                     main_match = True
             for l_cid in card.leader_spec.extra_category_ids:
-                if resolve_category_name(l_cid, card, card).strip().lower() == r_lower:
+                if (
+                    _resolve_category_name_in_memory(l_cid, card, card, categories_map)
+                    .strip()
+                    .lower()
+                    == r_lower
+                ):
                     extra_match = True
     return main_match, extra_match, personal_match
 

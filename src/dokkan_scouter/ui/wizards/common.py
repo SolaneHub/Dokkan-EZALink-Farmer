@@ -454,7 +454,7 @@ def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "
 
 def manage_ownership_menu(console: Console) -> None:
     """Interactive menu to inspect or reset ~/.dokkan-scouter/ownership.json."""
-    from dokkan_scouter.ai.catalogs.ownership_store import OwnershipStore
+    from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 
     store = OwnershipStore()
     console.print(

@@ -15,16 +15,39 @@ import os
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from dokkan_scouter.ai.solver.engine import (
     DokkanConstraintSolver,
 )
 
 if TYPE_CHECKING:
-    from dokkan_scouter.ai.endgame.memory import EpisodicMemory
     from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
     from dokkan_scouter.ai.models.card_models import DokkanCard
+
+
+class EpisodicMemoryProtocol(Protocol):
+    """Minimal protocol for episodic post-defeat decision and victory recording."""
+
+    def evaluate_post_defeat(
+        self,
+        stage_id: int,
+        snapshot: TurnSnapshot,
+        attribution: CulpritAttribution,
+        current_team: list[DokkanCard],
+        user_box: list[DokkanCard],
+        solver: DokkanConstraintSolver | None = None,
+        boss_stage: BossStage | None = None,
+        is_final_phase: bool | None = None,
+    ) -> PostDefeatDecision: ...
+
+    def record_victory(
+        self,
+        stage_id: int,
+        team: list[DokkanCard],
+        boss_stage: BossStage | None = None,
+        turns: int | None = None,
+    ) -> None: ...
 
 
 @dataclass(slots=True)
@@ -365,19 +388,14 @@ class CombatTelemetryTracker:
     def __init__(
         self,
         ring_buffer: CombatRingBuffer | None = None,
-        episodic_memory: EpisodicMemory | None = None,
+        episodic_memory: EpisodicMemoryProtocol | None = None,
         capacity: int = 4,
         debug_telemetry: bool | None = None,
     ) -> None:
         self.ring_buffer = (
             ring_buffer if ring_buffer is not None else CombatRingBuffer(capacity=capacity)
         )
-        if episodic_memory is not None:
-            self.episodic_memory = episodic_memory
-        else:
-            from dokkan_scouter.ai.endgame.memory import EpisodicMemory
-
-            self.episodic_memory = EpisodicMemory()
+        self.episodic_memory: EpisodicMemoryProtocol | None = episodic_memory
         self.current_turn: int = 1
         self.current_phase_index: int = 1
         self.last_snapshot: TurnSnapshot | None = None
@@ -472,6 +490,10 @@ class CombatTelemetryTracker:
             friend_leader=friend_leader,
             boss_phase=boss_phase,
         )
+        if self.episodic_memory is None:
+            raise RuntimeError(
+                "CombatTelemetryTracker.handle_defeat requires an injected episodic_memory instance."
+            )
         decision = self.episodic_memory.evaluate_post_defeat(
             stage_id=stage_id,
             snapshot=snapshot,
@@ -493,6 +515,10 @@ class CombatTelemetryTracker:
         turns: int | None = None,
     ) -> None:
         """Processes stage clear and stores winning team in episodic memory."""
+        if self.episodic_memory is None:
+            raise RuntimeError(
+                "CombatTelemetryTracker.handle_victory requires an injected episodic_memory instance."
+            )
         self.episodic_memory.record_victory(
             stage_id=stage_id,
             team=winning_team,

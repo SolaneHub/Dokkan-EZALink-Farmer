@@ -6,13 +6,11 @@ from typing import Any
 
 from dokkan_scouter.ai.models.card_models import (
     DefenseProfile,
-    LeaderSkillSpec,
-    PassiveTags,
-    SATags,
     TeamConditionalBuff,
     build_defense_profile,
     team_buffs_from_parsed,
 )
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
 from dokkan_scouter.ai.parsers.passive_text_rules import (
     BEFORE_RECEIVING_PATTERNS,
     BUILDUP_ACTION_PATTERNS,

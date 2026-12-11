@@ -433,7 +433,7 @@ def handle_box_scan_interactive(
                 max_cards = int(a)
                 has_direct_flags = True
 
-        from dokkan_scouter.automation.scanner.box_storage import get_user_box_card_ids
+        from dokkan_scouter.core.storage import get_user_box_card_ids
 
         existing_ids = get_user_box_card_ids()
         if existing_ids:

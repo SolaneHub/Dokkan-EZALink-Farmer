@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from dokkan_scouter.ai.combat.stats_engine import DokkanDBStatsProtocol
     from dokkan_scouter.ai.models.card_models import DokkanCard
 
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
@@ -130,7 +131,10 @@ def _score_raw_link_sets(
 
 
 def calculate_link_synergy(
-    card_a: DokkanCard | None, card_b: DokkanCard | None
+    card_a: DokkanCard | None,
+    card_b: DokkanCard | None,
+    *,
+    stats_client: DokkanDBStatsProtocol | None = None,
 ) -> tuple[float, list[str], list[str]]:
     """Calculates synergy score between two cards based on shared link skills.
 
@@ -183,14 +187,18 @@ def calculate_link_synergy(
     shared_ids = sorted(ids_a.intersection(ids_b))
     if shared_ids:
         try:
-            from dokkan_scouter.ai.combat.stats_engine import sum_link_def_and_survival
-            from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
-
-            link_map = DokkanDBClient().get_link_skills_lv10(shared_ids)
-            link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(
-                link_map, shared_ids
+            from dokkan_scouter.ai.combat.stats_engine import (
+                get_shared_stats_client,
+                sum_link_def_and_survival,
             )
-            score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
+
+            eff_client = stats_client if stats_client is not None else get_shared_stats_client()
+            if eff_client is not None:
+                link_map = eff_client.get_link_skills_lv10(shared_ids)
+                link_def_pct, link_dr_pct, link_dodge_pct = sum_link_def_and_survival(
+                    link_map, shared_ids
+                )
+                score += (link_def_pct * 0.15) + (link_dr_pct * 0.5) + (link_dodge_pct * 0.2)
         except (OSError, ImportError, AttributeError, TypeError, ValueError) as exc:
             import logging
 

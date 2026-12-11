@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import yaml
 
+from dokkan_scouter.ai.combat.stats_engine import register_shared_stats_client
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
@@ -146,6 +147,20 @@ class BotEngineProtocol(Protocol):
         difficulty: int | None = None,
     ) -> Any: ...
 
+    def load_user_box(self, box_path: str | None = None) -> list[Any]: ...
+
+    def load_catalog_pool(
+        self,
+        dokkandb: Any | None = None,
+        category_ids: list[int] | set[int] | None = None,
+        required_category_names: list[str] | None = None,
+        excluded_ids: set[int] | None = None,
+        max_unfiltered_candidates: int = 180,
+        region: str = "glb",
+        *,
+        strict_category_filter: bool = True,
+    ) -> list[Any]: ...
+
     def stop_task(self) -> None: ...
 
     def pause_task(self) -> None: ...
@@ -204,6 +219,7 @@ class BotEngine:
         )
         self.detector = StateDetector(self.vision)
         self.dokkandb = DokkanDBClient()
+        register_shared_stats_client(self.dokkandb)
 
         # Initialize deterministic TeamBuilder
         self.team_builder = TeamBuilder(dokkandb=self.dokkandb)
@@ -451,6 +467,36 @@ class BotEngine:
         self._start_task_thread()
         return True
 
+    def load_user_box(self, box_path: str | None = None) -> list[Any]:
+        """Loads and parses `user_box.json` via `core.storage`."""
+        from dokkan_scouter.core.storage import load_user_box
+
+        return load_user_box(box_path=box_path)
+
+    def load_catalog_pool(
+        self,
+        dokkandb: Any | None = None,
+        category_ids: list[int] | set[int] | None = None,
+        required_category_names: list[str] | None = None,
+        excluded_ids: set[int] | None = None,
+        max_unfiltered_candidates: int = 180,
+        region: str = "glb",
+        *,
+        strict_category_filter: bool = True,
+    ) -> list[Any]:
+        """Pre-filters and hydrates DokkanDB catalog candidates via `core.catalogs`."""
+        from dokkan_scouter.core.catalogs import load_catalog_pool
+
+        return load_catalog_pool(
+            dokkandb or self.dokkandb,
+            category_ids=category_ids,
+            required_category_names=required_category_names,
+            excluded_ids=excluded_ids,
+            max_unfiltered_candidates=max_unfiltered_candidates,
+            region=region,
+            strict_category_filter=strict_category_filter,
+        )
+
     def _create_endgame_runner(
         self,
         stage_identifier: int | str | Any = 10101,
@@ -466,9 +512,9 @@ class BotEngine:
         preferred_difficulty: str | None = None,
         difficulty: int | None = None,
     ) -> Any:
-        from dokkan_scouter.ai.catalogs.boss_catalog import resolve_stage_input
         from dokkan_scouter.ai.models.boss_models import BossStage
         from dokkan_scouter.automation.endgame import EndgameRunner
+        from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
 
         diff_arg = difficulty if difficulty is not None else preferred_difficulty
         target_stage = (

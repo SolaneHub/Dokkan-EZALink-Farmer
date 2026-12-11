@@ -29,7 +29,7 @@ def ai_build_team_for_stage(
 ) -> None:
     """Solves and optimizes the best team against a specific Challenge BossStage using the AI Teambuilder."""
     with wizards.ui_boundary(console):
-        from dokkan_scouter.ai.catalogs.ownership_store import OwnershipStore
+        from dokkan_scouter.core.storage.ownership_store import OwnershipStore
         from dokkan_scouter.core.system_tools import AppPaths
 
         render_ai_stage_synthesis_header(stage, console=console)
@@ -67,16 +67,14 @@ def ai_build_team_for_stage(
 
         if selected_mode == "scanned":
             try:
-                candidate_pool = engine.team_builder.load_user_box()
+                candidate_pool = engine.load_user_box()
             except (FileNotFoundError, ValueError) as exc:
                 console.print(f"[bold red]❌ {exc}[/bold red]")
                 return
             shortlist = None
             scanned_friend_pool = candidate_pool
             with contextlib.suppress(Exception):
-                catalog_friends = engine.team_builder.load_catalog_pool(
-                    engine.dokkandb, category_ids=None
-                )
+                catalog_friends = engine.load_catalog_pool(engine.dokkandb, category_ids=None)
                 if catalog_friends:
                     scanned_friend_pool = catalog_friends
             try:
@@ -118,16 +116,14 @@ def ai_build_team_for_stage(
                 "[bold cyan]⏳ Loading & hydrating DokkanDB catalog candidates...[/bold cyan]",
                 spinner="dots",
             ):
-                full_pool = engine.team_builder.load_catalog_pool(
+                full_pool = engine.load_catalog_pool(
                     engine.dokkandb,
                     category_ids=cat_ids,
                     required_category_names=cat_names,
                     strict_category_filter=not has_partial_cat,
                 )
                 if len(full_pool) < 6 and (cat_ids or cat_names):
-                    full_pool = engine.team_builder.load_catalog_pool(
-                        engine.dokkandb, category_ids=None
-                    )
+                    full_pool = engine.load_catalog_pool(engine.dokkandb, category_ids=None)
         except Exception as exc:
             console.print(f"[bold red]❌ Failed to load catalog pool: {exc}[/bold red]")
             return
@@ -236,9 +232,9 @@ def ai_build_team(
 ) -> None:
     """Builds an optimized team and deterministic tactical breakdown."""
     with wizards.ui_boundary(console):
-        from dokkan_scouter.ai.catalogs.boss_catalog import resolve_stage_input
         from dokkan_scouter.ai.combat.rotations import find_best_partners_for_card
         from dokkan_scouter.ai.models.card_models import DokkanCard
+        from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
 
         if not query:
             build_mode = questionary.select(
@@ -339,7 +335,7 @@ def handle_ai_interactive(
 ) -> None:
     """Interactive deterministic Team Builder & Endgame runner."""
     with wizards.ui_boundary(console):
-        from dokkan_scouter.ai.catalogs.boss_catalog import resolve_stage_input
+        from dokkan_scouter.core.catalogs.boss_catalog import resolve_stage_input
 
         args_raw = list(args) if args else []
         filtered = [a for a in args_raw if str(a).lower() not in ("--ai", "--team", "ai", "team")]

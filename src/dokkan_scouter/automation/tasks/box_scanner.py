@@ -6,7 +6,6 @@ import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.ai.models.art_variants import (
     discover_art_variants_from_catalog,
 )
@@ -32,6 +31,7 @@ from dokkan_scouter.automation.scanner import (
 from dokkan_scouter.automation.scanner.catalog_matcher import CatalogMatcher
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision import SHARED_OCR_CACHE, get_shared_ocr
+from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 

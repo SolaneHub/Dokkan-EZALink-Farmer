@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import copy
-import json
 import logging
-import os
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_scouter.ai.combat.rotations import (
@@ -12,7 +10,6 @@ from dokkan_scouter.ai.combat.rotations import (
     select_best_friend_leader,
 )
 from dokkan_scouter.ai.combat.synergy import rate_leader_for_batch, rate_sub_unit
-from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
 from dokkan_scouter.ai.parsers.passive_parser import calculate_team_conditional_defense
 from dokkan_scouter.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
@@ -20,12 +17,13 @@ from dokkan_scouter.ai.solver.engine import (
     CandidateEvaluation,
     DokkanConstraintSolver,
 )
-from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.endgame.telemetry import FailureReport
     from dokkan_scouter.ai.models.boss_models import BossStage
+    from dokkan_scouter.ai.models.card_models import DokkanCard
     from dokkan_scouter.ai.solver.engine import ConstraintSolverResult
+    from dokkan_scouter.ai.solver.pool import DokkanDBSolverProtocol
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +33,11 @@ class TeamBuilder:
 
     def __init__(
         self,
-        dokkandb: DokkanDBClient | None = None,
+        dokkandb: DokkanDBSolverProtocol | None = None,
         solver: DokkanConstraintSolver | None = None,
         settings_path: str = "config/settings.yaml",
     ) -> None:
-        self.dokkandb = dokkandb or DokkanDBClient()
+        self.dokkandb = dokkandb
         self.solver = solver or DokkanConstraintSolver(dokkandb=self.dokkandb)
         self.settings_path = settings_path
 
@@ -301,249 +299,6 @@ class TeamBuilder:
             mission_batch=mission_batch,
             friend_pool=friend_pool,
         )
-
-    # =========================================================================
-    # USER BOX LOADER HELPER
-    # =========================================================================
-
-    @staticmethod
-    def load_catalog_pool(
-        dokkandb: DokkanDBClient,
-        category_ids: list[int] | set[int] | None = None,
-        required_category_names: list[str] | None = None,
-        excluded_ids: set[int] | None = None,
-        max_unfiltered_candidates: int = 180,
-        region: str = "glb",
-        *,
-        strict_category_filter: bool = True,
-    ) -> list[DokkanCard]:
-        """Pre-filters playable catalog stubs and selectively hydrates them with local cache."""
-        from concurrent.futures import ThreadPoolExecutor
-
-        target_cats: set[int] = {int(c) for c in (category_ids or [])}
-        if required_category_names:
-            target_cats.update(
-                dokkandb.resolve_category_ids(required_category_names, region=region)
-            )
-
-        all_stubs = dokkandb.get_playable_catalog(category_ids=None, region=region)
-        excluded = excluded_ids or set()
-
-        def _stub_id(raw: dict[str, Any]) -> int:
-            try:
-                return int(raw.get("id") or raw.get("card_id") or 0)
-            except (TypeError, ValueError):
-                return 0
-
-        def _stub_cats(raw: dict[str, Any]) -> set[int]:
-            cats: set[int] = set()
-            raw_cats: list[Any] = raw.get("category_ids") or raw.get("categories") or []
-            for c in raw_cats:
-                if isinstance(c, dict):
-                    c_dict = cast("dict[str, Any]", c)
-                    if c_dict.get("id") is not None:
-                        cats.add(int(c_dict["id"]))
-                elif isinstance(c, (int, str)) and str(c).isdigit():
-                    cats.add(int(c))
-            return cats
-
-        non_excluded = [s for s in all_stubs if (cid := _stub_id(s)) > 0 and cid not in excluded]
-        if target_cats and strict_category_filter:
-            selected_stubs = [s for s in non_excluded if _stub_cats(s) & target_cats]
-        else:
-            sorted_stubs = sorted(
-                non_excluded,
-                key=lambda s: str(s.get("open_at_update") or s.get("open_at") or ""),
-                reverse=True,
-            )
-            cards_dir = os.path.join(dokkandb.cache_dir, "cards")
-            reg_lower = region.lower()
-            cat_stubs = (
-                [s for s in non_excluded if _stub_cats(s) & target_cats] if target_cats else []
-            )
-            seen_ids = {_stub_id(s) for s in cat_stubs}
-            top_stubs = [
-                s for s in sorted_stubs[:max_unfiltered_candidates] if _stub_id(s) not in seen_ids
-            ]
-            seen_ids.update(_stub_id(s) for s in top_stubs)
-            cached_extras = [
-                s
-                for s in sorted_stubs[max_unfiltered_candidates:]
-                if os.path.exists(os.path.join(cards_dir, f"card_{_stub_id(s)}_{reg_lower}.json"))
-                and _stub_id(s) not in seen_ids
-            ]
-            selected_stubs = cat_stubs + top_stubs + cached_extras
-
-        if not selected_stubs:
-            return []
-
-        import time
-
-        cards_dir = os.path.join(dokkandb.cache_dir, "cards")
-        reg_lower = region.lower()
-        cached_stubs: list[dict[str, Any]] = []
-        uncached_stubs: list[dict[str, Any]] = []
-        for stub in selected_stubs:
-            cid = _stub_id(stub)
-            if os.path.exists(os.path.join(cards_dir, f"card_{cid}_{reg_lower}.json")):
-                cached_stubs.append(stub)
-            else:
-                uncached_stubs.append(stub)
-
-        def _hydrate_sub_forms(merged: dict[str, Any]) -> None:
-            name_str = str(merged.get("name") or "")
-            pass_str = str(
-                merged.get("eza_passive_skill_description")
-                or merged.get("passive_skill_description")
-                or ""
-            )
-            has_standby = bool(
-                merged.get("standby_skill_name") or merged.get("standby_skill_effect")
-            )
-            if " + " not in name_str and "reversible" not in pass_str.lower() and not has_standby:
-                return
-            for raw_tid in cast("list[Any]", merged.get("transformation_ids") or []):
-                if str(raw_tid).isdigit() and (tid := int(raw_tid)) > 0:
-                    dokkandb.get_card(tid, region=region)
-                    dokkandb.get_card_stats_with_hp(tid, region=region)
-                    dokkandb.get_card_calculator_passive(tid, region=region)
-
-        def _hydrate_cached(stub: dict[str, Any]) -> DokkanCard | None:
-            cid = _stub_id(stub)
-            try:
-                full = dokkandb.get_card(cid, region=region)
-                dokkandb.get_card_stats_with_hp(cid, region=region)
-                dokkandb.get_card_calculator_passive(cid, region=region)
-                merged = {**stub, **full} if isinstance(full, dict) else stub
-                _hydrate_sub_forms(merged)
-                return DokkanCard.from_dokkandb(merged)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-                logger.debug(f"Failed hydrating cached card {cid}: {e}")
-                return None
-
-        cards: list[DokkanCard] = []
-        hydrated_count = 0
-        if cached_stubs:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                for card_obj in pool.map(_hydrate_cached, cached_stubs):
-                    if card_obj is not None:
-                        cards.append(card_obj)
-                        hydrated_count += 1
-
-        consecutive_blocked = 0
-        blocked_status: int | None = None
-        for idx, stub in enumerate(uncached_stubs):
-            cid = _stub_id(stub)
-            try:
-                full = dokkandb.get_card(cid, region=region)
-                status = getattr(dokkandb, "last_http_status", None)
-                if full is None and status in (403, 429):
-                    consecutive_blocked += 1
-                    blocked_status = int(status)
-                    if consecutive_blocked >= 5:
-                        logger.warning(
-                            f"Aborting card hydration after {consecutive_blocked} consecutive "
-                            f"HTTP {blocked_status} responses from DokkanDB."
-                        )
-                        break
-                    continue
-                consecutive_blocked = 0
-                if isinstance(full, dict):
-                    dokkandb.get_card_stats_with_hp(cid, region=region)
-                    dokkandb.get_card_calculator_passive(cid, region=region)
-                    merged_full = {**stub, **full}
-                    _hydrate_sub_forms(merged_full)
-                    cards.append(DokkanCard.from_dokkandb(merged_full))
-                    hydrated_count += 1
-                else:
-                    cards.append(DokkanCard.from_dokkandb(stub))
-                if idx + 1 < len(uncached_stubs) and status is not None:
-                    time.sleep(0.05)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-                logger.debug(f"Failed hydrating catalog card {cid}: {e}")
-
-        if blocked_status in (403, 429) and hydrated_count < 6:
-            raise RuntimeError(
-                f"DokkanDB API blocked card detail requests (HTTP {blocked_status}) and only "
-                f"{hydrated_count} hydrated cards are available in local cache ({cards_dir}). "
-                f"Wait for rate-limit/WAF cooldown or restore your local card cache."
-            )
-
-        all_link_ids: list[int] = sorted(
-            {
-                int(lid)
-                for c in cards
-                for lid in (
-                    *cast("list[Any]", getattr(c, "link_ids", None) or []),
-                    *(
-                        tlid
-                        for t in (getattr(c, "transformations", None) or ())
-                        for tlid in (getattr(t, "link_ids", None) or ())
-                    ),
-                )
-                if int(lid) > 0
-            }
-        )
-        if all_link_ids:
-            try:
-                dokkandb.get_link_skills_lv10(all_link_ids, region=region)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-                logger.debug(f"Prefetching link skills failed: {e}")
-
-        return cards
-
-    @staticmethod
-    def load_user_box(
-        box_path: str | None = None,
-        dokkandb: DokkanDBClient | None = None,
-    ) -> list[DokkanCard]:
-        del dokkandb
-        from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
-        from dokkan_scouter.core.system_tools import AppPaths
-
-        box_path = box_path or AppPaths.get_user_box_path()
-        if not os.path.exists(box_path):
-            raise FileNotFoundError(
-                f"Box file {box_path} not found. Run a box scan first or check your box path."
-            )
-
-        with open(box_path, encoding="utf-8") as f:
-            try:
-                data = json.load(f)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Corrupted JSON in box file {box_path}: {exc}") from exc
-
-        if not isinstance(data, dict):
-            raise TypeError(
-                f"Corrupted box file {box_path}: expected JSON object, got {type(data).__name__}."
-            )
-        data_dict = cast("dict[str, Any]", data)
-        if not isinstance(data_dict.get("cards"), list):
-            raise TypeError(f"Corrupted box file {box_path}: 'cards' must be a list.")
-
-        card_dicts: list[Any] = data_dict.get("cards", [])
-        syncer = DokkanSyncer()
-
-        cards: list[DokkanCard] = []
-        for c in card_dicts:
-            if not isinstance(c, dict):
-                continue
-            c_dict = cast("dict[str, Any]", c)
-            try:
-                cards.append(DokkanCard.from_dict(c_dict))
-            except (ValueError, TypeError, KeyError, AttributeError):
-                try:
-                    cards.append(syncer.build_dokkan_card(c_dict))
-                except (ValueError, TypeError, KeyError, AttributeError) as inner_e:
-                    logger.debug(f"Failed parsing card {c_dict.get('id')}: {inner_e}")
-
-        if not cards:
-            raise ValueError(
-                f"Box file {box_path} contains 0 valid cards. Run a box scan or check the file."
-            )
-
-        logger.info(f"Loaded {len(cards)} cards from {box_path}")
-        return cards
 
 
 def build_team(*args: Any, **kwargs: Any) -> tuple[TeamRecommendation, list[CandidateEvaluation]]:

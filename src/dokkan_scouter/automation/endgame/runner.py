@@ -25,8 +25,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from dokkan_scouter.ai.catalogs.boss_catalog import get_boss_stage
-from dokkan_scouter.ai.endgame.memory import EpisodicMemory
 from dokkan_scouter.ai.endgame.telemetry import (
     CombatFrame,
     CombatRingBuffer,
@@ -49,6 +47,8 @@ from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 from dokkan_scouter.automation.endgame import navigation as _nav
 from dokkan_scouter.automation.team_formation import apply_team_in_game
 from dokkan_scouter.automation.vision.game_state import StateDetector
+from dokkan_scouter.core.catalogs.boss_catalog import get_boss_stage
+from dokkan_scouter.core.storage.memory import EpisodicMemory
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
@@ -319,7 +319,7 @@ class EndgameRunner:
                     self.log(
                         f"[Step A] Detected un-enriched cards in {resolved_path}. Running automatic Box Enrichment..."
                     )
-                    from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
+                    from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
                     from dokkan_scouter.core.system_tools import AppPaths
 
                     syncer = DokkanSyncer(cache_dir=AppPaths.get_cache_dir())

@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from dokkan_scouter.ai.catalogs.category_catalog import resolve_category_name
 from dokkan_scouter.ai.combat.card_heuristics import is_covered_by_leader, is_slot1_viable
 from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
 from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
 from dokkan_scouter.ai.solver.team_builder import TeamBuilder
+from dokkan_scouter.core.catalogs.category_catalog import resolve_category_name
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.card_models import DokkanCard

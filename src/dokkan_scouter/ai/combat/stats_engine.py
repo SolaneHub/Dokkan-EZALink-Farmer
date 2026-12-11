@@ -290,12 +290,34 @@ class StructuredCardMechanics:
     transformation_ids: tuple[int, ...] = ()
 
 
-def _get_shared_stats_client() -> DokkanDBStatsProtocol:
-    if not _SHARED_STATS_CLIENT:
-        from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
+def register_shared_stats_client(client: DokkanDBStatsProtocol | None) -> None:
+    """Registers (or clears) the process-wide stats client used when `client=None`."""
+    _SHARED_STATS_CLIENT.clear()
+    if client is not None:
+        _SHARED_STATS_CLIENT.append(client)
 
-        _SHARED_STATS_CLIENT.append(DokkanDBClient())
-    return _SHARED_STATS_CLIENT[0]
+
+def get_shared_stats_client() -> DokkanDBStatsProtocol | None:
+    """Returns the registered shared stats client, or None if not configured."""
+    return _SHARED_STATS_CLIENT[0] if _SHARED_STATS_CLIENT else None
+
+
+def _empty_defense_profile() -> StructuredDefenseProfile:
+    return StructuredDefenseProfile(
+        base_def_55=0,
+        pre_attack_def=0.0,
+        post_attack_def=0.0,
+        pre_hit_dr=0.0,
+        post_attack_dr=0.0,
+        pre_hit_guard=False,
+        post_attack_guard=False,
+        dodge_chance=0.0,
+        int_free_dodge=0.0,
+        link_def_pct=0.0,
+        temp_guard_turns=0,
+        temp_dr_turns=0,
+        sa_def_raise_pct=0.0,
+    )
 
 
 def _extract_active_passive_text(card: dict[str, Any]) -> str:
@@ -348,7 +370,9 @@ def compute_defense_profile(
         return _PROFILE_MEM_CACHE[cache_key]
 
     if client is None:
-        client = _get_shared_stats_client()
+        client = get_shared_stats_client()
+        if client is None:
+            return _empty_defense_profile()
 
     if cache_only:
         card = (
@@ -591,7 +615,9 @@ def compute_card_mechanics(
     if use_mem and mkey in _MECHANICS_MEM_CACHE:
         return _MECHANICS_MEM_CACHE[mkey]
 
-    stats_client = client if client is not None else _get_shared_stats_client()
+    stats_client = client if client is not None else get_shared_stats_client()
+    if stats_client is None:
+        return None
     card = stats_client.get_card(cid, region=region, cache_only=cache_only)
     if not isinstance(card, dict) or not card:
         if use_mem:
@@ -680,7 +706,9 @@ def hydrate_defense_profiles(
     region: str = "glb",
 ) -> int:
     """Ensures 55% HiPo stats and calculator passive rows are cached on disk for `card_ids` (and transforms)."""
-    stats_client = client if client is not None else _get_shared_stats_client()
+    stats_client = client if client is not None else get_shared_stats_client()
+    if stats_client is None:
+        return 0
     hydrated = 0
     seen: set[int] = set()
     queue: list[int] = sorted({int(x) for x in card_ids if int(x) > 0})
