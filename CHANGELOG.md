@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.1.0] - 2026-12-11
+
+### Architecture & Consolidation
+- **100% Pure, I/O-Free `ai/` Layer (`core.catalogs`, `core.storage`, `ai.*`)**: moved `syncer.py`, `boss_catalog.py`, `category_catalog.py` to `core/catalogs/` and `ownership_store.py`, `memory.py` to `core/storage/`, decoupled `ai/` combat/parser/solver modules via `Protocol`, and removed direct `ui/ -> automation/` imports.
+- **Module Decomposition & Lazy Package Root (`ai.solver.leader_selection`, `ai.models.skill_models`, `__init__.py`)**: extracted leader selection from `engine.py` and skill models from `card_models.py` below 700 LOC, and converted `dokkan_scouter.__init__` exports to lazy `__getattr__` loading.
+- **Dead Config Pruning (`assets/config/settings.yaml`)**: removed 5 unread configuration keys (`bot.auto_restart_app`, `bot.max_unknown_screens`, `bot.tap_delay`, `farming.friend_refresh_coords`, `vision.debug_save_screens`).
+
+### Testing, CI Gates & Documentation
+- **Expanded AST Invariants (`tests/ci/test_architectural_invariants.py`)**: enforced pure `ai/` I/O isolation, mandatory `slots=True` on all `src/` dataclasses, zero `# type: ignore` in `src/`, zero `ui/ -> automation/` imports, and zero unused keys in `settings.yaml`.
+- **Test Suite Reorganization & Harness Alignment (`tests/`)**: restructured tests to mirror `src/dokkan_scouter/` (`ai/{models,parsers,combat,solver}`, `automation/`, `core/`, `integrations/`, `ui/`, `tools/`, `e2e/`), fixed stale `conftest.py` rate-limit reset path, and replaced brittle mock/private-internal tests with harness behavioral tests.
+- **Documentation & Pipeline SVG (`ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `docs/architecture_pipeline.svg`)**: realigned architectural documentation and generated diagram to the purified 5-layer layout.
+
 ## [v4.0.0] - 2026-12-11
 
 ### Breaking Changes & Rebranding
