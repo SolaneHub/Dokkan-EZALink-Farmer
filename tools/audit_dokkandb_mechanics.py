@@ -23,7 +23,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokkan_scouter.ai.catalogs.category_catalog import get_category_id_by_name
 from dokkan_scouter.ai.combat.card_heuristics import get_defense_profile
 from dokkan_scouter.ai.combat.stats_engine import (
     PHASE_1_TIMINGS,
@@ -36,7 +35,8 @@ from dokkan_scouter.ai.combat.stats_engine import (
     compute_defense_profile,
 )
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
-from dokkan_scouter.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
 from dokkan_scouter.ai.parsers.passive_text_rules import (
     is_ally_targeted_defense_line,
     join_continuation_lines,
@@ -44,6 +44,7 @@ from dokkan_scouter.ai.parsers.passive_text_rules import (
 )
 from dokkan_scouter.ai.solver.gimmicks import build_stage_context
 from dokkan_scouter.ai.solver.scoring import evaluate_card
+from dokkan_scouter.core.catalogs.category_catalog import get_category_id_by_name
 from dokkan_scouter.integrations.dokkandb.cache import DokkanDBCache
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 

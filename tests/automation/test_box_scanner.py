@@ -26,7 +26,6 @@ from tests.harness.fake_dokkandb import FakeDokkanDBClient
 from tests.harness.fake_vision_frames import create_synthetic_card_detail_frame
 from tests.harness.scenario_runner import FakeVision, FastSyntheticFrame
 
-from dokkan_scouter.ai.catalogs.syncer import DokkanSyncer
 from dokkan_scouter.automation.scanner.card_registry import register_card
 from dokkan_scouter.automation.scanner.catalog_matcher import (
     CatalogMatcher,
@@ -35,6 +34,7 @@ from dokkan_scouter.automation.scanner.catalog_matcher import (
 from dokkan_scouter.automation.scanner.detail_evaluator import detect_rainbow_star
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.vision.game_state import GameState
+from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
 
 
 def _empty_ocr(_img: Any) -> tuple[list[Any], float]:

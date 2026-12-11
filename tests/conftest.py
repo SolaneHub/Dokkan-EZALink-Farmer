@@ -32,14 +32,9 @@ if TYPE_CHECKING:
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-SLOW_MODULE_NAMES = {
-    "test_e2e_farming_slow",
-    "test_e2e_scanner_slow",
-}
-
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Classifies tests dynamically: any test in tests/e2e/ or slow modules/marks belongs to 'slow'.
+    """Classifies tests dynamically: any test in tests/e2e/ belongs to 'slow'.
 
     If the user explicitly specifies tests/e2e as an argument and did not specify an explicit custom -m,
     we clear the default 'not slow' markexpr so the slow suite can be run directly with `pytest tests/e2e`.
@@ -61,23 +56,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             continue
 
         file_path = getattr(item, "path", None)
-        fspath_str = ""
         if file_path is not None:
-            stem = file_path.stem
             fspath_str = str(file_path).replace("\\", "/")
         elif hasattr(item, "fspath") and item.fspath:
-            p = Path(str(item.fspath))
-            stem = p.stem
-            fspath_str = str(p).replace("\\", "/")
+            fspath_str = str(Path(str(item.fspath))).replace("\\", "/")
         else:
-            stem = ""
+            fspath_str = ""
 
-        # Any test in tests/e2e/ or in designated slow modules belongs to slow
-        if (
-            "/tests/e2e/" in fspath_str
-            or fspath_str.endswith("/tests/e2e")
-            or stem in SLOW_MODULE_NAMES
-        ):
+        # Any test in tests/e2e/ belongs to slow
+        if "/tests/e2e/" in fspath_str or fspath_str.endswith("/tests/e2e"):
             item.add_marker(slow_mark)
 
 
@@ -97,7 +84,7 @@ def fake_dokkandb(session_fake_dokkandb: FakeDokkanDBClient) -> FakeDokkanDBClie
 def isolate_dokkan_scouter_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Isolates all pytest runs from the user's real ~/.dokkan-scouter directory."""
     monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path / "dokkan_scouter_home"))
-    dokkandb_mod = sys.modules.get("dokkan_scouter.integrations.dokkandb_client")
+    dokkandb_mod = sys.modules.get("dokkan_scouter.integrations.dokkandb.client")
     if dokkandb_mod is not None:
         client_cls = getattr(dokkandb_mod, "DokkanDBClient", None)
         if client_cls is not None and hasattr(client_cls, "reset_rate_limit_state"):

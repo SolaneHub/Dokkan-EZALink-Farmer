@@ -295,7 +295,6 @@ class AutomatedScenarioRunner:
             },
             "farming": {
                 "stamina_refill_mode": "none",
-                "friend_refresh_coords": [0.82, 0.18],
             },
             "link_leveling": {
                 "auto_swap_maxed_units": False,

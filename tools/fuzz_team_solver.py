@@ -16,12 +16,8 @@ import sys
 import time
 from dataclasses import dataclass
 
-from dokkan_scouter.ai.models.card_models import (
-    CardForm,
-    DokkanCard,
-    LeaderSkillSpec,
-    PassiveTags,
-)
+from dokkan_scouter.ai.models.card_models import CardForm, DokkanCard
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 from dokkan_scouter.ai.solver.mission_solver import MissionBatch
 

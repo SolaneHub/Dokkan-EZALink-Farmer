@@ -15,7 +15,8 @@ import cv2
 import numpy as np
 
 from dokkan_scouter.ai.combat.rotations import select_best_friend_leader
-from dokkan_scouter.ai.models.card_models import DokkanCard, LeaderSkillSpec
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
 from dokkan_scouter.automation.team_formation import apply_team_in_game
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector

@@ -219,7 +219,6 @@ def test_automation_layer_isolation() -> None:
         "dokkan_scouter.ai.models.card_models",
         "dokkan_scouter.ai.models.art_variants",
         "dokkan_scouter.ai.parsers.dokkandb_parser",
-        "dokkan_scouter.ai.catalogs.syncer",
     )
     allowed_endgame_ai = (
         "dokkan_scouter.ai.solver",
@@ -326,3 +325,122 @@ def test_no_unbounded_god_functions() -> None:
                     )
 
     assert not violations, "Unbounded god-function LOC violations:\n" + "\n".join(violations)
+
+
+def test_pure_ai_has_zero_io_and_zero_upper_or_integration_imports() -> None:
+    """Verify ai/ has zero I/O calls (open) and zero upper-layer or integration imports."""
+    ai_dir = SRC_DIR / "ai"
+    forbidden_prefixes = (
+        "dokkan_scouter.integrations",
+        "dokkan_scouter.core",
+        "dokkan_scouter.automation",
+        "dokkan_scouter.ui",
+        "requests",
+        "urllib",
+        "httpx",
+        "aiohttp",
+        "shutil",
+    )
+    violations: list[str] = []
+    for py_file in sorted(ai_dir.rglob("*.py")):
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        imported = _extract_imported_modules(py_file)
+        bad_imports = [
+            mod
+            for mod in sorted(imported)
+            if any(mod == prefix or mod.startswith(f"{prefix}.") for prefix in forbidden_prefixes)
+        ]
+        if bad_imports:
+            violations.append(f"{rel}: forbidden imports {bad_imports}")
+
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        violations.extend(
+            f"{rel}:{node.lineno}: forbidden open() call"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "open"
+        )
+
+    assert not violations, "ai/ purity violations:\n" + "\n".join(violations)
+
+
+def _is_dataclass_decorator(dec: ast.expr) -> bool:
+    if isinstance(dec, ast.Name):
+        return dec.id == "dataclass"
+    if isinstance(dec, ast.Attribute):
+        return dec.attr == "dataclass"
+    if isinstance(dec, ast.Call):
+        return _is_dataclass_decorator(dec.func)
+    return False
+
+
+def _has_slots_true(dec: ast.expr) -> bool:
+    if not isinstance(dec, ast.Call):
+        return False
+    return any(
+        kw.arg == "slots" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        for kw in dec.keywords
+    )
+
+
+def test_all_src_dataclasses_use_slots() -> None:
+    """Verify every @dataclass in src/dokkan_scouter/ specifies slots=True."""
+    violations: list[str] = []
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                violations.extend(
+                    f"{rel}:{node.lineno} {node.name} missing slots=True"
+                    for dec in node.decorator_list
+                    if _is_dataclass_decorator(dec) and not _has_slots_true(dec)
+                )
+
+    assert not violations, "Dataclass slots=True violations:\n" + "\n".join(violations)
+
+
+def test_no_type_ignore_in_src() -> None:
+    """Verify no file in src/dokkan_scouter/ contains '# type: ignore'."""
+    violations: list[str] = []
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), start=1):
+            if "# type: ignore" in line:
+                violations.append(f"{rel}:{lineno}")
+
+    assert not violations, "Forbidden '# type: ignore' found in src/:\n" + "\n".join(violations)
+
+
+def test_ui_layer_does_not_import_automation() -> None:
+    """Verify ui/ never imports dokkan_scouter.automation."""
+    ui_dir = SRC_DIR / "ui"
+    violations: list[str] = []
+    for py_file in sorted(ui_dir.rglob("*.py")):
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        imported = _extract_imported_modules(py_file)
+        bad = [
+            mod
+            for mod in sorted(imported)
+            if mod == "dokkan_scouter.automation" or mod.startswith("dokkan_scouter.automation.")
+        ]
+        if bad:
+            violations.append(f"{rel}: {bad}")
+
+    assert not violations, "ui/ imports automation/:\n" + "\n".join(violations)
+
+
+def test_settings_yaml_has_no_unused_keys() -> None:
+    """Verify every leaf key in settings.yaml appears in src/dokkan_scouter/ Python sources."""
+    settings_path = SRC_DIR / "assets" / "config" / "settings.yaml"
+    data = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), "settings.yaml must be a mapping"
+
+    flattened = _flatten_yaml_keys(data)
+    leaf_keys = {k.rsplit(".", 1)[-1] for k in flattened}
+    all_src_text = "\n".join(
+        py_file.read_text(encoding="utf-8") for py_file in SRC_DIR.rglob("*.py")
+    )
+    unused = sorted(key for key in leaf_keys if key not in all_src_text)
+    assert not unused, f"Unused leaf keys in settings.yaml: {unused}"
