@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dokkan_scouter.ai.combat.damage_engine import calculate_damage_taken
-from dokkan_scouter.ai.endgame.telemetry import FailureReport
 from dokkan_scouter.ai.models.boss_models import (
     TYPE_NAMES,
     BossEnemy,
@@ -14,15 +13,15 @@ from dokkan_scouter.ai.models.boss_models import (
 from dokkan_scouter.ai.models.card_models import (
     CardForm,
     DokkanCard,
-    parse_dodge_percentage_from_text,
 )
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec, PassiveTags, SATags
-from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_scouter.ai.models.team_models import FailureReport, RotationPair, TeamRecommendation
 from dokkan_scouter.ai.parsers.passive_parser import (
     parse_leader_spec,
     parse_passive_tags,
     parse_sa_tags,
 )
+from dokkan_scouter.ai.parsers.skill_parser import parse_dodge_percentage_from_text
 from dokkan_scouter.ai.solver.engine import (
     CandidateEvaluation,
     ConstraintSolverResult,

@@ -6,10 +6,11 @@ Pure standard-library leaf module shared by the unified skill parser without cyc
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from dokkan_scouter.ai.parsers.mechanics_extractor import (
-    GeneralizedMechanicsSnapshot,
+from dokkan_scouter.ai.models.defense_profile import (
+    ParsedPassiveSnapshot,
+    ParsedTeamBuff,
 )
 
 DOMAIN_CONDITIONAL_PATTERNS: tuple[str, ...] = (
@@ -282,33 +283,6 @@ ORB_GUARD_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 @dataclass(frozen=True, slots=True)
-class ParsedTeamBuff:
-    condition_type: str
-    req_class: str | None = None
-    req_categories: tuple[str, ...] = ()
-    min_allies: int = 0
-    all_allies: bool = False
-    same_turn: bool = False
-    has_orb_alternative: bool = False
-    orb_count: int = 0
-    dr_percent: int = 0
-    is_pre_attack_only_dr: bool = False
-    has_guard: bool = False
-    dodge_percent: int = 0
-    def_percent: int = 0
-    is_on_receive_def: bool = False
-    ki_with_orb_bonus: int = 0
-    grants_additional_sa: bool = False
-    ally_support_pct: int = 0
-    per_ally_dr: int = 0
-    per_ally_dodge: int = 0
-    max_dr: int = 0
-    max_dodge: int = 0
-    name_substr: str = ""
-    or_group_id: int = 0
-
-
-@dataclass(frozen=True, slots=True)
 class ParsedSATags:
     stacks_def: bool = False
     stacks_atk: bool = False
@@ -334,98 +308,6 @@ class ParsedLeaderSpec:
     def_stat_pct: float = 170.0
     category_base_boosts: tuple[tuple[int, float], ...] = ()
     extra_eligible_main_category_ids: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class ParsedPassiveSnapshot:
-    sot_def_pct: int = 0
-    max_dr: int = 0
-    dr_base_for_tags: int = 0
-    permanent_dr: int = 0
-    pre_hit_dr: int = 0
-    is_dr_permanent: bool = False
-    dr_turns_limit: int | None = None
-    has_guard: bool = False
-    has_tag_guard: bool = False
-    pre_hit_guard: bool = False
-    is_guard_permanent: bool = False
-    is_guard_unconditional: bool = False
-    guard_turns_limit: int | None = None
-    has_domain_guard: bool = False
-    has_domain_only_guard: bool = False
-    has_orb_conditional_defense: bool = False
-    has_orb_conditional_dr: bool = False
-    has_orb_conditional_dodge: bool = False
-    has_orb_conditional_guard: bool = False
-    is_orb_hungry: bool = False
-    has_on_hit_defense: bool = False
-    has_on_hit_guard: bool = False
-    has_on_hit_dr: bool = False
-    has_on_hit_def: bool = False
-    is_once_only_dr: bool = False
-    has_post_attack_dr: bool = False
-    post_attack_dr_percent: int = 0
-    has_pre_attack_only_dr: bool = False
-    pre_attack_dr: int = 0
-    pre_attack_ki_req: int | None = None
-    has_pre_attack_only_guard: bool = False
-    has_slot_1_only_guard: bool = False
-    has_slot_1_only_dr: bool = False
-    has_slot_2_3_guard: bool = False
-    has_slot_2_3_buff: bool = False
-    has_slot_1_buff: bool = False
-    has_slot_2_buff: bool = False
-    has_slot_3_buff: bool = False
-    is_slot_1_or_3_only: bool = False
-    slot_1_dr: int = 0
-    slot_1_dodge: int = 0
-    slot_3_dr: int = 0
-    slot_3_dodge: int = 0
-    has_enemy_conditional_defense: bool = False
-    enemy_conditional_categories: tuple[str, ...] = ()
-    enemy_conditional_classes: tuple[str, ...] = ()
-    enemy_conditional_dr: int = 0
-    enemy_conditional_guard: bool = False
-    enemy_conditional_dodge: int = 0
-    has_dodge: bool = False
-    base_dodge: int = 0
-    max_dodge: int = 0
-    is_dodge_permanent: bool = False
-    dodge_turns_limit: int | None = None
-    has_revive: bool = False
-    has_taunt: bool = False
-    has_support: bool = False
-    has_standby: bool = False
-    has_domain: bool = False
-    has_orb_changing: bool = False
-    has_rainbow_orb_changing: bool = False
-    slot1_viable: bool = False
-    has_active_skill: bool = False
-    has_additionals_or_crit: bool = False
-    is_aoe: bool = False
-    lowers_enemy_atk: bool = False
-    stacks_def: bool = False
-    raises_def_on_sa: bool = False
-    stacks_atk: bool = False
-    raise_def_turns: int = 0
-    raise_atk_turns: int = 0
-    sa_raw_dodge: int = 0
-    sa_effective_dodge: int = 0
-    has_rng_guard_clause: bool = False
-    has_disables_enemy_guard_only: bool = False
-    has_normal_only_dr_clause: bool = False
-    has_slot1_def_text_clause: bool = False
-    has_slot1_guard_text: bool = False
-    has_reversible_exchange: bool = False
-    exchange_unlock_turn: int | None = None
-    exchange_early_turn: int = 1
-    exchange_from_entry_turn: bool = False
-    exchange_unlock_categories: tuple[str, ...] = ()
-    exchange_unlock_class: str | None = None
-    exchange_unlock_min_allies: int = 1
-    exchange_unlock_min_enemies: int = 0
-    team_conditional_buffs: tuple[ParsedTeamBuff, ...] = ()
-    mechanics: GeneralizedMechanicsSnapshot = field(default_factory=GeneralizedMechanicsSnapshot)
 
 
 def split_sections_lower(text: str) -> list[tuple[str, str]]:

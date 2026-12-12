@@ -5,6 +5,18 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
+from dokkan_scouter.ai.models._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_float as _safe_float,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_int as _safe_int,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_str as _safe_str,
+)
 from dokkan_scouter.ai.models.boss_heuristics import (
     DIFFICULTY_CODES,
     DIFFICULTY_NAMES,
@@ -17,18 +29,6 @@ from dokkan_scouter.ai.models.boss_heuristics import (
 )
 from dokkan_scouter.ai.models.boss_heuristics import (
     infer_max_item_slots as _infer_max_item_slots,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_bool as _safe_bool,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_float as _safe_float,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_int as _safe_int,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_str as _safe_str,
 )
 
 

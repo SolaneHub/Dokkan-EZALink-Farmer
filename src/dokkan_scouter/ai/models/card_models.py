@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
-    from dokkan_scouter.ai.parsers.card_mechanics_parser import (
-        ParsedExSuperAttack,
-        ParsedUnitSuperAttack,
-    )
+    from collections.abc import Callable
 
+from dokkan_scouter.ai.models._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_int as _safe_int,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_str as _safe_str,
+)
 from dokkan_scouter.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
@@ -21,27 +27,17 @@ from dokkan_scouter.ai.models.boss_models import (
 )
 from dokkan_scouter.ai.models.defense_profile import (
     DefenseProfile,
+    ParsedPassiveSnapshot,
     TeamConditionalBuff,
     build_defense_profile,
     team_buffs_from_parsed,
 )
 from dokkan_scouter.ai.models.skill_models import (
     LeaderSkillSpec,
+    ParsedExSuperAttack,
+    ParsedUnitSuperAttack,
     PassiveTags,
     SATags,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_bool as _safe_bool,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_int as _safe_int,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_str as _safe_str,
-)
-from dokkan_scouter.ai.parsers.skill_parser import (
-    parse_dodge_percentage_from_text,
-    parse_passive_snapshot,
 )
 
 CANONICAL_POTENTIAL_PERCENTAGES: tuple[int, ...] = (0, 55, 69, 79, 90, 100)
@@ -120,6 +116,23 @@ class CardForm:
 @dataclass(slots=True)
 class DokkanCard:
     """Structured pure domain representation of a Dokkan Battle character."""
+
+    _passive_snapshot_parser: ClassVar[Callable[[str, str, str], ParsedPassiveSnapshot] | None] = (
+        None
+    )
+    _dokkandb_parser: ClassVar[Callable[..., DokkanCard] | None] = None
+
+    @classmethod
+    def bind_passive_snapshot_parser(
+        cls, parser_fn: Callable[[str, str, str], ParsedPassiveSnapshot]
+    ) -> None:
+        """Binds the passive snapshot parser without creating a models -> parsers import."""
+        cls._passive_snapshot_parser = staticmethod(parser_fn)
+
+    @classmethod
+    def bind_dokkandb_parser(cls, parser_fn: Callable[..., DokkanCard]) -> None:
+        """Binds the DokkanDB card parser without creating a models -> parsers import."""
+        cls._dokkandb_parser = staticmethod(parser_fn)
 
     id: int
     name: str
@@ -220,10 +233,15 @@ class DokkanCard:
                 )
             self.defense_profile = precomputed_profile
         else:
-            snap = parse_passive_snapshot(
-                self.passive_skill or "",
-                self.super_attack or "",
-                self.active_skill_effect or "",
+            parser_fn = self._passive_snapshot_parser
+            snap = (
+                parser_fn(
+                    self.passive_skill or "",
+                    self.super_attack or "",
+                    self.active_skill_effect or "",
+                )
+                if parser_fn is not None
+                else ParsedPassiveSnapshot()
             )
             if self.base_form is None:
                 self.base_form = CardForm(
@@ -260,10 +278,15 @@ class DokkanCard:
             "active_skill_effect",
             "base_form",
         ):
-            snap = parse_passive_snapshot(
-                self.passive_skill or "",
-                self.super_attack or "",
-                self.active_skill_effect or "",
+            parser_fn = self._passive_snapshot_parser
+            snap = (
+                parser_fn(
+                    self.passive_skill or "",
+                    self.super_attack or "",
+                    self.active_skill_effect or "",
+                )
+                if parser_fn is not None
+                else ParsedPassiveSnapshot()
             )
             object.__setattr__(
                 self,
@@ -721,9 +744,12 @@ class DokkanCard:
         is_eza: bool | None = None,
         is_seza: bool | None = None,
     ) -> DokkanCard:
-        from dokkan_scouter.ai.parsers.dokkandb_parser import parse_card_from_dokkandb
-
-        return parse_card_from_dokkandb(
+        parser_fn = cls._dokkandb_parser
+        if parser_fn is None:
+            raise RuntimeError(
+                "DokkanCard._dokkandb_parser is not bound; import dokkan_scouter.ai.parsers.dokkandb_parser first."
+            )
+        return parser_fn(
             cls=cls,
             data=data,
             is_rainbow=is_rainbow,
@@ -740,7 +766,6 @@ __all__ = [
     "DokkanCard",
     "TeamConditionalBuff",
     "build_defense_profile",
-    "parse_dodge_percentage_from_text",
     "snap_potential_percentage",
     "team_buffs_from_parsed",
 ]

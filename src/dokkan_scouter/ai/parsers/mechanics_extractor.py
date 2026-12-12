@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, cast
 
-from dokkan_scouter.ai.parsers._coerce import safe_bool, safe_int
+from dokkan_scouter.ai.models.defense_profile import GeneralizedMechanicsSnapshot
 
 _PASSIVE_MARKER_RE = re.compile(r"\{passiveImg:[^}]+\}")
 
@@ -140,77 +138,6 @@ _CHANCE_MAP: dict[str, int] = {
     "medium": 30,
     "rare": 10,
 }
-
-
-@dataclass(frozen=True, slots=True)
-class GeneralizedMechanicsSnapshot:
-    """Comprehensive generalized card mechanics extracted from passive + SA text."""
-
-    has_scouter: bool = False
-    scouter_turns: int = 0
-    has_ally_cover: bool = False
-    has_counter: bool = False
-    has_sa_nullify: bool = False
-    has_ki_blast_absorb: bool = False
-    has_survive_ko: bool = False
-    has_action_break: bool = False
-    has_heal: bool = False
-    heal_hp_pct: int = 0
-    has_giant_form: bool = False
-    crit_chance_percent: int = 0
-    is_effective_all_types: bool = False
-    additional_sa_count: int = 0
-    has_guaranteed_hit: bool = False
-    cancels_enemy_evasion: bool = False
-    disables_enemy_guard: bool = False
-    has_per_orb_scaling: bool = False
-    cannot_attack: bool = False
-    ally_support_atk_pct: int = 0
-    ally_support_def_pct: int = 0
-    ally_support_dr_pct: int = 0
-    ally_support_crit_pct: int = 0
-    ally_support_ki: int = 0
-    ally_support_turns: int = 1
-    seals_sa: bool = False
-    stuns_enemy: bool = False
-    lowers_enemy_def: bool = False
-    stacks_on_hit: bool = False
-    stacks_on_attack: bool = False
-    stacks_on_dodge: bool = False
-    has_turn_decay: bool = False
-    has_hp_conditional_defense: bool = False
-    ki_sot: int = 0
-    ki_per_sphere: int = 0
-    ki_per_rainbow_sphere: int = 0
-    ki_per_type_sphere: int = 0
-    ki_buildup_max: int = 0
-    max_ki_requirement: int = 0
-    receive_ki_requirement: int = 0
-    min_spheres_required: int = 0
-    is_ki_self_sufficient: bool = False
-    has_on_hit_offensive_or_support: bool = False
-    has_on_evade_buildup: bool = False
-    has_slot_2_3_orb_or_support: bool = False
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serializes snapshot to a JSON-safe dictionary."""
-        return {name: getattr(self, name) for name in self.__slots__}
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any] | Any) -> GeneralizedMechanicsSnapshot:
-        """Deserializes snapshot from a dictionary."""
-        if isinstance(data, cls):
-            return data
-        if not isinstance(data, dict):
-            return cls()
-        raw = cast("dict[str, Any]", data)
-        kwargs: dict[str, Any] = {}
-        for name, fld in cls.__dataclass_fields__.items():
-            if isinstance(fld.default, bool):
-                kwargs[name] = safe_bool(raw.get(name), fld.default)
-            else:
-                kwargs[name] = safe_int(raw.get(name), fld.default)
-        return cls(**kwargs)
 
 
 def _extract_crit_chance(text: str) -> int:

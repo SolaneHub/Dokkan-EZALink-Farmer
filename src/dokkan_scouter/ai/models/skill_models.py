@@ -3,24 +3,58 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
+from dokkan_scouter.ai.models._coerce import (
+    safe_bool as _safe_bool,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_float as _safe_float,
+)
+from dokkan_scouter.ai.models._coerce import (
+    safe_int as _safe_int,
+)
 from dokkan_scouter.ai.models.defense_profile import (
+    ParsedPassiveSnapshot,
     TeamConditionalBuff,
     team_buffs_from_parsed,
 )
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_bool as _safe_bool,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_float as _safe_float,
-)
-from dokkan_scouter.ai.parsers._coerce import (
-    safe_int as _safe_int,
-)
 
-if TYPE_CHECKING:
-    from dokkan_scouter.ai.parsers.skill_parser import ParsedPassiveSnapshot
+
+@dataclass(frozen=True, slots=True)
+class ParsedUnitSuperAttack:
+    """Structured Unit Super Attack condition & bonus metadata."""
+
+    name: str = ""
+    effect: str = ""
+    condition: str = ""
+    required_ally_names: tuple[str, ...] = ()
+    excluded_ally_names: tuple[str, ...] = ()
+    required_categories: tuple[str, ...] = ()
+    same_turn: bool = True
+    stacks_def: bool = False
+    raises_def_temp: bool = False
+    ally_support_pct: int = 0
+    has_action_break: bool = False
+    lowers_enemy_atk: bool = False
+    seals_or_stuns: bool = False
+    is_aoe: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedExSuperAttack:
+    """Structured EX Super Attack ('causes ultimate damage' in special_descriptions) metadata."""
+
+    name: str = ""
+    effect: str = ""
+    stacks_def: bool = False
+    raises_def_temp: bool = False
+    has_guaranteed_dodge_turn: bool = False
+    has_action_break: bool = False
+    is_aoe: bool = False
+    ally_support_pct: int = 0
+    is_permanent_battle_support: bool = False
+    full_heal: bool = False
 
 
 @dataclass(slots=True)

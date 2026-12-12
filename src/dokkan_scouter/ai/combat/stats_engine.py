@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, cast
 from weakref import WeakKeyDictionary
 
-from dokkan_scouter.ai.parsers._coerce import safe_float, safe_int
+from dokkan_scouter.ai.models._coerce import safe_float, safe_int
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,

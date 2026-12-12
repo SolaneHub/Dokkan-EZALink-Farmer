@@ -11,7 +11,11 @@ from dokkan_scouter.ai.combat.rotations import (
     select_best_friend_leader,
 )
 from dokkan_scouter.ai.combat.synergy import rate_leader_for_batch, rate_sub_unit
-from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
+from dokkan_scouter.ai.models.team_models import (
+    FailureReport,
+    RotationPair,
+    TeamRecommendation,
+)
 from dokkan_scouter.ai.parsers.passive_parser import calculate_team_conditional_defense
 from dokkan_scouter.ai.parsers.passive_text_rules import BEFORE_RECEIVING_PATTERNS
 from dokkan_scouter.ai.solver.engine import (
@@ -21,7 +25,6 @@ from dokkan_scouter.ai.solver.engine import (
 from dokkan_scouter.ai.solver.mission_solver import MissionBundler
 
 if TYPE_CHECKING:
-    from dokkan_scouter.ai.endgame.telemetry import FailureReport
     from dokkan_scouter.ai.models.boss_models import BossStage
     from dokkan_scouter.ai.models.card_models import DokkanCard
     from dokkan_scouter.ai.solver.engine import ConstraintSolverResult
@@ -64,7 +67,6 @@ class TeamBuilder:
         self,
         cards: list[DokkanCard],
         boss_target: str | None = None,
-        language: str = "en",
         friend_leader: DokkanCard | None = None,
         candidate_pool: list[DokkanCard] | None = None,
         boss_stage: Any = None,
@@ -106,7 +108,7 @@ class TeamBuilder:
                 synergy_score=rot_b.synergy_score,
             )
 
-        _ = (boss_target, language)
+        _ = boss_target
         tactical_summary = (
             f"Rotation A: {rot_a.slot1.name} + {rot_a.slot2.name} | "
             f"Rotation B: {rot_b.slot1.name} + {rot_b.slot2.name} | "
@@ -137,7 +139,6 @@ class TeamBuilder:
         batch: Any,
         attempt: int = 1,
         boss_target: str | None = None,
-        language: str = "en",
     ) -> TeamRecommendation:
         eligible = MissionBundler.filter_cards_for_batch(batch, candidate_pool)
         if len(eligible) < 6:
@@ -169,7 +170,7 @@ class TeamBuilder:
         if len(chosen_team) < 6:
             chosen_team = eligible[:6]
 
-        return self.build_team_plan(chosen_team, boss_target=boss_target, language=language)
+        return self.build_team_plan(chosen_team, boss_target=boss_target)
 
     # =========================================================================
     # CONSTRAINT SOLVER DELEGATION
@@ -230,7 +231,6 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        language: str = "en",
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         excluded_ids: set[int] | None = None,
@@ -257,7 +257,6 @@ class TeamBuilder:
         team_rec = self.build_team_plan(
             team_cards,
             boss_target=boss_target_str,
-            language=language,
             friend_leader=solver_res.effective_friend_leader,
             candidate_pool=eff_friend_pool,
             boss_stage=boss_stage,
@@ -282,7 +281,6 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        language: str = "en",
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         friend_pool: list[DokkanCard] | None = None,
@@ -292,7 +290,6 @@ class TeamBuilder:
             candidate_pool=candidate_pool,
             boss_stage=boss_stage,
             forced_leader=forced_leader,
-            language=language,
             failure_report=failure_report,
             mission_batch=mission_batch,
             friend_pool=friend_pool,

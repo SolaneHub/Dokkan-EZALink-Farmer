@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.parsers.passive_text_rules import (
     ALLY_CONDITIONAL_PATTERNS,
     BEFORE_RECEIVING_PATTERNS,
@@ -526,6 +527,8 @@ def parse_passive_snapshot(
         sa_text=sa,
     )
 
+
+DokkanCard.bind_passive_snapshot_parser(parse_passive_snapshot)
 
 __all__ = [
     "BEFORE_RECEIVING_PATTERNS",

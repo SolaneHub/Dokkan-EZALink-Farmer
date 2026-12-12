@@ -5,14 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from dokkan_scouter.ai.models.boss_models import BossStage
-from dokkan_scouter.ai.models.card_models import DokkanCard
-from dokkan_scouter.ai.parsers._coerce import (
+from dokkan_scouter.ai.models._coerce import (
     safe_float as _safe_float,
 )
-from dokkan_scouter.ai.parsers._coerce import (
+from dokkan_scouter.ai.models._coerce import (
     safe_str as _safe_str,
 )
+from dokkan_scouter.ai.models.boss_models import BossStage
+from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
 @dataclass(slots=True)
@@ -130,7 +130,48 @@ class TeamRecommendation:
         )
 
 
+@dataclass(slots=True)
+class FailureReport:
+    """Structured report of combat defeat for endgame telemetry."""
+
+    defeat_turn: int = 1
+    phase_index: int = 1
+    boss_element: int = 0
+    boss_hp_percent: float = 100.0
+    culprit_card_id: int | None = None
+    classification: str = ""
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "defeat_turn": self.defeat_turn,
+            "phase_index": self.phase_index,
+            "boss_element": self.boss_element,
+            "boss_hp_percent": self.boss_hp_percent,
+            "culprit_card_id": self.culprit_card_id,
+            "classification": self.classification,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> FailureReport:
+        if not data:
+            return cls()
+        return cls(
+            defeat_turn=int(data.get("defeat_turn", 1)),
+            phase_index=int(data.get("phase_index", 1)),
+            boss_element=int(data.get("boss_element", 0)),
+            boss_hp_percent=float(data.get("boss_hp_percent", 100.0)),
+            culprit_card_id=(
+                int(data["culprit_card_id"]) if data.get("culprit_card_id") is not None else None
+            ),
+            classification=str(data.get("classification", "")),
+            reason=str(data.get("reason", "")),
+        )
+
+
 __all__ = [
+    "FailureReport",
     "RotationPair",
     "TeamRecommendation",
 ]

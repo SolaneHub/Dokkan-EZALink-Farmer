@@ -182,7 +182,6 @@ CURATED_PERMANENT_MEMORIES: list[dict[str, Any]] = [
 def get_recommended_support_items(
     boss_stage: Any | None = None,
     max_items: int | None = None,
-    language: str | None = None,
     *,
     no_items: bool = False,
 ) -> list[dict[str, Any]]:
@@ -200,7 +199,6 @@ def get_recommended_support_items(
         limit = 4
     if limit <= 0:
         return []
-    _ = language
 
     # English descriptions
     en_desc = {
@@ -250,7 +248,6 @@ def get_recommended_support_items(
 def get_recommended_support_memory(
     team_cards: list[DokkanCard],
     boss_stage: Any | None = None,
-    language: str | None = None,
 ) -> dict[str, Any] | None:
     """
     Recommends the best Support Memory prioritizing those that last for the entire battle duration
@@ -258,7 +255,6 @@ def get_recommended_support_memory(
     """
     if boss_stage is not None and getattr(boss_stage, "allow_support_memory", True) is False:
         return None
-    _ = language
     if not team_cards:
         universal = CURATED_PERMANENT_MEMORIES[-1]
         return {

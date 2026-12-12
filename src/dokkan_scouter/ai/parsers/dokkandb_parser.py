@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, cast
 
+from dokkan_scouter.ai.models._coerce import safe_int, safe_str
 from dokkan_scouter.ai.models.card_models import (
     CardForm,
+    DokkanCard,
     build_defense_profile,
     snap_potential_percentage,
 )
 from dokkan_scouter.ai.models.skill_models import SATags
-from dokkan_scouter.ai.parsers._coerce import safe_int, safe_str
 from dokkan_scouter.ai.parsers.card_mechanics_parser import (
     ParsedActiveSkill,
     ParsedDomain,
@@ -40,8 +41,6 @@ DEFAULT_CHAR_THUMB_URL_TEMPLATE = (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from dokkan_scouter.ai.models.card_models import DokkanCard
 
 
 def infer_eza_seza_flags(data: dict[str, Any]) -> tuple[bool, bool]:
@@ -623,6 +622,8 @@ def build_category_leaders_map(
                 result[cid] = parsed
     return result
 
+
+DokkanCard.bind_dokkandb_parser(parse_card_from_dokkandb)
 
 __all__ = [
     "build_category_leaders_map",

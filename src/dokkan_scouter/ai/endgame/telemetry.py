@@ -17,13 +17,19 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-from dokkan_scouter.ai.solver.engine import (
-    DokkanConstraintSolver,
-)
+from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
+from dokkan_scouter.ai.models.team_models import FailureReport
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
     from dokkan_scouter.ai.models.card_models import DokkanCard
+
+
+class SolverProtocol(Protocol):
+    """Minimal solver protocol for post-defeat telemetry handoff."""
+
+    @staticmethod
+    def check_type_matchup(attacker_element: int, defender_element: int) -> int: ...
 
 
 class EpisodicMemoryProtocol(Protocol):
@@ -36,7 +42,7 @@ class EpisodicMemoryProtocol(Protocol):
         attribution: CulpritAttribution,
         current_team: list[DokkanCard],
         user_box: list[DokkanCard],
-        solver: DokkanConstraintSolver | None = None,
+        solver: Any = None,
         boss_stage: BossStage | None = None,
         is_final_phase: bool | None = None,
     ) -> PostDefeatDecision: ...
@@ -48,46 +54,6 @@ class EpisodicMemoryProtocol(Protocol):
         boss_stage: BossStage | None = None,
         turns: int | None = None,
     ) -> None: ...
-
-
-@dataclass(slots=True)
-class FailureReport:
-    """Structured report of combat defeat for endgame telemetry."""
-
-    defeat_turn: int = 1
-    phase_index: int = 1
-    boss_element: int = 0
-    boss_hp_percent: float = 100.0
-    culprit_card_id: int | None = None
-    classification: str = ""
-    reason: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "defeat_turn": self.defeat_turn,
-            "phase_index": self.phase_index,
-            "boss_element": self.boss_element,
-            "boss_hp_percent": self.boss_hp_percent,
-            "culprit_card_id": self.culprit_card_id,
-            "classification": self.classification,
-            "reason": self.reason,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> FailureReport:
-        if not data:
-            return cls()
-        return cls(
-            defeat_turn=int(data.get("defeat_turn", 1)),
-            phase_index=int(data.get("phase_index", 1)),
-            boss_element=int(data.get("boss_element", 0)),
-            boss_hp_percent=float(data.get("boss_hp_percent", 100.0)),
-            culprit_card_id=(
-                int(data["culprit_card_id"]) if data.get("culprit_card_id") is not None else None
-            ),
-            classification=str(data.get("classification", "")),
-            reason=str(data.get("reason", "")),
-        )
 
 
 logger = logging.getLogger(__name__)
@@ -321,7 +287,7 @@ def attribute_culprit(
     # Check for elemental disadvantage weighting refinement
     disadvantaged_units: list[DokkanCard] = []
     for c in snapshot.active_rotation:
-        matchup = DokkanConstraintSolver.check_type_matchup(c.element, boss_elem)
+        matchup = check_type_matchup(c.element, boss_elem)
         if matchup < 0:
             has_guard = c.has_guard or (
                 c.base_form is not None and c.base_form.passive_tags.has_guard
@@ -464,7 +430,7 @@ class CombatTelemetryTracker:
         user_box: list[DokkanCard],
         friend_leader: DokkanCard | None = None,
         boss_stage: BossStage | None = None,
-        solver: DokkanConstraintSolver | None = None,
+        solver: SolverProtocol | None = None,
         is_final_phase: bool | None = None,
     ) -> tuple[CulpritAttribution, FailureReport, PostDefeatDecision]:
         """Processes defeat: attributes culprit, runs decision tree, records in memory."""
@@ -534,6 +500,7 @@ __all__ = [
     "CulpritAttribution",
     "FailureReport",
     "PostDefeatDecision",
+    "SolverProtocol",
     "TurnSnapshot",
     "attribute_culprit",
     "create_failure_report",

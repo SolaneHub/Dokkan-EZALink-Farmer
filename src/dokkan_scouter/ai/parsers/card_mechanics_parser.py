@@ -6,7 +6,11 @@ import re
 from dataclasses import dataclass
 from typing import Any, cast
 
-from dokkan_scouter.ai.parsers._coerce import safe_int, safe_str
+from dokkan_scouter.ai.models._coerce import safe_int, safe_str
+from dokkan_scouter.ai.models.skill_models import (
+    ParsedExSuperAttack,
+    ParsedUnitSuperAttack,
+)
 
 _TURN_ORDINAL_RE = re.compile(
     r"starting\s+from\s+the\s+(\d+)(?:st|nd|rd|th)\s+turn",
@@ -109,42 +113,6 @@ class ParsedStandby:
     finish_heals_hp_pct: int = 0
     finish_has_action_break_or_usher: bool = False
     transforms_on_finish: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ParsedUnitSuperAttack:
-    """Structured Unit Super Attack condition & bonus metadata."""
-
-    name: str = ""
-    effect: str = ""
-    condition: str = ""
-    required_ally_names: tuple[str, ...] = ()
-    excluded_ally_names: tuple[str, ...] = ()
-    required_categories: tuple[str, ...] = ()
-    same_turn: bool = True
-    stacks_def: bool = False
-    raises_def_temp: bool = False
-    ally_support_pct: int = 0
-    has_action_break: bool = False
-    lowers_enemy_atk: bool = False
-    seals_or_stuns: bool = False
-    is_aoe: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ParsedExSuperAttack:
-    """Structured EX Super Attack ('causes ultimate damage' in special_descriptions) metadata."""
-
-    name: str = ""
-    effect: str = ""
-    stacks_def: bool = False
-    raises_def_temp: bool = False
-    has_guaranteed_dodge_turn: bool = False
-    has_action_break: bool = False
-    is_aoe: bool = False
-    ally_support_pct: int = 0
-    is_permanent_battle_support: bool = False
-    full_heal: bool = False
 
 
 def _extract_min_turn_from_text(text: str, default: int = 1) -> int:
