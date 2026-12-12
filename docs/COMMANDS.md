@@ -6,7 +6,7 @@
 > 1. **Extreme Z-Battle (EZA Lv. 999):** Auto-climbing and infinite Platinum Hercule Statue (Zeni) farming.
 > 2. **Chamber of Spirit and Time / Quest Link Leveling:** High-speed Link Level grinding with automatic team deck replenishment.
 > 3. **Autonomous Character Box Scanner:** Full on-device RapidOCR box cataloging into `~/.dokkan-scouter/user_box.json` with DokkanDB sync.
-> 4. **AI Team Builder & Challenge Solver:** DeepSeek/Qwen strategic mission solving and mathematically optimal rotation planning.
+> 4. **AI Team Builder & Challenge Solver:** Deterministic multi-mission constraint solving and mathematically optimal rotation planning.
 
 ---
 
@@ -15,7 +15,6 @@
 You can launch the bot immediately with a simple **double-click** (no terminal commands needed):
 * **On Windows:** Double-click `Dokkan-Scouter.bat`.
 * **On macOS:** Double-click `Dokkan-Scouter.command` (automatically opens Terminal, removes browser quarantine, and runs standalone binary).
-* **On Linux:** Double-click `Dokkan-Scouter.sh` (or run `./Dokkan-Scouter.sh`).
 
 > 💡 **macOS Note:** If executing the binary directly from terminal rather than using `.command`, remove browser download quarantine with: `xattr -dr com.apple.quarantine .`
 
@@ -29,7 +28,7 @@ Alternatively, you can run it from any shell / terminal (PowerShell, CMD, bash, 
 # or with Python directly:
 python -m dokkan_scouter
 
-# macOS / Linux:
+# macOS:
 ./Dokkan-Scouter
 ```
 
@@ -181,5 +180,5 @@ The build script automatically handles:
 1. Bundling Python runtime and all dependencies (`opencv`, `numpy`, `rich`).
 2. Setting `console=True` (strictly terminal-only, no GUI wrappers).
 3. Embedding all CV template assets from `templates/glb/`.
-4. Copying `config/settings.yaml`, translation catalogs `locales/`, and documentation files into the distribution folder.
-5. Generating 1-click launchers (`Dokkan-Scouter.bat`, `Dokkan-Scouter.command`, `Dokkan-Scouter.sh`).
+4. Copying `config/settings.yaml` and documentation files into the distribution folder.
+5. Generating 1-click launchers (`Dokkan-Scouter.bat`, `Dokkan-Scouter.command`).

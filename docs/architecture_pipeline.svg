@@ -46,7 +46,7 @@
 
   <rect class="node" x="196" y="88" width="144" height="58" rx="11" stroke="#38bdf8"/>
   <text class="main" x="268" y="112">core/</text>
-  <text class="sub" x="268" y="130">BotEngine &#183; Storage &#183; i18n</text>
+  <text class="sub" x="268" y="130">BotEngine &#183; Catalogs &#183; Storage</text>
 
   <rect class="node" x="372" y="88" width="164" height="58" rx="11" stroke="#34d399"/>
   <text class="main" x="454" y="112">automation/tasks/</text>

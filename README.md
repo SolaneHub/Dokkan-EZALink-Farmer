@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/release-v4.4.0-blue.svg" alt="Release"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.12%2B-blue.svg" alt="Python"></a>
-  <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platform"></a>
+  <a href="https://github.com/SolaneHub/Dokkan-Scouter/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey.svg" alt="Platform"></a>
   <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/badge/code%20style-ruff-000000.svg" alt="Code Style: Ruff"></a>
   <a href="https://github.com/microsoft/pyright"><img src="https://img.shields.io/badge/type%20checked-pyright-green.svg" alt="Type Checked: Pyright"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20with%20Attribution-yellow.svg" alt="License: MIT with Attribution"></a>
@@ -79,7 +79,7 @@ Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 | **AI Team & Mission Solver** | Red Zone / Supreme Battle Spectacle / EZA | Deterministic team synthesis + optional live `EndgameRunner` | **0 STA** | Slot 1 tank validation, rotation optimization, episodic post-defeat retry |
 
 > [!NOTE]
-> The **English** interface is powered by `assets/locales/en.yaml`, with zero-latency phone mirroring available via `--scrcpy`.
+> Zero-latency phone mirroring is available via `--scrcpy`.
 
 ---
 
@@ -122,7 +122,7 @@ Get-FileHash .\dokkan-scouter-windows.zip -Algorithm SHA256
 ```
 
 ```bash
-# macOS / Linux
+# macOS
 shasum -a 256 dokkan-scouter-*.zip
 ```
 
