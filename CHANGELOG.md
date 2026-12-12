@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.5.0] - 2026-12-12
+
+### Architecture & Consolidation
+- **Full i18n Layer Removal (`core.i18n`, `assets/locales/en.yaml`, `automation.*`, `ui.*`, `build_exe.py`, `.github/workflows/release.yml`)**: removed `core/i18n.py` and `assets/locales/en.yaml`, inlined English strings across `core/`, `automation/`, and `ui/`, and dropped `locales` bundling/smoke-checks from PyInstaller and release workflows.
+- **Tier-0 `card_queries` Extraction & 6-Layer `ai/` DAG (`integrations.dokkandb.card_queries`, `ai.models._coerce`, `ai.*`)**: extracted card query helpers out of `dokkandb/client.py` into `integrations/dokkandb/card_queries.py`, moved `_coerce.py` from `ai/parsers/` to `ai/models/`, and enforced full 6-level `ai/` acyclicity (`models -> parsers -> catalogs -> combat -> solver -> endgame`).
+- **Global Strict Pyright (`pyproject.toml`, `src/dokkan_scouter/`)**: expanded strict Pyright `reportUnknown*` checks across the entire `src/dokkan_scouter/` tree.
+
+### CI/CD, Testing & Documentation
+- **Expanded AST Invariants & Docs Alignment (`tests/ci/test_architectural_invariants.py`, `tests/`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `docs/COMMANDS.md`, `docs/architecture_pipeline.svg`)**: replaced locale tests with a permanent ban on `core/i18n.py` and `assets/locales/`, enforced the full 6-layer `ai/` DAG in AST gates, and aligned test suites, docs, and the architecture pipeline SVG.
+
 ## [v4.4.0] - 2026-12-12
 
 ### Architecture & Consolidation
