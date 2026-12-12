@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
 
     steps:
       - name: Check out repository
@@ -60,9 +60,6 @@ jobs:
           - os: macos-latest
             artifact_name: dokkan-scouter-macos
             asset_filename: dokkan-scouter-macos.zip
-          - os: ubuntu-latest
-            artifact_name: dokkan-scouter-linux-x64
-            asset_filename: dokkan-scouter-linux-x64.zip
 
     steps:
       - name: Check out repository
@@ -97,7 +94,7 @@ jobs:
             }
           }
 
-      - name: Smoke Test Built Binary (macOS / Linux)
+      - name: Smoke Test Built Binary (macOS)
         if: matrix.os != 'windows-latest'
         run: |
           chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
@@ -117,7 +114,7 @@ jobs:
           7z a -tzip -mx=5 ..\dokkan-scouter-windows.zip Dokkan-Scouter
           Pop-Location
 
-      - name: Package Artifacts (macOS / Linux)
+      - name: Package Artifacts (macOS)
         if: matrix.os != 'windows-latest'
         run: |
           chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
@@ -162,7 +159,6 @@ jobs:
           subject-path: |
             dokkan-scouter-windows.zip
             dokkan-scouter-macos.zip
-            dokkan-scouter-linux-x64.zip
             SHA256SUMS.txt
 
       - name: Scan with VirusTotal (Optimized)
@@ -172,7 +168,7 @@ jobs:
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          python3 .github/scripts/virustotal_scan.py dokkan-scouter-windows.zip dokkan-scouter-macos.zip dokkan-scouter-linux-x64.zip --timeout 0
+          python3 .github/scripts/virustotal_scan.py dokkan-scouter-windows.zip dokkan-scouter-macos.zip --timeout 0
 
       - name: Extract Changelog Section
         id: extract_changelog
@@ -189,7 +185,6 @@ jobs:
           files: |
             dokkan-scouter-windows.zip
             dokkan-scouter-macos.zip
-            dokkan-scouter-linux-x64.zip
             SHA256SUMS.txt
           body_path: RELEASE_NOTES.md
           tag_name: ${{ steps.extract_changelog.outputs.version }}

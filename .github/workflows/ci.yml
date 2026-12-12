@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
 
     steps:
       - name: Check out repository
@@ -42,8 +42,8 @@ jobs:
           uv run python tools/run_matrix.py --tier ${{ github.event_name == 'pull_request' && 'pr' || 'release' }} --strict-sla
 
   soak:
-    name: Soak & Full Matrix (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: Soak & Full Matrix (macos-latest)
+    runs-on: macos-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     env:
       UV_LINK_MODE: hardlink

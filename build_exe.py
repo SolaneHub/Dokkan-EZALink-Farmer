@@ -3,7 +3,6 @@ Build script to compile Dokkan-Scouter into a standalone distribution in dist/.
 Produces standalone, zero-dependency distribution with Dokkan-Scouter executable and launchers:
 - Windows: dist/Dokkan-Scouter/ (Dokkan-Scouter.exe & Dokkan-Scouter.bat)
 - macOS: dist/Dokkan-Scouter/ (Dokkan-Scouter & Dokkan-Scouter.command)
-- Linux: dist/Dokkan-Scouter/ (Dokkan-Scouter & Dokkan-Scouter.sh)
 
 Usage:
   python build_exe.py
@@ -49,9 +48,7 @@ def build(onefile: bool = False) -> None:
     print("=" * 60)
     print("🔨 DOKKAN BATTLE BOT - STANDALONE TERMINAL BUILDER")
     print("=" * 60)
-    os_label = (
-        "Windows" if sys.platform == "win32" else "macOS" if sys.platform == "darwin" else "Linux"
-    )
+    os_label = "Windows" if sys.platform == "win32" else "macOS"
     mode_label = "Single File (--onefile)" if onefile else "Distribution Folder (--onedir)"
     print(f"Target platform: {sys.platform} ({os_label})")
     print(f"Build mode:      {mode_label}")
@@ -179,15 +176,6 @@ def build(onefile: bool = False) -> None:
         with contextlib.suppress(Exception):
             os.chmod(launcher_mac, 0o755)
         print("✓ Created 1-click launcher: Dokkan-Scouter.command (macOS)")
-    else:
-        launcher_linux = os.path.join(target_output_dir, "Dokkan-Scouter.sh")
-        with open(launcher_linux, "w", encoding="utf-8", newline="\n") as f:
-            f.write(
-                '#!/bin/bash\nDIR="$(cd "$(dirname "$0")" && pwd)"\ncd "$DIR"\n./Dokkan-Scouter\n'
-            )
-        with contextlib.suppress(Exception):
-            os.chmod(launcher_linux, 0o755)
-        print("✓ Created 1-click launcher: Dokkan-Scouter.sh (Linux)")
 
     bin_name = "Dokkan-Scouter.exe" if sys.platform == "win32" else "Dokkan-Scouter"
     bin_path = os.path.join(target_output_dir, bin_name)

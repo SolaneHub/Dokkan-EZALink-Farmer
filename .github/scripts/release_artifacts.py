@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 DEFAULT_CHECKSUM_FILES: tuple[Path, ...] = (
     Path("dokkan-scouter-windows.zip"),
     Path("dokkan-scouter-macos.zip"),
-    Path("dokkan-scouter-linux-x64.zip"),
 )
 DEFAULT_CHECKSUMS_OUTPUT = Path("SHA256SUMS.txt")
 DEFAULT_CHANGELOG_PATH = Path("CHANGELOG.md")
