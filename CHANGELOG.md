@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v4.4.0] - 2026-12-12
+
+### Architecture & Consolidation
+- **Leader Coverage & Box Store Extraction (`ai.combat.leader_coverage`, `core.storage.box_store`, `core.bot_engine`, `automation.tasks.box_scanner`, `automation.endgame.runner`)**: extracted leader-skill coverage evaluation out of `card_heuristics.py` into `ai/combat/leader_coverage.py`, moved `user_box.json` persistence from `automation/scanner/box_storage.py` to `core/storage/box_store.py` with explicit DI, and removed remaining lazy imports from `ai/solver/`.
+- **English-Only Interface & Dead Locale Removal (`core.i18n`, `__main__`, `assets/config/settings.yaml`, `ui.*`)**: removed Italian locale (`assets/locales/it.yaml`), `docs/COMMANDS.it.md`, `--lang`/`-l` CLI flag, and `language` config key to keep a single English UI path.
+- **Strict Typing, Atomic Writes & Tier-0 DI (`pyproject.toml`, `core.system_tools`, `integrations.*`)**: enabled strict Pyright `reportUnknown*` checks on `core/` and `integrations/`, centralized atomic tempfile writes in `core/system_tools.py`, added `from __future__ import annotations` across `src/`, and injected subprocess/HTTP boundaries in `adb_client`, `adb_discovery`, and `dokkandb/*`.
+
+### CI/CD, Testing & Documentation
+- **2-OS CI/Release Parity & AST Invariants (`.github/workflows/`, `build_exe.py`, `tests/ci/test_architectural_invariants.py`)**: narrowed CI/release/build targets to Windows and macOS, added AST gates for English-only locales, centralized tempfile writes, global `from __future__ import annotations`, and zero lazy imports in `ai/solver/`, and aligned tests and docs (`AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `docs/COMMANDS.md`).
+
 ## [v4.3.0] - 2026-12-11
 
 ### Architecture & Consolidation
