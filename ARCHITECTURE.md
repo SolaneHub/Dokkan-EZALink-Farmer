@@ -42,16 +42,16 @@ src/dokkan_scouter/
 ├── core/                              # Application lifecycle, catalogs, storage, primitives, i18n & updater
 │   ├── bot_engine.py                  # Central BotEngine and task dispatch
 │   ├── catalogs/                      # Catalog sync & loaders: boss_catalog.py, category_catalog.py, syncer.py
-│   ├── storage/                       # Atomic JSON persistence: ownership_store.py, memory.py (EpisodicMemory)
-│   ├── i18n.py                        # YAML locale loader and translation lookup (`en.yaml`, `it.yaml`)
-│   ├── system_tools.py                # Shared primitive: atomic file writes, AppPaths resolution & OS helpers
+│   ├── storage/                       # Atomic JSON persistence: box_store.py, ownership_store.py, memory.py (EpisodicMemory)
+│   ├── i18n.py                        # YAML locale loader and translation lookup (`en.yaml`)
+│   ├── system_tools.py                # Shared primitive: atomic_write_{json,yaml,bytes}, AppPaths resolution & OS helpers
 │   └── updater.py                     # GitHub Releases version check & update notification client
 │
 ├── ai/                                # 100% pure, I/O-free deterministic team solving, combat sim & telemetry
 │   ├── models/                        # `slots=True` domain models: card_models.py, skill_models.py, defense_profile.py, art_variants.py, boss_models.py, boss_heuristics.py, team_models.py
 │   ├── parsers/                       # Skill & mechanics parsers: dokkandb_parser.py, card_mechanics_parser.py, passive_parser.py, passive_text_rules.py, skill_parser.py, skill_parser_state.py, skill_tag_parser.py, mechanics_extractor.py, _coerce.py
 │   ├── catalogs/                      # Pure domain catalogs: support_catalog.py, tactical_dictionary.py
-│   ├── combat/                        # Turn-level simulation: damage_engine.py, stats_engine.py, card_heuristics.py, rotations.py, synergy.py
+│   ├── combat/                        # Turn-level simulation: damage_engine.py, stats_engine.py, card_heuristics.py, leader_coverage.py, rotations.py, synergy.py
 │   ├── solver/                        # Constraint solver: engine.py, team_builder.py, leader_selection.py, scoring.py, scoring_profiles.py, mechanics_scoring.py, damage_sim.py, gimmicks.py, gimmick_rules.py, mission_solver.py, pool.py
 │   └── endgame/                       # Pure endgame retry telemetry: telemetry.py (FailureReport, PostDefeatDecision, TurnSnapshot)
 │
@@ -59,7 +59,7 @@ src/dokkan_scouter/
 │   ├── stamina_meat.py                # Aged Meat stamina restoration planner & screen inspector
 │   ├── team_formation.py              # Automated in-game team-slot selection and confirmation
 │   ├── vision/                        # engine.py (Vision, frame_context, SHARED_OCR_CACHE), game_state.py (StateDetector, GameState), screen_finders.py
-│   ├── scanner/                       # Box scanner pipeline: filter_manager.py, swipe_controller.py, banner_extractor.py, catalog_matcher.py, detail_evaluator.py, card_registry.py, session_context.py, box_storage.py
+│   ├── scanner/                       # Box scanner pipeline: filter_manager.py, swipe_controller.py, banner_extractor.py, catalog_matcher.py, detail_evaluator.py, card_registry.py, session_context.py
 │   ├── tasks/                         # Stateless-per-tick tasks: base_task.py, eza_farm.py, link_level_farm.py, link_level_deck.py, stage_farm.py, box_scanner.py
 │   └── endgame/                       # Live endgame execution: runner.py (EndgameRunner), navigation.py, retry_policy.py
 │
@@ -70,7 +70,7 @@ src/dokkan_scouter/
 │
 └── assets/                            # Bundled static configuration, locales & vision templates
     ├── config/settings.yaml           # Default user configuration and normalized coordinates
-    ├── locales/                       # Strict key-parity translations (`en.yaml`, `it.yaml`)
+    ├── locales/                       # English interface strings (`en.yaml`)
     └── templates/glb/                 # Resolution-normalized OpenCV match templates
 
 build_exe.py                           # Standalone PyInstaller build SSOT (no manual .spec files)
@@ -96,7 +96,7 @@ The internal module hierarchy strictly conforms to a 5-layer architecture enforc
 | Tier | Layer Name | Modules | Responsibilities & Invariants |
 | :---: | :--- | :--- | :--- |
 | **Tier 0** | **External I/O Integrations** | `integrations/adb_client.py`, `integrations/adb_discovery.py`, `integrations/dokkandb/` | ADB transport/discovery, DokkanDB/DokkanInfo API, caching & fallback. Must NOT import `ui/`, `automation/`, `ai/`, `core.updater`, or `user_box.json` (only `core.system_tools` allowed). |
-| **Tier 1** | **Pure Deterministic AI** | `ai/models/` (`skill_models.py`, …), `ai/parsers/`, `ai/catalogs/` (`support_catalog.py`, `tactical_dictionary.py`), `ai/combat/`, `ai/solver/` (`leader_selection.py`, …), `ai/endgame/telemetry.py` | 100% pure, I/O-free team solving, combat simulation, mechanics parsing, and retry telemetry. Internal sublayers are strictly acyclic (`ai/models/` → `ai/combat/` → `ai/solver/`). Must NOT import `automation/`, `adb_client`, `cv2`, `core.i18n`, HTTP clients, perform file/network I/O, define global client singletons, or use lazy imports in `ai/combat/`. |
+| **Tier 1** | **Pure Deterministic AI** | `ai/models/` (`skill_models.py`, …), `ai/parsers/`, `ai/catalogs/` (`support_catalog.py`, `tactical_dictionary.py`), `ai/combat/` (`leader_coverage.py`, …), `ai/solver/` (`leader_selection.py`, …), `ai/endgame/telemetry.py` | 100% pure, I/O-free team solving, combat simulation, mechanics parsing, and retry telemetry. Internal sublayers are strictly acyclic (`ai/models/` → `ai/combat/` → `ai/solver/`). Must NOT import `automation/`, `adb_client`, `cv2`, `core.i18n`, HTTP clients, perform file/network I/O, define global client singletons, or use lazy imports in `ai/combat/` or `ai/solver/`. |
 | **Tier 2** | **Automation & Perception** | `automation/vision/`, `automation/scanner/`, `automation/tasks/`, `automation/endgame/`, `automation/stamina_meat.py`, `automation/team_formation.py` | OpenCV/RapidOCR screen state machine, box scanner, stateless farming tasks, and live endgame runner. `automation/tasks/` must never import `cv2`; `automation/` only imports leaf `core/` primitives (`core.system_tools`, `core.i18n`, never `core.bot_engine`, `core.catalogs`, `core.storage`, or `core.updater`) and whitelisted `ai/` DTOs/parsers (plus `ai/solver/` and `ai/endgame/` exclusively in `automation/endgame/`). |
 | **Tier 3** | **Core Lifecycle & Primitives** | `core/bot_engine.py`, `core/catalogs/`, `core/storage/`, `core/system_tools.py`, `core/i18n.py`, `core/updater.py` | Task lifecycle, catalog sync (`core/catalogs/`), atomic JSON storage (`core/storage/`), update checks, and acyclic shared leaf primitives (`core/system_tools.py`, `core/i18n.py` — zero upward or sibling `core/` imports). Must NOT import `ui/` or `cv2`. |
 | **Tier 4** | **Interactive Presentation** | `ui/cli.py`, `ui/wizards/`, `ui/panels.py`, `ui/briefing.py`, `ui/formatters.py`, `ui/report_formatters.py`, `ui/team_presentation.py` | Terminal CLI menus, Rich panels, and wizards. Must NOT import `integrations/`, ADB, `vision`, `game_state`, `cv2`, or internal `ai/parsers/`. |
@@ -125,13 +125,13 @@ The application runtime maintains resilient execution across emulator freezes, a
    - `DokkanConstraintSolver` precomputes `StageContext` and `SolveEvalCache` once per solve, turning leader-skill coverage checks (`LeaderSkillSpec`) into $O(1)$ set operations.
    - Latency and throughput are gated in `pr` and `release` by `tools/bench_solver.py` (synthetic box, rich-passive multi-phase boss box, and `calculate_damage_taken` throughput > 100,000 calcs/s).
 6. **Pure `ai/` Layer & `automation/endgame/` Execution Boundary**:
-   - `ai/` contains zero I/O, zero ADB/Vision imports, zero `BLE001` exemptions, and zero mutable global client singletons (`register_shared_*`/`get_shared_*` banned; `stats_engine.py` uses a bounded `OrderedDict` LRU cache with explicit `DokkanDBStatsProtocol` client injection). Internal sublayers are AST-acyclic (`ai/models/` → `ai/combat/` → `ai/solver/`) with zero lazy imports in `ai/combat/` hot paths.
+   - `ai/` contains zero I/O, zero ADB/Vision imports, zero `BLE001` exemptions, and zero mutable global client singletons (`register_shared_*`/`get_shared_*` banned; `stats_engine.py` uses a bounded `OrderedDict` LRU cache with explicit `DokkanDBStatsProtocol` client injection). Internal sublayers are AST-acyclic (`ai/models/` → `ai/combat/` → `ai/solver/`) with zero lazy imports in `ai/combat/` and `ai/solver/` hot paths.
    - `automation/endgame/runner.py` (`EndgameRunner`), `navigation.py`, and `retry_policy.py` bridge the solver with live stage navigation and `automation/team_formation.py`, executing a deterministic post-defeat retry tree backed by `core/storage/memory.py` (`EpisodicMemory`) and `ai/endgame/telemetry.py`.
 7. **Atomic Persistence & Corruption Safety**:
-   - All persisted JSON and YAML files are written atomically via temp-file + replace in `core/system_tools.py`.
-   - Malformed JSON/YAML or invalid root structures never crash the engine silently: `OwnershipStore`, `EpisodicMemory`, and `BotEngine` back up corrupted files to `.bak` and reset cleanly, while `box_storage.py` raises explicit `ValueError` on corrupted box JSON.
+   - All persisted JSON, YAML, and binary files are written atomically via SSOT helpers (`atomic_write_json`, `atomic_write_yaml`, `atomic_write_bytes`) in `core/system_tools.py` (zero hand-rolled atomic writes outside `core/system_tools.py`).
+   - Malformed JSON/YAML or invalid root structures never crash the engine silently: `OwnershipStore`, `EpisodicMemory`, and `BotEngine` back up corrupted files to `.bak` and reset cleanly, while `core/storage/box_store.py` enforces fail-fast `ValueError`/`TypeError` on corrupted box JSON.
 8. **Automated AST, Hygiene & Size-Cap Enforcement (`test_architectural_invariants.py`)**:
-   - Every Python module under `src/dokkan_scouter/` is statically gated in CI (`fast` tier): 5-layer import rules, leaf `core/` primitive isolation (`core/system_tools.py`, `core/i18n.py` zero upward/sibling imports; `automation/` banned from `core.bot_engine`, `core.catalogs`, `core.storage`, `core.updater`), `ai/` zero-I/O & internal acyclicity (`ai/models/` → `ai/combat/` → `ai/solver/`), zero `ai/` global client singletons or `ai/combat/` lazy imports, `slots=True` on all `@dataclass` definitions, zero `# type: ignore` in `src/`, `<= 1,000` LOC/file, `<= 350` LOC/function, global `S110`, zero `formatters.py` under `ai/`, zero `LEGACY_STAGE_ALIASES`, strict `en.yaml`/`it.yaml` key parity, and AST-verified zero unused keys in `settings.yaml`.
+   - Every Python module under `src/dokkan_scouter/` is statically gated in CI (`fast` tier): 5-layer import rules, leaf `core/` primitive isolation (`core/system_tools.py`, `core/i18n.py` zero upward/sibling imports; `automation/` banned from `core.bot_engine`, `core.catalogs`, `core.storage`, `core.updater`), `ai/` zero-I/O & internal acyclicity (`ai/models/` → `ai/combat/` → `ai/solver/`), zero `ai/` global client singletons or `ai/combat/`/`ai/solver/` lazy imports, zero hand-rolled atomic writes outside `core/system_tools.py`, mandatory `from __future__ import annotations`, `slots=True` on all `@dataclass` definitions, zero `# type: ignore` in `src/`, Pyright `reportUnknown*` strict on `ai/`, `core/`, and `integrations/`, `<= 1,000` LOC/file, `<= 350` LOC/function, global `S110`, zero `formatters.py` under `ai/`, zero `LEGACY_STAGE_ALIASES`, and AST-verified zero unused keys in `settings.yaml`.
 
 ---
 
@@ -144,23 +144,23 @@ All persisted data files are resolved through `AppPaths` (`core/system_tools.py`
 
 | File | Owner Module | Responsibility | Corruption Policy |
 | :--- | :--- | :--- | :--- |
-| **`user_box.json`** | `automation/scanner/box_storage.py` | Scanned character inventory (`cards` list/metadata) | Raises explicit `ValueError` on malformed JSON |
+| **`user_box.json`** | `core/storage/box_store.py` | Scanned character inventory (`cards` list/metadata) | Fail-fast `ValueError`/`TypeError` on malformed JSON |
 | **`ownership.json`** | `core/storage/ownership_store.py` | Owned card ID set for lazy box & solver filtering | Backs up to `.bak` and resets to empty store |
 | **`ai_memory.json`** | `core/storage/memory.py` | Episodic winning-team & post-defeat retry history | Backs up to `.bak` and resets to empty memory |
 | **`settings.yaml`** | `core/bot_engine.py` | User preferences, device config & normalized coords | Backs up to `.bak` and merges defaults cleanly |
 
 ### 4.2. User Configuration Contract (`assets/config/settings.yaml`)
 Validated on every `fast` run by `test_settings_yaml_contract()`:
-- **Required top-level sections**: `bot`, `device`, `farming`, `link_leveling`, `vision`, `language`, `endgame`.
+- **Required top-level sections**: `bot`, `device`, `farming`, `link_leveling`, `vision`, `endgame`.
 - **Permanently pruned keys/sections**: `schema_version`, `ai`, `discord` (must never be reintroduced).
 - **Normalized coordinates**: Touch coordinates (`box_confirm_coords`) are stored as `[0.0..1.0, 0.0..1.0]` ratios independent of screen resolution.
 
 ### 4.3. Localization & Vision Asset Contracts (`assets/locales/`, `assets/templates/glb/`)
-- **Locale Key Parity**: `assets/locales/en.yaml` and `assets/locales/it.yaml` must maintain identical flattened key sets, enforced on every `fast` run by `test_locale_key_parity()`.
-- **Template Assets**: OpenCV templates under `assets/templates/glb/` are packaged into standalone distributions by `build_exe.py` and smoke-tested on Windows, macOS, and Linux in `.github/workflows/release.yml`.
+- **English-Only Locale**: `assets/locales/en.yaml` is the sole interface locale.
+- **Template Assets**: OpenCV templates under `assets/templates/glb/` are packaged into standalone distributions by `build_exe.py` and smoke-tested on Windows and macOS in `.github/workflows/release.yml`.
 
 ### 4.4. Standalone Packaging SSOT (`build_exe.py`) & Version Parity
-- **`build_exe.py`**: Exclusive Single Source of Truth for PyInstaller standalone builds (`Dokkan-Scouter`); manual `.spec` files are forbidden. Release builds gate on `needs: [verify]` (`run_matrix.py --tier release --strict-sla`) before packaging and run binary `--help` + asset directory (`templates`, `locales`, `config`) smoke tests across all 3 OSes.
+- **`build_exe.py`**: Exclusive Single Source of Truth for PyInstaller standalone builds (`Dokkan-Scouter`); manual `.spec` files are forbidden. Release builds gate on `needs: [verify]` (`run_matrix.py --tier release --strict-sla`) before packaging and run binary `--help` + asset directory (`templates`, `locales`, `config`) smoke tests across Windows and macOS.
 - **4-Way Version Parity**: `pyproject.toml`, `src/dokkan_scouter/_version.py` (`__version__`), `README.md` release badge, and `CHANGELOG.md` latest header must always match, enforced on every `fast` run by `tests/ci/test_version_parity.py`.
 
 ---
@@ -182,8 +182,8 @@ To guarantee fast developer iteration alongside cross-OS CI stability, test exec
 | Tier | Marker / Profile | Scope & Constraints | SLA (Local / CI) | Command |
 | :--- | :--- | :--- | :---: | :--- |
 | **Tier 1: Fast Track** | `fast` (`not slow and not ci`) | Ruff lint/format, Pyright `strict`, AST/version/persistence gates, and fast logical tests; zero network/ADB I/O. | **< 20s** / 60s | `uv run python tools/run_matrix.py --tier fast` |
-| **Tier 2: PR Gate** | `pr` | `fast` + `bench_solver.py` + `bench_vision.py` + `build_exe.py --help` (run across Ubuntu, Windows & macOS in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
-| **Tier 3: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across Ubuntu, Windows & macOS in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
+| **Tier 2: PR Gate** | `pr` | `fast` + `bench_solver.py` + `bench_vision.py` + `build_exe.py --help` (run across Windows & macOS in CI). | **< 25s** / 90s | `uv run python tools/run_matrix.py --tier pr` |
+| **Tier 3: Release Gate** | `release` (`ci` + `slow`) | `pr` + remaining `-m ci` release/artifact tests + `-m slow` multi-cycle E2E tests (run across Windows & macOS in CI and `.github/workflows/release.yml`). | **< 60s** / 180s | `uv run python tools/run_matrix.py --tier release` |
 | **Tier 4: Soak (Opt-in)** | `soak` | Full pytest suite + seeded `fuzz_team_solver.py` + `fuzz_dokkandb_offline.py` + `audit_dokkandb_mechanics.py --strict`. | *Opt-in* | `uv run python tools/run_matrix.py --tier soak` |
 
 ---

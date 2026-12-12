@@ -1,5 +1,3 @@
-[ 🇬🇧 English ](COMMANDS.md) | [ 🇮🇹 Italiano ](COMMANDS.it.md)
-
 ---
 
 # 🎮 Dokkan-Scouter - Commands & Usage Guide
@@ -43,7 +41,6 @@ You can pass arguments directly to the executable to perform specific tasks with
 
 | Flag | Argument | Description |
 |---|---|---|
-| `--lang`, `-l` | `[en\|it]` | Sets the interface language (default: `en`, options: `en`, `it`) |
 | `--doctor` | *none* | Runs a complete system diagnostic check (scrcpy, adb, OS, connected devices) |
 | `--devices` | *none* | Displays all connected Android devices (USB or Wi-Fi) |
 | `--eza` | `[level=999]` | Automatically navigates to EZA Events, scrolls to the bottom, finds the first uncompleted EZA (< 999), and farms up to the target level (default: `999`) |
@@ -80,7 +77,7 @@ dokkan-scouter ai-run --stage 20101
 ./Dokkan-Scouter --doctor
 
 # Run system doctor in Italian:
-./Dokkan-Scouter --lang it --doctor
+./Dokkan-Scouter --doctor
 
 # Start automatic EZA climbing directly:
 ./Dokkan-Scouter --eza
@@ -122,11 +119,10 @@ Running the executable without extra arguments enters the interactive Rich termi
 | `ai-run` | `ai-run [stage_id]` | Starts autonomous Trial & Error loop with combat telemetry against Red Zone and Blue Zone challenge bosses (e.g. `17370143`, `17380083`) |
 | `challenge` / `ai-team` | `challenge [event]` | Synthesizes optimal team compositions and rotations for event missions using AI and scanned box |
 | `status` | `status` | Shows current bot status, statistics, and running tasks |
-| `lang` | `lang [en\|it]` | Shows or dynamically changes the bot language at runtime |
 | `pause` | `pause` | Temporarily pauses the running farming task |
 | `resume` | `resume` | Resumes a paused farming task |
 | `stop` | `stop` | Immediately aborts the running farming task |
-| `help` | `help` | Displays the command summary table in your active language |
+| `help` | `help` | Displays the command summary table |
 | `exit` / `quit` | `exit` | Safely shuts down the application |
 
 ---

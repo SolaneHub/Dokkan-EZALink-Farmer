@@ -37,7 +37,7 @@
 
 <h2 id="quick-start">🚀 Quick Start</h2>
 
-1. **Download**: Grab the latest release archive (`dokkan-scouter-windows.zip`, `dokkan-scouter-macos.zip`, or `dokkan-scouter-linux-x64.zip`) from [Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases/latest) and extract it.
+1. **Download**: Grab the latest release archive (`dokkan-scouter-windows.zip` or `dokkan-scouter-macos.zip`) from [Releases](https://github.com/SolaneHub/Dokkan-Scouter/releases/latest) and extract it.
 2. **Launch**: Run `Dokkan-Scouter` (or `uv run python -m dokkan_scouter` from source).
 3. **Connect & Farm**: Start your Android emulator (BlueStacks, LDPlayer, MuMu 12) or connect a phone via USB/Wireless ADB. The bot auto-detects your device and opens the interactive terminal menu.
 
@@ -59,10 +59,10 @@ Run interactively with no flags or invoke any mode directly from the command lin
 | **`--scrcpy`** | *(Action)* | Launches a low-latency desktop screen mirroring window for your connected Android device |
 | **`--doctor` / `--devices`** | *(Diagnostics)* | Verifies ADB, `scrcpy`, OS paths, and lists all detected USB/emulator/wireless devices |
 | **`--check-updates`** | *(Action)* | Checks GitHub Releases API for newer verified versions |
-| **`--lang {en,it}` / `--config`** | Auto / `settings.yaml` | Overrides interface language (`en`/`it`) or selects a custom YAML configuration file |
+| **`--config`** | `settings.yaml` | Selects a custom YAML configuration file |
 
 > [!TIP]
-> For the complete flag reference and workflow examples, see [docs/COMMANDS.md](docs/COMMANDS.md) (English) or [docs/COMMANDS.it.md](docs/COMMANDS.it.md) (Italiano).
+> For the complete flag reference and workflow examples, see [docs/COMMANDS.md](docs/COMMANDS.md).
 
 ---
 
@@ -79,7 +79,7 @@ Each mode runs stateless per tick over ADB + OpenCV/RapidOCR:
 | **AI Team & Mission Solver** | Red Zone / Supreme Battle Spectacle / EZA | Deterministic team synthesis + optional live `EndgameRunner` | **0 STA** | Slot 1 tank validation, rotation optimization, episodic post-defeat retry |
 
 > [!NOTE]
-> Both **English** and **Italian** interfaces are supported (`assets/locales/en.yaml`, `it.yaml`), with zero-latency phone mirroring available via `--scrcpy`.
+> The **English** interface is powered by `assets/locales/en.yaml`, with zero-latency phone mirroring available via `--scrcpy`.
 
 ---
 
@@ -113,7 +113,6 @@ Release archives are built in clean, isolated virtual machines via GitHub Action
 | :--- | :--- | :--- |
 | **`dokkan-scouter-windows.zip`** | Windows (x64) | SHA-256 + Build Attestation + VirusTotal |
 | **`dokkan-scouter-macos.zip`** | macOS | SHA-256 + Build Attestation + VirusTotal |
-| **`dokkan-scouter-linux-x64.zip`** | Linux (x64) | SHA-256 + Build Attestation + VirusTotal |
 
 Verify a downloaded archive locally against the release `SHA256SUMS.txt`:
 
