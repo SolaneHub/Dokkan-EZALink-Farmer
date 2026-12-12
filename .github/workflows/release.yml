@@ -85,7 +85,7 @@ jobs:
           $distDir = "dist\Dokkan-Scouter"
           & "$distDir\Dokkan-Scouter.exe" --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($asset in @("templates", "locales", "config")) {
+          foreach ($asset in @("templates", "config")) {
             $rootAsset = Join-Path $distDir $asset
             $internalAsset = Join-Path $distDir "_internal\$asset"
             if (-not (Test-Path $rootAsset) -and -not (Test-Path $internalAsset)) {
@@ -99,7 +99,7 @@ jobs:
         run: |
           chmod +x dist/Dokkan-Scouter/Dokkan-Scouter dist/Dokkan-Scouter/Dokkan-Scouter.* 2>/dev/null || true
           ./dist/Dokkan-Scouter/Dokkan-Scouter --help
-          for asset in templates locales config; do
+          for asset in templates config; do
             if [ ! -e "dist/Dokkan-Scouter/$asset" ] && [ ! -e "dist/Dokkan-Scouter/_internal/$asset" ]; then
               echo "Missing asset directory: $asset" >&2
               exit 1

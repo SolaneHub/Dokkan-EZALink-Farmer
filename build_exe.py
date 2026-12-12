@@ -74,11 +74,6 @@ def build(onefile: bool = False) -> None:
         if os.path.isdir(os.path.join(pkg_assets_dir, "templates"))
         else os.path.join(root_dir, "templates")
     )
-    locales_dir = (
-        os.path.join(pkg_assets_dir, "locales")
-        if os.path.isdir(os.path.join(pkg_assets_dir, "locales"))
-        else os.path.join(root_dir, "locales")
-    )
     config_dir = (
         os.path.join(pkg_assets_dir, "config")
         if os.path.isdir(os.path.join(pkg_assets_dir, "config"))
@@ -88,7 +83,6 @@ def build(onefile: bool = False) -> None:
 
     sep = ";" if sys.platform == "win32" else ":"
     add_templates = f"{templates_dir}{sep}templates"
-    add_locales = f"{locales_dir}{sep}locales"
     add_config = f"{config_dir}{sep}config"
     add_pkg_assets = f"{pkg_assets_dir}{sep}dokkan_scouter/assets"
 
@@ -103,8 +97,6 @@ def build(onefile: bool = False) -> None:
         "--noconfirm",
         "--add-data",
         add_templates,
-        "--add-data",
-        add_locales,
         "--add-data",
         add_config,
         "--add-data",

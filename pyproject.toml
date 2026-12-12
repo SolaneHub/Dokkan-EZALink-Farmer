@@ -158,7 +158,5 @@ reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportUnnecessaryTypeIgnoreComment = true
 executionEnvironments = [
-    { root = "src/dokkan_scouter/ai", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
-    { root = "src/dokkan_scouter/core", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
-    { root = "src/dokkan_scouter/integrations", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
+    { root = "src/dokkan_scouter", reportUnknownArgumentType = "error", reportUnknownVariableType = "error", reportUnknownMemberType = "error" },
 ]
