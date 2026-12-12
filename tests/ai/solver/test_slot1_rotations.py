@@ -184,11 +184,10 @@ def test_tactical_guide_warns_if_slot1_is_not_viable() -> None:
         leader=card_vulnerable,
         friend=card_vulnerable,
         boss_stage=stage,
-        language="it",
     )
 
-    assert "non è un vero tank per questo boss" in guide
-    assert "alto rischio di oneshot pre-attacco" in guide
+    assert "not a true Slot 1 tank against this boss" in guide
+    assert "high pre-attack oneshot risk" in guide
 
 
 def test_turn1_guard_and_higher_dr_outranks_domain_only_guard_revive_in_slot1_without_taunt_bias() -> (

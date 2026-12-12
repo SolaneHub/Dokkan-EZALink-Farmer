@@ -1314,11 +1314,10 @@ class TestUITerminalCLI:
             team,
             leader=lead,
             boss_stage=stage,
-            language="it",
             friend_leader=friend,
         )
         headers = [c.header for c in rich_table.columns]
-        assert headers == ["Ruolo", "ID", "Nome", "Tipo", "Lead%", "Score", "Worst SA (Fase)", "S1"]
+        assert headers == ["Role", "ID", "Name", "Type", "Lead%", "Score", "Worst SA (Phase)", "S1"]
         assert len(rich_table.rows) == 7
 
     def test_cli_team_declarative_flags(self, isolated_app_dir: Any) -> None:

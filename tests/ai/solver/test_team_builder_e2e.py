@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from tests.harness.fake_dokkandb import FakeDokkanDBClient
 
-from dokkan_scouter.ai.combat.card_heuristics import is_covered_by_leader, is_slot1_viable
+from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
+from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import DokkanCard
 from dokkan_scouter.ai.models.team_models import TeamRecommendation

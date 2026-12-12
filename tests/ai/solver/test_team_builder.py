@@ -713,16 +713,6 @@ class TestMultiEnemyAdvisorAndBriefing:
     ) -> None:
         from dokkan_scouter.ui.report_formatters import format_stage_tactical_briefing
 
-        # Italian briefing
-        briefing_it = format_stage_tactical_briefing(multi_enemy_boss_stage, language="it")
-        assert "👥 5 Nemici [Rainbow (5 Enemies: All 5 Types)]" in briefing_it
-        assert "**Cell Jr. (AGL)** [AGL]: HP 31M, ATK 400k" in briefing_it
-        assert "💡 CONSIGLIO TATTICO: La fase contiene 5 nemici simultanei." in briefing_it
-        assert (
-            "Personaggi con Super Attacchi AoE o con Guardia incondizionata eccellono qui"
-            in briefing_it
-        )
-
         # English briefing
         briefing_en = format_stage_tactical_briefing(multi_enemy_boss_stage, language="en")
         assert "👥 5 Enemies [Rainbow (5 Enemies: All 5 Types)]" in briefing_en

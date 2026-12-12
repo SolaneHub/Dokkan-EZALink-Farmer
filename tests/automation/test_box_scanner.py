@@ -35,6 +35,7 @@ from dokkan_scouter.automation.scanner.detail_evaluator import detect_rainbow_st
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.vision.game_state import GameState
 from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+from dokkan_scouter.core.storage.box_store import load_existing_box, save_box
 
 
 def _empty_ocr(_img: Any) -> tuple[list[Any], float]:
@@ -265,6 +266,7 @@ class TestCardDeduplicationAndAntiCollision:
             config={"pure_grid_mode": False},
             dokkandb=dokkandb,
             syncer=cast("Any", _InMemorySyncer()),
+            save_box_fn=save_box,
             output_file=str(box_file),
             log_file=str(log_file),
             fresh_scan=True,
@@ -594,6 +596,7 @@ class TestFreshScanFlag:
                 adb=FakeADBClient(),
                 vision=FakeVision(),
                 config={},
+                load_box_fn=load_existing_box,
                 output_file=tf_path,
                 fresh_scan=False,
                 ocr_engine=_empty_ocr,
@@ -606,6 +609,7 @@ class TestFreshScanFlag:
                 adb=FakeADBClient(),
                 vision=FakeVision(),
                 config={},
+                load_box_fn=load_existing_box,
                 output_file=tf_path,
                 fresh_scan=True,
                 ocr_engine=_empty_ocr,

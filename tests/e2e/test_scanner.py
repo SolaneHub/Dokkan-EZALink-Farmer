@@ -22,6 +22,7 @@ from dokkan_scouter.automation.scanner.detail_evaluator import get_detail_dots_y
 from dokkan_scouter.automation.tasks.box_scanner import BoxScannerTask
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+from dokkan_scouter.core.storage.box_store import load_existing_box, save_box
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 pytestmark = pytest.mark.slow
@@ -224,6 +225,8 @@ def test_box_scanner_synthetic_integration_end_to_end() -> None:
             config={},
             dokkandb=dokkandb,
             syncer=syncer,
+            load_box_fn=load_existing_box,
+            save_box_fn=save_box,
             output_file=out_file,
             log_file=str(Path(tmpdir) / "box_scan.log"),
             max_cards_to_scan=3,

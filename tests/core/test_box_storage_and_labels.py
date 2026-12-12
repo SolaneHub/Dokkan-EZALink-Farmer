@@ -11,7 +11,7 @@ import pytest
 from rich.console import Console
 
 from dokkan_scouter.ai.models.card_models import DokkanCard
-from dokkan_scouter.automation.scanner.box_storage import load_user_box_data
+from dokkan_scouter.core.storage.box_store import load_user_box_data
 from dokkan_scouter.ui.team_presentation import render_team_presentation
 
 

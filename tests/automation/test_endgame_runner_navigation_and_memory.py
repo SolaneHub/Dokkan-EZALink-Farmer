@@ -635,12 +635,11 @@ class TestDeterministicModeAndTacticalNotes:
             leader=lead,
             friend=friend,
             boss_stage=stage,
-            language="it",
         )
         assert "Anchor S1=True" in guide
         assert "syn=14.5" in guide
-        assert "Coercion / Lock Slot (Fasi 1, 3)" in guide
-        assert "Nullifica Evasione (Fasi 2)" in guide
-        assert "Attacchi AoE (Fasi 2)" in guide
+        assert "Coercion / Slot Lock (Phases 1, 3)" in guide
+        assert "Cancels Dodge (Phases 2)" in guide
+        assert "AoE Attacks (Phases 2)" in guide
         assert "Guard (3T)" in guide
-        assert "svantaggio di tipo vs F3" in guide
+        assert "type disadvantage vs F3" in guide

@@ -34,14 +34,12 @@ class TestI18n:
 
     def test_available_languages(self) -> None:
         langs = get_available_languages()
-        assert "en" in langs
-        assert "it" in langs
+        assert langs == ["en"]
 
     def test_set_and_get_language(self) -> None:
-        assert set_language("it")
-        assert get_language() == "it"
-
         assert set_language("en")
+        assert get_language() == "en"
+        assert not set_language("it")
         assert get_language() == "en"
 
     def test_invalid_language_fallback(self) -> None:
@@ -54,12 +52,6 @@ class TestI18n:
         en_val = t("cli.banner_subtitle")
         assert "CLI & Discord" in en_val
         assert "Chamber of Spirit and Time" in en_val
-
-        set_language("it")
-        it_val = t("cli.banner_subtitle")
-        assert "CLI & Discord" in it_val
-        assert "Stanza dello Spirito e del Tempo" in it_val
-        assert en_val != it_val
 
     def test_parameter_interpolation(self) -> None:
         set_language("en")
@@ -294,7 +286,7 @@ class TestAppPaths:
     def test_canonical_user_box_resolution_with_runtime_home_override(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_scouter.automation.scanner.box_storage import resolve_box_path
+        from dokkan_scouter.core.storage.box_store import resolve_box_path
 
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         canonical_user_box = tmp_path / "user_box.json"
@@ -356,7 +348,7 @@ class TestAppPaths:
     def test_dokkandb_client_candidate_paths_honors_apppaths(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dokkan_scouter.automation.scanner.box_storage import get_user_box_card_ids
+        from dokkan_scouter.core.storage.box_store import get_user_box_card_ids
 
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
         box_file = tmp_path / "user_box.json"
@@ -376,6 +368,7 @@ class TestAppPaths:
         from dokkan_scouter.automation.endgame import EndgameRunner
         from dokkan_scouter.automation.vision.game_state import StateDetector
         from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.core.storage.box_store import load_user_box_data
 
         monkeypatch.setenv("DOKKAN_SCOUTER_HOME", str(tmp_path))
 
@@ -392,6 +385,7 @@ class TestAppPaths:
             detector=StateDetector(fake_vision),
             dokkandb=FakeDokkanDBClient(),
             box_syncer=DokkanSyncer(cache_dir=AppPaths.get_cache_dir()),
+            box_data_loader=load_user_box_data,
             user_box_path=str(box_file),
         )
 

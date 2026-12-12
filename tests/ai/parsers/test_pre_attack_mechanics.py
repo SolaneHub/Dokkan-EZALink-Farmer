@@ -203,9 +203,9 @@ def test_ss3_goku_formatting_and_tactical_warning(
         friend=super_vegito_10th,
         boss_stage=lethal_endgame_stage,
     )
-    assert "Allerta Critica Difesa Pre-Attacco" in guide
-    assert "si attiva SOLO prima di attaccare con 18+ Ki" in guide
-    assert "la riduzione CESSA (0% DR)" in guide
+    assert "Critical Pre-Attack Defense Alert" in guide
+    assert "activates ONLY before attacking with 18+ Ki" in guide
+    assert "reduction CEASES (0% DR)" in guide
 
 
 def test_goten_elimination_via_lethal_normal_attack_vulnerability(

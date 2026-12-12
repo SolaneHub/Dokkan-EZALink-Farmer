@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
-from dokkan_scouter.automation.scanner.box_storage import (
+from dokkan_scouter.core.bot_engine import BotEngine
+from dokkan_scouter.core.storage.box_store import (
     load_user_box_data,
     save_box,
 )
-from dokkan_scouter.core.bot_engine import BotEngine
 from dokkan_scouter.core.storage.memory import EpisodicMemory
 from dokkan_scouter.core.storage.ownership_store import OwnershipStore
 

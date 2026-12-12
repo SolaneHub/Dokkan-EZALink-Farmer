@@ -11,9 +11,9 @@ from dokkan_scouter.ai.catalogs.support_catalog import (
 from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_kit_power,
     get_tactical_form_timeline,
-    is_covered_by_leader,
     is_slot1_viable,
 )
+from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.combat.rotations import (
     optimize_rotations_for_team,
     select_best_friend_leader,
@@ -121,7 +121,7 @@ class TestDokkanAI:
             DokkanCard(id=6, name="Sub 5", links=["Super Saiyan"]),
         ]
 
-        rec = tb.build_team_plan(cards, language="it")
+        rec = tb.build_team_plan(cards)
         assert rec.leader.name == "Leader"
         assert "Rotation A" in rec.tactical_analysis
         assert "Whis" in rec.recommended_items

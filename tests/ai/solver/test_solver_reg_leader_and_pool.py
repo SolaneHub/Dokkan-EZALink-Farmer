@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dokkan_scouter.ai.combat.card_heuristics import (
+from dokkan_scouter.ai.combat.leader_coverage import (
     is_covered_by_leader,
 )
 from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team

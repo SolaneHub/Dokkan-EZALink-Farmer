@@ -24,6 +24,7 @@ from dokkan_scouter.core.bot_engine import BotEngine
 from dokkan_scouter.core.catalogs.boss_catalog import (
     get_boss_stage,
 )
+from dokkan_scouter.core.storage.box_store import get_user_box_card_ids, load_user_box_data
 from dokkan_scouter.core.storage.memory import EpisodicMemory
 
 if TYPE_CHECKING:
@@ -130,6 +131,7 @@ class TestEndgameRunnerFullLifecycle:
 
         runner = EndgameRunner(
             user_box_path=box_path,
+            box_data_loader=load_user_box_data,
             memory_path=memory_path,
             memory=memory,
             telemetry_tracker=tracker,
@@ -200,6 +202,7 @@ class TestEndgameRunnerEdgeCases:
 
         runner = EndgameRunner(
             user_box_path=box_path,
+            box_data_loader=load_user_box_data,
             memory_path=memory_path,
             memory=EpisodicMemory(cache_path=memory_path, ephemeral=True),
             dokkandb=fake_dokkandb,
@@ -259,6 +262,7 @@ class TestEndgameRunnerEdgeCases:
         runner = EndgameRunner(
             adb=adb,
             user_box_path=box_path,
+            box_data_loader=load_user_box_data,
             memory_path=memory_path,
             dokkandb=fake_dokkandb,
             boss_stage=broly_stage,
@@ -320,6 +324,7 @@ class TestEndgameRunnerEdgeCases:
 
         runner = EndgameRunner(
             user_box_path=box_path,
+            box_data_loader=load_user_box_data,
             memory_path=memory_path,
             memory=EpisodicMemory(cache_path=memory_path, ephemeral=True),
             dokkandb=fake_dokkandb,
@@ -390,6 +395,7 @@ class TestEndgameRunnerEdgeCases:
                     adb=FakeADBClient(),
                     dokkandb=fake_dokkandb,
                     user_box_path=box_path,
+                    box_data_loader=load_user_box_data,
                     memory_path=memory_path,
                     boss_stage=stage,
                     max_attempts=max_attempts or 5,
@@ -458,6 +464,7 @@ class TestEndgameRunnerEdgeCases:
                     adb=FakeADBClient(),
                     dokkandb=fake_dokkandb,
                     user_box_path=box_path,
+                    box_data_loader=load_user_box_data,
                     memory_path=memory_path,
                     boss_stage=stage,
                     max_attempts=max_attempts or 2,
@@ -517,8 +524,6 @@ class TestEndgameRunnerEdgeCases:
         assert calls == [(expected_stage, True, None)]
 
     def test_dokkandb_user_box_cache_path_priority(self, tmp_path: Path) -> None:
-        from dokkan_scouter.automation.scanner.box_storage import get_user_box_card_ids
-
         test_box = tmp_path / "user_box.json"
         test_payload = {"cards": [{"id": 1099991, "name": "Test Card"}]}
         test_box.write_text(json.dumps(test_payload), encoding="utf-8")

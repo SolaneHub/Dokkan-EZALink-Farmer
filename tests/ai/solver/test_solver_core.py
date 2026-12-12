@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from dokkan_scouter.ai.combat.card_heuristics import is_covered_by_leader
+from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.models.boss_models import (
     BossEnemy,
     BossPhase,

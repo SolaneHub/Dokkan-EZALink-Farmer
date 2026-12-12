@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-import socket
 import subprocess
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any
+
+import pytest
 
 from dokkan_scouter.integrations import adb_discovery
 from dokkan_scouter.integrations.adb_client import ADBClient
 
 if TYPE_CHECKING:
-    import pytest
+    from collections.abc import Callable
 
 
 class _FakeScrcpyProc:
@@ -28,39 +29,61 @@ class _FakeScrcpyProc:
             self.returncode = 0
 
 
-class _FakeSocket:
-    """In-memory TCP socket double for emulator/wireless port probing."""
+class _FakeADBRunner:
+    """Behavioral subprocess runner double for ADB discovery tests."""
 
-    def __init__(self, open_endpoints: set[tuple[str, int]]) -> None:
-        self._open_endpoints = open_endpoints
-        self.timeout: float | None = None
+    def __init__(self) -> None:
+        self.run_cmds: list[list[str]] = []
+        self.popen_procs: list[_FakeScrcpyProc] = []
+        self._run_handler: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
+        self._popen_handler: Callable[[list[str]], _FakeScrcpyProc] | None = None
 
-    def __enter__(self) -> Self:
-        return self
+    def set_run_outputs(self, *outputs: str) -> None:
+        it = iter(outputs)
+        self._run_handler = lambda cmd: subprocess.CompletedProcess(
+            cmd, 0, stdout=next(it), stderr=""
+        )
 
-    def __exit__(self, *args: object) -> None:
-        _ = args
+    def set_popen_error(self, exc: Exception) -> None:
+        def _raise(cmd: list[str]) -> _FakeScrcpyProc:
+            _ = cmd
+            raise exc
 
-    def settimeout(self, timeout: float) -> None:
-        self.timeout = timeout
+        self._popen_handler = _raise
 
-    def connect_ex(self, address: tuple[str, int]) -> int:
-        return 0 if address in self._open_endpoints else 111
+    def run(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.run_cmds.append(cmd)
+        if self._run_handler is not None:
+            return self._run_handler(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def popen(self, cmd: list[str], **_kwargs: Any) -> _FakeScrcpyProc:
+        if self._popen_handler is not None:
+            return self._popen_handler(cmd)
+        proc = _FakeScrcpyProc(cmd)
+        self.popen_procs.append(proc)
+        return proc
+
+    def make_client(self, serial: str | None = None) -> ADBClient:
+        return ADBClient(
+            serial=serial,
+            adb_path="adb",
+            run_fn=self.run,
+            popen_fn=self.popen,
+            resolve_executable_fn=lambda p: p,
+        )
 
 
-def _no_bonjour(**_kwargs: Any) -> list[str]:
-    return []
-
-
-def _identity_resolve(name: str) -> str:
-    return name
+@pytest.fixture
+def adb_runner() -> _FakeADBRunner:
+    return _FakeADBRunner()
 
 
 class TestADBDevicesParsing:
     """Tests parsing of `adb devices -l` output and serial classification."""
 
     def test_parse_devices_output_handles_multiple_states_and_malformed_lines(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, adb_runner: _FakeADBRunner
     ) -> None:
         raw = (
             "List of devices attached\n"
@@ -71,31 +94,19 @@ class TestADBDevicesParsing:
             "ABCD9999               unauthorized\n"
             "single_token_garbage\n"
         )
-
-        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=raw, stderr="")
-
-        monkeypatch.setattr(ADBClient, "resolve_executable", staticmethod(_identity_resolve))
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        devices = ADBClient(adb_path="adb").list_devices()
+        adb_runner.set_run_outputs(raw)
+        devices = adb_runner.make_client().list_devices()
         assert devices == [
             {"serial": "R5CT123456A", "status": "device", "model": "Pixel_8_Pro"},
             {"serial": "emulator-5554", "status": "device", "model": "sdk_gphone64_arm64"},
             {"serial": "192.168.1.44:37891", "status": "offline", "model": "Unknown"},
             {"serial": "ABCD9999", "status": "unauthorized", "model": "Unknown"},
         ]
+        assert adb_runner.run_cmds == [["adb", "devices", "-l"]]
 
-    def test_parse_devices_output_empty_or_header_only(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        outputs = iter(["", "List of devices attached\n\n"])
-
-        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=next(outputs), stderr="")
-
-        monkeypatch.setattr(ADBClient, "resolve_executable", staticmethod(_identity_resolve))
-        monkeypatch.setattr(subprocess, "run", fake_run)
-        client = ADBClient(adb_path="adb")
+    def test_parse_devices_output_empty_or_header_only(self, adb_runner: _FakeADBRunner) -> None:
+        adb_runner.set_run_outputs("", "List of devices attached\n\n")
+        client = adb_runner.make_client()
         assert client.list_devices() == []
         assert client.list_devices() == []
 
@@ -130,10 +141,7 @@ class TestEmulatorAndMDNSDiscovery:
         )
         assert pairing_entries == [("studio-pair", "192.168.1.50:39999")]
 
-    def test_probe_and_connect_wireless_via_mdns_and_persists_cache(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(adb_discovery, "browse_macos_bonjour_wireless", _no_bonjour)
+    def test_probe_and_connect_wireless_via_mdns_and_persists_cache(self) -> None:
         commands: list[list[str]] = []
 
         def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
@@ -145,7 +153,9 @@ class TestEmulatorAndMDNSDiscovery:
                 return "connected to 192.168.1.88:40111"
             return ""
 
-        connected = adb_discovery.probe_and_connect_wireless(fake_run_cmd, device_id="HW123")
+        connected = adb_discovery.probe_and_connect_wireless(
+            fake_run_cmd, device_id="HW123", bonjour_fn=list
+        )
         assert connected == ["192.168.1.88:40111"]
         assert commands == [
             ["mdns", "services"],
@@ -157,18 +167,9 @@ class TestEmulatorAndMDNSDiscovery:
         assert cached[0]["port"] == 40111
         assert cached[0]["device_id"] == "HW123"
 
-    def test_probe_and_connect_wireless_falls_back_to_cached_ip_tcp_probe(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(adb_discovery, "browse_macos_bonjour_wireless", _no_bonjour)
+    def test_probe_and_connect_wireless_falls_back_to_cached_ip_tcp_probe(self) -> None:
         adb_discovery.save_wireless_endpoint("192.168.1.99:45678", device_id="DEV99")
-
         open_ports = {("192.168.1.99", 45678)}
-
-        def fake_socket(*_args: Any, **_kwargs: Any) -> _FakeSocket:
-            return _FakeSocket(open_ports)
-
-        monkeypatch.setattr(socket, "socket", fake_socket)
 
         def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
             _ = timeout
@@ -178,18 +179,15 @@ class TestEmulatorAndMDNSDiscovery:
                 return "connected to 192.168.1.99:45678"
             return ""
 
-        connected = adb_discovery.probe_and_connect_wireless(fake_run_cmd)
+        connected = adb_discovery.probe_and_connect_wireless(
+            fake_run_cmd,
+            tcp_probe=lambda ip, port, _timeout: (ip, port) in open_ports,
+            bonjour_fn=list,
+        )
         assert connected == ["192.168.1.99:45678"]
 
-    def test_probe_and_connect_emulators_scans_ports_without_real_network(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_probe_and_connect_emulators_scans_ports_without_real_network(self) -> None:
         open_ports = {("127.0.0.1", 5555), ("127.0.0.1", 16384)}
-
-        def fake_socket(*_args: Any, **_kwargs: Any) -> _FakeSocket:
-            return _FakeSocket(open_ports)
-
-        monkeypatch.setattr(socket, "socket", fake_socket)
         connect_calls: list[str] = []
 
         def fake_run_cmd(args: list[str], timeout: int = 15) -> str:
@@ -199,7 +197,11 @@ class TestEmulatorAndMDNSDiscovery:
                 return f"connected to {args[1]}"
             return ""
 
-        found = adb_discovery.probe_and_connect_emulators(fake_run_cmd, ports=[5555, 5554, 16384])
+        found = adb_discovery.probe_and_connect_emulators(
+            fake_run_cmd,
+            ports=[5555, 5554, 16384],
+            tcp_probe=lambda ip, port, _timeout: (ip, port) in open_ports,
+        )
         assert found == ["127.0.0.1:5555", "127.0.0.1:16384"]
         assert connect_calls == ["127.0.0.1:5555", "127.0.0.1:16384"]
 
@@ -229,28 +231,19 @@ class TestScrcpyLauncher:
     """Tests scrcpy command building, process reuse, missing binary, and stop."""
 
     def test_start_scrcpy_builds_command_with_serial_and_extra_args(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, adb_runner: _FakeADBRunner
     ) -> None:
-        spawned: list[_FakeScrcpyProc] = []
-
-        def fake_popen(cmd: list[str], **kwargs: Any) -> _FakeScrcpyProc:
-            _ = kwargs
-            proc = _FakeScrcpyProc(cmd)
-            spawned.append(proc)
-            return proc
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen)
-
         proc, started = adb_discovery.start_scrcpy(
             None,
             resolve_executable=lambda p: f"/opt/bin/{p}",
             serial="emulator-5554",
             scrcpy_path="scrcpy",
             extra_args=["--max-size", "1024", "--no-audio"],
+            popen_fn=adb_runner.popen,
         )
         assert started is True
-        assert proc is spawned[0]
-        assert spawned[0].cmd == [
+        assert proc is adb_runner.popen_procs[0]
+        assert adb_runner.popen_procs[0].cmd == [
             "/opt/bin/scrcpy",
             "-s",
             "emulator-5554",
@@ -266,44 +259,38 @@ class TestScrcpyLauncher:
             proc,
             resolve_executable=lambda p: p,
             serial="emulator-5554",
+            popen_fn=adb_runner.popen,
         )
         assert started2 is True
         assert proc2 is proc
-        assert len(spawned) == 1
+        assert len(adb_runner.popen_procs) == 1
 
         adb_discovery.stop_scrcpy(proc)
-        assert spawned[0].terminated is True
+        assert adb_runner.popen_procs[0].terminated is True
 
     def test_start_scrcpy_without_serial_and_missing_binary_error(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, adb_runner: _FakeADBRunner
     ) -> None:
-        def fake_popen_missing(cmd: list[str], **kwargs: Any) -> Any:
-            _ = (cmd, kwargs)
-            raise FileNotFoundError("scrcpy not found")
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen_missing)
+        adb_runner.set_popen_error(FileNotFoundError("scrcpy not found"))
         proc, started = adb_discovery.start_scrcpy(
             None,
             resolve_executable=lambda p: p,
             serial=None,
+            popen_fn=adb_runner.popen,
         )
         assert proc is None
         assert started is False
 
         # Verify default window title when serial is None
-        captured_cmds: list[list[str]] = []
-
-        def fake_popen_ok(cmd: list[str], **kwargs: Any) -> _FakeScrcpyProc:
-            _ = kwargs
-            captured_cmds.append(cmd)
-            return _FakeScrcpyProc(cmd)
-
-        monkeypatch.setattr(subprocess, "Popen", fake_popen_ok)
+        fresh_runner = _FakeADBRunner()
         proc_ok, started_ok = adb_discovery.start_scrcpy(
             None,
             resolve_executable=lambda p: p,
             serial=None,
+            popen_fn=fresh_runner.popen,
         )
         assert started_ok is True
         assert proc_ok is not None
-        assert captured_cmds == [["scrcpy", "--window-title", "Dokkan Battle - Default"]]
+        assert [p.cmd for p in fresh_runner.popen_procs] == [
+            ["scrcpy", "--window-title", "Dokkan Battle - Default"]
+        ]

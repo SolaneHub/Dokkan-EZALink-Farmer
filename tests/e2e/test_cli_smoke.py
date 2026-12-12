@@ -62,8 +62,14 @@ class TestCLISmoke:
         assert backup_cfg.exists()
         assert not corrupt_cfg.exists()
 
-    def test_invalid_lang_fails_with_clean_argparse_message(self, tmp_path: Path) -> None:
-        proc = _run_cli(["--lang", "invalid"], tmp_path)
+    def test_invalid_cli_arg_fails_with_clean_argparse_message(self, tmp_path: Path) -> None:
+        proc = _run_cli(["--eza", "notanumber"], tmp_path)
         assert proc.returncode != 0
         assert "Traceback (most recent call last)" not in proc.stderr
-        assert "invalid choice" in proc.stderr.lower()
+        assert "invalid int value" in proc.stderr.lower()
+
+    def test_devices_flag_exits_cleanly_without_traceback(self, tmp_path: Path) -> None:
+        proc = _run_cli(["--devices"], tmp_path)
+        assert proc.returncode == 0
+        assert "Traceback (most recent call last)" not in proc.stderr
+        assert "Traceback (most recent call last)" not in proc.stdout

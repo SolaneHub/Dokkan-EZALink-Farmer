@@ -252,19 +252,13 @@ def _flatten_yaml_keys(data: dict[str, Any], prefix: str = "") -> set[str]:
     return keys
 
 
-def test_locale_key_parity() -> None:
-    """Verify en.yaml and it.yaml have identical flattened key sets."""
+def test_locale_en_only() -> None:
+    """Verify en.yaml is a non-empty valid mapping and it.yaml does not exist."""
     locales_dir = SRC_DIR / "assets" / "locales"
     en_data = yaml.safe_load((locales_dir / "en.yaml").read_text(encoding="utf-8"))
-    it_data = yaml.safe_load((locales_dir / "it.yaml").read_text(encoding="utf-8"))
     assert isinstance(en_data, dict), "en.yaml must be a mapping"
-    assert isinstance(it_data, dict), "it.yaml must be a mapping"
-    en_keys = _flatten_yaml_keys(en_data)
-    it_keys = _flatten_yaml_keys(it_data)
-    missing_in_it = sorted(en_keys - it_keys)
-    extra_in_it = sorted(it_keys - en_keys)
-    assert not missing_in_it, f"Locale key parity mismatch: missing_in_it={missing_in_it}"
-    assert not extra_in_it, f"Locale key parity mismatch: extra_in_it={extra_in_it}"
+    assert en_data, "en.yaml must be non-empty"
+    assert not (locales_dir / "it.yaml").exists(), "it.yaml must be removed"
 
 
 def test_settings_yaml_contract() -> None:
@@ -278,12 +272,11 @@ def test_settings_yaml_contract() -> None:
         "farming",
         "link_leveling",
         "vision",
-        "language",
         "endgame",
     }
     missing = sorted(expected_sections - data.keys())
     assert not missing, f"settings.yaml missing expected sections: {missing}"
-    removed_sections = {"ai", "discord"}
+    removed_sections = {"ai", "discord", "language"}
     present_removed = sorted(removed_sections & data.keys())
     assert not present_removed, f"settings.yaml contains removed sections: {present_removed}"
 
@@ -546,22 +539,23 @@ def test_ai_internal_sublayer_acyclic() -> None:
 
 
 def test_ai_has_no_global_client_singletons_or_hotpath_lazy_imports() -> None:
-    """Verify ai/ has no register_shared_*/get_shared_* functions and ai/combat/ has no lazy imports."""
+    """Verify ai/ has no register_shared_*/get_shared_* functions and ai/combat/ + ai/solver/ have no lazy imports."""
     ai_dir = SRC_DIR / "ai"
     combat_dir = ai_dir / "combat"
+    solver_dir = ai_dir / "solver"
     singleton_violations: list[str] = []
     lazy_import_violations: list[str] = []
 
     for py_file in ai_dir.rglob("*.py"):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         rel = py_file.relative_to(SRC_DIR)
-        is_combat = py_file.is_relative_to(combat_dir)
+        is_hotpath_pkg = py_file.is_relative_to(combat_dir) or py_file.is_relative_to(solver_dir)
 
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.name.startswith(("register_shared_", "get_shared_")):
                     singleton_violations.append(f"{rel}: {node.name}")
-                if is_combat:
+                if is_hotpath_pkg:
                     lazy_import_violations.extend(
                         f"{rel}: {node.name} (line {child.lineno})"
                         for child in ast.walk(node)
@@ -572,6 +566,66 @@ def test_ai_has_no_global_client_singletons_or_hotpath_lazy_imports() -> None:
         singleton_violations
     )
     assert not lazy_import_violations, (
-        "ai/combat/ must not contain lazy imports inside functions:\n"
+        "ai/combat/ and ai/solver/ must not contain lazy imports inside functions:\n"
         + "\n".join(lazy_import_violations)
+    )
+
+
+def test_no_raw_tempfile_writes_outside_system_tools() -> None:
+    """Verify tempfile.mkstemp and tempfile.NamedTemporaryFile are only used in core/system_tools.py."""
+    allowed_files = {
+        (SRC_DIR / "core" / "system_tools.py").resolve(),
+        (SRC_DIR / "core" / "updater.py").resolve(),
+    }
+    forbidden_names = frozenset({"mkstemp", "NamedTemporaryFile"})
+    violations: list[str] = []
+
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        if py_file.resolve() in allowed_files:
+            continue
+        rel = py_file.relative_to(SRC_DIR).as_posix()
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "tempfile"
+                and any(alias.name in forbidden_names for alias in node.names)
+            ):
+                bad_names = [a.name for a in node.names if a.name in forbidden_names]
+                violations.append(f"{rel}:{node.lineno}: from tempfile import {bad_names}")
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "tempfile"
+                and node.attr in forbidden_names
+            ):
+                violations.append(f"{rel}:{node.lineno}: tempfile.{node.attr}")
+
+    assert not violations, (
+        "Raw tempfile atomic-write primitives must live exclusively in core/system_tools.py:\n"
+        + "\n".join(violations)
+    )
+
+
+def test_src_modules_import_future_annotations() -> None:
+    """Verify all src/dokkan_scouter/**/*.py modules (except __init__.py <= 10 LOC) import future annotations."""
+    violations: list[str] = []
+
+    for py_file in sorted(SRC_DIR.rglob("*.py")):
+        source = py_file.read_text(encoding="utf-8")
+        if py_file.name == "__init__.py" and len(source.splitlines()) <= 10:
+            continue
+        tree = ast.parse(source, filename=str(py_file))
+        has_future_annotations = any(
+            isinstance(node, ast.ImportFrom)
+            and node.module == "__future__"
+            and any(alias.name == "annotations" for alias in node.names)
+            for node in tree.body
+        )
+        if not has_future_annotations:
+            violations.append(py_file.relative_to(SRC_DIR).as_posix())
+
+    assert not violations, (
+        "All src/dokkan_scouter modules (excluding __init__.py <= 10 LOC) must include "
+        "`from __future__ import annotations`:\n" + "\n".join(violations)
     )
