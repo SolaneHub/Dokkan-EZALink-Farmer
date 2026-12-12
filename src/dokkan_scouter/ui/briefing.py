@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from rich.console import Console, Group
 from rich.panel import Panel
@@ -8,16 +8,14 @@ from rich.table import Table
 from rich.text import Text
 
 from dokkan_scouter.ai.models.boss_models import DIFFICULTY_NAMES
-from dokkan_scouter.core.i18n import t
 from dokkan_scouter.ui.formatters import (
     element_color,
     rich_formatted_name,
 )
 
 
-def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Panel:
+def render_stage_intel_rich(boss_stage: Any) -> Panel:
     """Renders a rich panel of complete stage intelligence: Battles, HP, ATK, Actions, Immunities, and Stacking."""
-    _ = language
     total_battles = getattr(boss_stage, "total_battles", 1)
     is_multi_battle = getattr(boss_stage, "is_multi_battle", False)
     phases = getattr(boss_stage, "phases", [])
@@ -138,44 +136,49 @@ def render_stage_boss_info(
         f" | {DIFFICULTY_NAMES.get(diff_val, f'Diff {diff_val}')}" if diff_val is not None else ""
     )
     t_boss = Table(
-        title=f"{t('cli.challenge.stage_boss_info_title')} - {target_stage_name} (Stage {target_stage_num}{diff_str})",
+        title=f"{'🛡️ Stage Boss Telemetry & Mechanics'} - {target_stage_name} (Stage {target_stage_num}{diff_str})",
         border_style="magenta",
         expand=True,
     )
-    t_boss.add_column(
-        t("cli.briefing.phase"), style="bold cyan", justify="center", width=12, no_wrap=True
-    )
-    t_boss.add_column(t("cli.briefing.boss_enemy"), style="bold", ratio=3, no_wrap=False)
-    t_boss.add_column(t("cli.briefing.typing"), style="bold yellow", width=15, no_wrap=True)
-    t_boss.add_column(t("cli.briefing.mechanics_immunities"), style="dim", ratio=4, no_wrap=False)
+    t_boss.add_column("Phase", style="bold cyan", justify="center", width=12, no_wrap=True)
+    t_boss.add_column("Boss Enemy", style="bold", ratio=3, no_wrap=False)
+    t_boss.add_column("Typing", style="bold yellow", width=15, no_wrap=True)
+    t_boss.add_column("Key Mechanics & Immunities", style="dim", ratio=4, no_wrap=False)
 
-    for ph in boss_info.get("phases") or []:
+    raw_phases: list[Any] = boss_info.get("phases") or []
+    for ph in raw_phases:
         if not ph:
             continue
-        ph_num = ph.get("phase", 1) if isinstance(ph, dict) else 1
-        raw_bosses = (ph.get("bosses") if isinstance(ph, dict) else []) or []
+        if isinstance(ph, dict):
+            ph_dict = cast("dict[str, Any]", ph)
+            ph_num = ph_dict.get("phase", 1)
+            raw_bosses: list[Any] = ph_dict.get("bosses") or []
+        else:
+            ph_num = 1
+            raw_bosses = []
         for b in raw_bosses:
             if not b:
                 continue
-            b_name = (
-                b.get("name", t("cli.briefing.unknown_boss")) if isinstance(b, dict) else str(b)
-            )
-            b_type = (
-                b.get("type_name", t("cli.briefing.unknown"))
-                if isinstance(b, dict)
-                else t("cli.briefing.unknown")
-            )
-            raw_mechs = (b.get("mechanics") if isinstance(b, dict) else []) or []
-            mechs_list = []
+            if isinstance(b, dict):
+                b_dict = cast("dict[str, Any]", b)
+                b_name = b_dict.get("name", "Unknown Boss")
+                b_type = b_dict.get("type_name", "Unknown")
+                raw_mechs: list[Any] = b_dict.get("mechanics") or []
+            else:
+                b_name = str(b)
+                b_type = "Unknown"
+                raw_mechs = []
+            mechs_list: list[str] = []
             for m in raw_mechs:
                 if isinstance(m, dict):
-                    m_name = m.get("name")
+                    m_dict = cast("dict[str, Any]", m)
+                    m_name = m_dict.get("name")
                     if m_name:
                         mechs_list.append(str(m_name))
                 elif isinstance(m, str) and m:
                     mechs_list.append(m)
-            mechs = ", ".join(mechs_list) or t("cli.briefing.none")
-            t_boss.add_row(t("cli.briefing.phase_num", num=ph_num), str(b_name), str(b_type), mechs)
+            mechs = ", ".join(mechs_list) or "None"
+            t_boss.add_row(f"Phase {ph_num}", str(b_name), str(b_type), mechs)
     c.print(t_boss)
 
 
@@ -192,34 +195,32 @@ def render_mission_batches(
     batches = batches or []
     if target_stage_num > 0:
         c.print(
-            f"[bold cyan]{t('cli.challenge.stage_missions_found', stage=target_stage_num, total=total_missions, batches=len(batches))}[/bold cyan]"
+            f"[bold cyan]{f'🎯 Stage {target_stage_num}: {total_missions} matching missions bundled into {len(batches)} run batches!'}[/bold cyan]"
         )
     else:
         c.print(
-            f"[bold cyan]{t('cli.challenge.missions_found', total=total_missions, batches=len(batches))}[/bold cyan]"
+            f"[bold cyan]{f'Found {total_missions} missions. The optimizer bundled them into {len(batches)} run batches!'}[/bold cyan]"
         )
 
     if saved > 0:
-        c.print(f"[bold green]{t('cli.challenge.savings_badge', saved=saved)}[/bold green]")
+        c.print(
+            f"[bold green]{f'🔥 Saved {saved} stage runs by clearing multiple missions simultaneously!'}[/bold green]"
+        )
 
     t_batches = Table(
-        title=t("cli.briefing.mission_batches_title", name=ev_name, stage=target_stage_num),
+        title=f"🎯 Mission Batches for {ev_name} (Stage {target_stage_num})",
         border_style="green",
         expand=True,
     )
-    t_batches.add_column(t("cli.briefing.col_batch"), style="bold cyan", width=14, no_wrap=True)
-    t_batches.add_column(t("cli.briefing.col_requirements"), style="bold", ratio=4, no_wrap=False)
-    t_batches.add_column(
-        t("cli.briefing.col_missions_cleared"), style="dim", ratio=3, no_wrap=False
-    )
+    t_batches.add_column("Batch #", style="bold cyan", width=14, no_wrap=True)
+    t_batches.add_column("Combined Requirements", style="bold", ratio=4, no_wrap=False)
+    t_batches.add_column("Missions Cleared in Batch", style="dim", ratio=3, no_wrap=False)
 
     for idx, b in enumerate(batches, 1):
         raw_missions = getattr(b, "missions", []) or []
-        m_names = ", ".join(f"#{getattr(m, 'id', m)}" for m in raw_missions) or t(
-            "cli.briefing.standard_clear"
-        )
-        summary = str(getattr(b, "summary", "") or t("cli.briefing.standard_clear"))
-        t_batches.add_row(t("cli.briefing.run_batch_num", idx=idx), summary, m_names)
+        m_names = ", ".join(f"#{getattr(m, 'id', m)}" for m in raw_missions) or "Standard Clear"
+        summary = str(getattr(b, "summary", "") or "Standard Clear")
+        t_batches.add_row(f"Run Batch #{idx}", summary, m_names)
 
     c.print(t_batches)
 
@@ -284,8 +285,9 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     def _fmt_phase(p: Any) -> str:
         if isinstance(p, dict):
-            en = str(p.get("element_name") or p.get("type_name") or "Boss")
-            el = int(p.get("element") or 0)
+            p_dict = cast("dict[str, Any]", p)
+            en = str(p_dict.get("element_name") or p_dict.get("type_name") or "Boss")
+            el = int(p_dict.get("element") or 0)
         else:
             en = str(getattr(p, "element_name", None) or "Boss")
             el = int(getattr(p, "element", 0) or 0)
@@ -294,12 +296,13 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     def _get_flag(p: Any, flag: str) -> bool:
         if isinstance(p, dict):
-            return bool(p.get(flag))
+            p_dict = cast("dict[str, Any]", p)
+            return bool(p_dict.get(flag))
         return bool(getattr(p, flag, False))
 
-    raw_phases = getattr(stage, "phases", []) or []
+    raw_phases: list[Any] = getattr(stage, "phases", []) or []
     phases_str = " -> ".join(_fmt_phase(p) for p in raw_phases) if raw_phases else "Standard Boss"
-    gimmicks = []
+    gimmicks: list[str] = []
     if any(_get_flag(p, "cancels_dodge") for p in raw_phases):
         gimmicks.append("Cancels Dodge")
     if any(_get_flag(p, "has_aoe") for p in raw_phases):
@@ -310,9 +313,13 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     total_battles = getattr(stage, "total_battles", 1)
     s_suffix = "s" if total_battles != 1 else ""
-    battles_str = t("cli.briefing.battles_count", count=total_battles, s=s_suffix)
-    stack_warn = t("cli.briefing.stack_warn") if getattr(stage, "is_multi_battle", False) else ""
-    phases_text = t("cli.briefing.phases_count", count=len(raw_phases), phases=phases_str)
+    battles_str = f"{total_battles} battle{s_suffix}"
+    stack_warn = (
+        "\n[bold red]⚠️ Stacking ATK/DEF: Resets to 0 at the start of each separate battle![/bold red]"
+        if getattr(stage, "is_multi_battle", False)
+        else ""
+    )
+    phases_text = f"{len(raw_phases)} Phases: {phases_str}"
 
     ev_name = getattr(stage, "event_name", "Challenge Event")
     st_name = getattr(stage, "stage_name", "Stage")
@@ -320,7 +327,7 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     worst_sa = max(
         (
-            int(p.get("estimated_sa_damage", 0) or 0)
+            int(cast("dict[str, Any]", p).get("estimated_sa_damage", 0) or 0)
             if isinstance(p, dict)
             else int(getattr(p, "estimated_sa_damage", 0) or 0)
             for p in raw_phases
@@ -331,10 +338,10 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
 
     c.print(
         Panel.fit(
-            f"[bold cyan]{t('cli.briefing.ai_synthesis_for', name=ev_name)}[/bold cyan]\n"
-            f"[bold yellow]{t('cli.briefing.stage_label')}[/bold yellow] {st_name} (ID: {st_id})\n"
-            f"[bold yellow]{t('cli.briefing.structure_label')}[/bold yellow] {battles_str} ({phases_text}){sa_summary}{gimmicks_str}{stack_warn}\n"
-            f"[dim]{t('cli.briefing.consulting_solver')}[/dim]",
+            f"[bold cyan]{f'🎯 AI Team Synthesis for: {ev_name}'}[/bold cyan]\n"
+            f"[bold yellow]{'Stage:'}[/bold yellow] {st_name} (ID: {st_id})\n"
+            f"[bold yellow]{'Structure:'}[/bold yellow] {battles_str} ({phases_text}){sa_summary}{gimmicks_str}{stack_warn}\n"
+            f"[dim]{'Consulting Constraint Solver & AI Tactical Advisor against lethal boss gimmicks...'}[/dim]",
             border_style="cyan",
         )
     )
@@ -351,16 +358,14 @@ def render_linking_partners(
         target_card, "name", str(target_card)
     )
     table = Table(
-        title=t("cli.briefing.partners_title", name=full_name),
+        title=f"Top Linking Partners for {full_name}",
         border_style="green",
         expand=True,
     )
-    table.add_column(t("cli.briefing.col_rank"), style="bold cyan", width=8, no_wrap=True)
-    table.add_column(t("cli.briefing.col_partner_card"), ratio=4, no_wrap=False)
-    table.add_column(
-        t("cli.briefing.col_synergy"), justify="right", style="yellow", width=10, no_wrap=True
-    )
-    table.add_column(t("cli.briefing.col_shared_links"), style="dim", ratio=4, no_wrap=False)
+    table.add_column("Rank", style="bold cyan", width=8, no_wrap=True)
+    table.add_column("Partner Card", ratio=4, no_wrap=False)
+    table.add_column("Synergy", justify="right", style="yellow", width=10, no_wrap=True)
+    table.add_column("Shared Links", style="dim", ratio=4, no_wrap=False)
 
     for idx, (p_card, score, shared) in enumerate(partners, 1):
         p_name = (

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 
 import questionary
 
-from dokkan_scouter.core.i18n import get_language, t
 from dokkan_scouter.ui import wizards
 from dokkan_scouter.ui.briefing import render_ai_stage_synthesis_header
 from dokkan_scouter.ui.team_presentation import render_team_presentation
@@ -79,32 +78,33 @@ def ai_build_team_for_stage(
                     scanned_friend_pool = catalog_friends
             try:
                 with console.status(
-                    f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
+                    f"[bold cyan]{'Synthesizing optimal team with AI Solver & Advisor...'}[/bold cyan]",
+                    spinner="dots",
                 ):
                     rec, shortlist = engine.team_builder.select_best_team_for_boss(
                         candidate_pool=candidate_pool,
                         boss_stage=stage,
-                        language=get_language(),
                         mission_batch=mission_batch,
                         friend_pool=scanned_friend_pool,
                     )
             except Exception as e:
-                console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
+                console.print(
+                    f"[yellow]{f'Algorithmic solver notice: {e!s}. Building best synergy plan...'}[/yellow]"
+                )
                 rec = engine.team_builder.build_team_plan(
                     candidate_pool[:6],
-                    language=get_language(),
                     boss_stage=stage,
                 )
             (on_render or render_team_presentation)(
                 rec,
-                title=f"🔄 {t('cli.ai.rotations_for_stage', stage=stage.stage_name)}",
+                title=f"🔄 {f'AI Recommended Tactical Rotations for {stage.stage_name}'}",
                 shortlist=shortlist,
             )
             return
 
         cat_ids = wizards.extract_mission_category_ids(mission_batch)
         cat_names = wizards.extract_mission_category_names(mission_batch)
-        req_cats = getattr(mission_batch, "required_categories", None) or []
+        req_cats: list[Any] = getattr(mission_batch, "required_categories", None) or []
         has_partial_cat = any(cnt < 6 for cnt, _ in req_cats)
         store = OwnershipStore()
         max_iterations = 1 if selected_mode == "bis" else 10
@@ -131,7 +131,7 @@ def ai_build_team_for_stage(
         console.print(f"[dim]Loaded {len(full_pool)} playable candidates from DokkanDB.[/dim]")
 
         for _iteration in range(max_iterations):
-            excluded = set() if selected_mode == "bis" else store.excluded_ids
+            excluded: set[int] = set() if selected_mode == "bis" else store.excluded_ids
             candidate_pool = [
                 c
                 for c in full_pool
@@ -156,21 +156,22 @@ def ai_build_team_for_stage(
 
             try:
                 with console.status(
-                    f"[bold cyan]{t('cli.ai.synthesizing_team')}[/bold cyan]", spinner="dots"
+                    f"[bold cyan]{'Synthesizing optimal team with AI Solver & Advisor...'}[/bold cyan]",
+                    spinner="dots",
                 ):
                     rec, shortlist = engine.team_builder.select_best_team_for_boss(
                         candidate_pool=candidate_pool,
                         boss_stage=stage,
-                        language=get_language(),
                         mission_batch=mission_batch,
                         excluded_ids=excluded,
                         friend_pool=full_pool,
                     )
             except Exception as e:
-                console.print(f"[yellow]{t('cli.ai.solver_fallback', error=str(e))}[/yellow]")
+                console.print(
+                    f"[yellow]{f'Algorithmic solver notice: {e!s}. Building best synergy plan...'}[/yellow]"
+                )
                 rec = engine.team_builder.build_team_plan(
                     candidate_pool[:6],
-                    language=get_language(),
                     boss_stage=stage,
                 )
 
@@ -183,7 +184,7 @@ def ai_build_team_for_stage(
                 break
 
             console.print("\n[bold cyan]🆕 New proposed units to confirm:[/bold cyan]")
-            choices = []
+            choices: list[questionary.Choice] = []
             for c in unconfirmed:
                 rarity = getattr(c, "rarity", "UR")
                 elem = getattr(c, "element", "")
@@ -216,7 +217,7 @@ def ai_build_team_for_stage(
 
         (on_render or render_team_presentation)(
             rec,
-            title=f"🔄 {t('cli.ai.rotations_for_stage', stage=stage.stage_name)}",
+            title=f"🔄 {f'AI Recommended Tactical Rotations for {stage.stage_name}'}",
             shortlist=shortlist,
         )
 
@@ -238,11 +239,16 @@ def ai_build_team(
 
         if not query:
             build_mode = questionary.select(
-                t("cli.ai.select_target"),
+                "🎯 Select Team Building Target:",
                 choices=[
-                    questionary.Choice(t("cli.ai.opt_challenge_target"), value="challenge"),
-                    questionary.Choice(t("cli.ai.opt_leader_target"), value="leader"),
-                    questionary.Choice(t("cli.ai.opt_cancel"), value="cancel"),
+                    questionary.Choice(
+                        "🎯 Build & Optimize Team for a Challenge Event (DokkanDB)",
+                        value="challenge",
+                    ),
+                    questionary.Choice(
+                        "👤 Build Team around a Specific Leader Character", value="leader"
+                    ),
+                    questionary.Choice("❌ Cancel", value="cancel"),
                 ],
             ).ask()
             if not build_mode or build_mode == "cancel":
@@ -266,7 +272,9 @@ def ai_build_team(
                         )
                 return
 
-            query = questionary.text(t("cli.ai.query_prompt")).ask()
+            query = questionary.text(
+                "Enter character name to search (e.g., Gohan, Goku, Broly):"
+            ).ask()
             if not query:
                 return
         else:
@@ -283,10 +291,10 @@ def ai_build_team(
                 )
                 return
 
-        console.print(f"[dim]{t('cli.ai.searching')}[/dim]")
+        console.print(f"[dim]{'Searching cards in DokkanDB...'}[/dim]")
         cards = engine.dokkandb.search_cards(query, limit=10)
         if not cards:
-            console.print(f"[yellow]{t('cli.ai.no_cards_found', query=query)}[/yellow]")
+            console.print(f"[yellow]{f"No cards found matching query '{query}'."}[/yellow]")
             return
 
         choices = [
@@ -296,15 +304,15 @@ def ai_build_team(
             )
             for c in cards
         ]
-        choices.append(questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"))
+        choices.append(questionary.Choice(title="❌ Cancel", value="cancel"))
 
-        leader_id = questionary.select(t("cli.ai.select_leader"), choices=choices).ask()
+        leader_id = questionary.select("👤 Select Leader Card:", choices=choices).ask()
         if not leader_id or leader_id == "cancel":
             return
 
         leader_data = engine.dokkandb.get_card(int(leader_id))
         if not leader_data:
-            console.print(f"[red]{t('cli.ai.could_not_load_card')}[/red]")
+            console.print(f"[red]{'Could not load card details.'}[/red]")
             return
 
         leader_card = DokkanCard.from_dokkandb(leader_data)
@@ -320,8 +328,10 @@ def ai_build_team(
             sub_units.append(candidate_pool.pop(0))
 
         team_cards = [leader_card, *sub_units[:5]]
-        rec = engine.team_builder.build_team_plan(team_cards, language=get_language())
-        (on_render or render_team_presentation)(rec, title=f"🔄 {t('cli.ai.rotations_title')}")
+        rec = engine.team_builder.build_team_plan(team_cards)
+        (on_render or render_team_presentation)(
+            rec, title=f"🔄 {'AI Recommended Tactical Rotations'}"
+        )
 
 
 def handle_ai_interactive(
@@ -391,15 +401,23 @@ def handle_ai_interactive(
 
         if not action:
             choices = [
-                questionary.Choice(title=t("cli.ai.opt_build"), value="build"),
-                questionary.Choice(title=t("cli.ai.opt_endgame"), value="endgame"),
-                questionary.Choice(title=t("cli.ai.opt_partner"), value="partner"),
+                questionary.Choice(
+                    title="🧠 Build Team & Tactical Analysis (DokkanDB + AI)", value="build"
+                ),
+                questionary.Choice(
+                    title="⚔️ Run AI Endgame Loop (Red Zone / SMB / Challenge)", value="endgame"
+                ),
+                questionary.Choice(
+                    title="🔗 Find Best Linking Partners for a Card", value="partner"
+                ),
                 questionary.Choice(
                     title="📦 Manage Lazy Box Ownership (ownership.json)", value="ownership"
                 ),
-                questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"),
+                questionary.Choice(title="❌ Cancel", value="cancel"),
             ]
-            action = questionary.select(t("cli.ai.menu_title"), choices=choices).ask()
+            action = questionary.select(
+                "🤖 Dokkan Battle AI Team Builder & Advisor", choices=choices
+            ).ask()
             if not action or action == "cancel":
                 return
 
@@ -419,7 +437,7 @@ def handle_ai_interactive(
                         token in stage_ref for token in ("dokkandb.com", "/", ":")
                     ):
                         console.print(
-                            f"[bold red]{t('cli.challenge.stage_not_found', stage=stage_ref)} ({exc})[/bold red]"
+                            f"[bold red]{f"Stage '{stage_ref}' not found in catalog or DokkanDB."} ({exc})[/bold red]"
                         )
                         return
 

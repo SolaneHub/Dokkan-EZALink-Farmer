@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from rich import box
 from rich.console import Console
@@ -240,7 +240,7 @@ def _render_stage_section(console: Console, rec: Any, stage_obj: Any, phases: li
     t_stage.add_column("Gimmicks", no_wrap=False)
     for p in phases:
         p_idx = getattr(p, "phase_index", 1)
-        bosses = getattr(p, "bosses", None) or []
+        bosses: list[Any] = getattr(p, "bosses", None) or []
         b_name = getattr(bosses[0], "name", f"Phase {p_idx}") if bosses else f"Phase {p_idx}"
         hp_val = getattr(p, "hp", 0) or (getattr(bosses[0], "hp", 0) if bosses else 0)
         hp_str = f"{hp_val / 1_000_000:.0f}M" if hp_val >= 1_000_000 else "-"
@@ -535,14 +535,16 @@ def _build_exchange_switch_note(
             try:
                 raw_b = card_lookup(fb_id)
                 if isinstance(raw_b, dict):
+                    raw_b_dict = cast("dict[str, Any]", raw_b)
                     pb_text = str(
-                        raw_b.get("eza_passive_skill_description")
-                        or raw_b.get("passive_skill_description")
+                        raw_b_dict.get("eza_passive_skill_description")
+                        or raw_b_dict.get("passive_skill_description")
                         or ""
                     )
-                    raw_s_list = raw_b.get("special_descriptions") or []
+                    raw_s_list: Any = raw_b_dict.get("special_descriptions") or []
                     if isinstance(raw_s_list, list):
-                        sb_text = " | ".join(str(x) for x in raw_s_list if x)
+                        s_list = cast("list[Any]", raw_s_list)
+                        sb_text = " | ".join(str(x) for x in s_list if x)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pb_text = ""
         sb_dodge = 0

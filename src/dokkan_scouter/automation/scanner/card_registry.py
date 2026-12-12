@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.models.art_variants import (
     get_canonical_card_id,
@@ -85,10 +85,11 @@ def register_card(
     prev_pos: Any = ctx.recently_scanned_positions.get(cid)
     if prev_pos is not None:
         if isinstance(prev_pos, (tuple, list)):
-            if len(prev_pos) >= 2:
-                p_cy, p_cx = float(prev_pos[0]), float(prev_pos[1])
-            elif len(prev_pos) == 1:
-                p_cy, p_cx = float(prev_pos[0]), float(cx)
+            pos_seq = cast("tuple[Any, ...] | list[Any]", prev_pos)
+            if len(pos_seq) >= 2:
+                p_cy, p_cx = float(pos_seq[0]), float(pos_seq[1])
+            elif len(pos_seq) == 1:
+                p_cy, p_cx = float(pos_seq[0]), float(cx)
             else:
                 p_cy, p_cx = 0.0, float(cx)
         elif isinstance(prev_pos, (int, float, str)):

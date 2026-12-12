@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import os
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock
 
 import cv2
@@ -351,14 +351,16 @@ def find_card_on_screen(
 
     # Graceful fallback: unselected card in filtered grid or top-left slot of character list
     unselected: Any = screen_finders.find_first_unselected_card(vision, screen)
-    if isinstance(unselected, (tuple, list)) and len(unselected) >= 2:
-        logger.info(
-            "[find_card_on_screen] Card %d (%s) fallback to first unselected card at %s.",
-            card.id,
-            card.name,
-            unselected,
-        )
-        return (int(unselected[0]), int(unselected[1]))
+    if isinstance(unselected, (tuple, list)):
+        unselected_seq = cast("tuple[Any, ...] | list[Any]", unselected)
+        if len(unselected_seq) >= 2:
+            logger.info(
+                "[find_card_on_screen] Card %d (%s) fallback to first unselected card at %s.",
+                card.id,
+                card.name,
+                unselected_seq,
+            )
+            return (int(unselected_seq[0]), int(unselected_seq[1]))
 
     # Character grid on Team Formation screen starts around row y ~ 0.38
     fallback_coords = (int(w * COL_RATIOS[0]), int(h * 0.38))
@@ -450,15 +452,21 @@ def apply_team_in_game(
             logger.info(
                 "[apply_team_in_game] State TEAM_CONFIRM detected. Tapping team formation button..."
             )
-            formation_btn = meta.get("team_formation_button") or vision.find_template(
+            formation_btn: Any = meta.get("team_formation_button") or vision.find_template(
                 screen, "button_team_formation"
             )
-            if isinstance(formation_btn, (tuple, list)) and len(formation_btn) >= 2:
-                adb.tap(int(formation_btn[0]), int(formation_btn[1]), delay_after=2.5)
-            elif "edit_team_button" in meta and isinstance(meta["edit_team_button"], (tuple, list)):
+            edit_btn: Any = meta.get("edit_team_button")
+            if isinstance(formation_btn, (tuple, list)):
+                f_seq = cast("tuple[Any, ...] | list[Any]", formation_btn)
+                if len(f_seq) >= 2:
+                    adb.tap(int(f_seq[0]), int(f_seq[1]), delay_after=2.5)
+                else:
+                    adb.tap(int(w * 0.80), int(h * 0.49), delay_after=2.5)
+            elif isinstance(edit_btn, (tuple, list)):
+                e_seq = cast("tuple[Any, ...] | list[Any]", edit_btn)
                 adb.tap(
-                    int(meta["edit_team_button"][0]),
-                    int(meta["edit_team_button"][1]),
+                    int(e_seq[0]),
+                    int(e_seq[1]),
                     delay_after=2.5,
                 )
             else:
@@ -519,15 +527,20 @@ def apply_team_in_game(
         else:
             # --- FULL FORMATION FLOW ---
             logger.info("[apply_team_in_game] Executing full formation. Clearing current deck...")
-            deck_rm = (
+            deck_rm: Any = (
                 meta.get("button_deck_remove_all")
                 or screen_finders.find_deck_remove_all(vision, screen)
                 or vision.find_template(screen, "button_deck_remove_all")
                 or vision.find_template(screen, "button_remove_all")
             )
 
-            if isinstance(deck_rm, (tuple, list)) and len(deck_rm) >= 2:
-                rx, ry = int(deck_rm[0]), int(deck_rm[1])
+            if isinstance(deck_rm, (tuple, list)):
+                rm_seq = cast("tuple[Any, ...] | list[Any]", deck_rm)
+                rx, ry = (
+                    (int(rm_seq[0]), int(rm_seq[1]))
+                    if len(rm_seq) >= 2
+                    else (int(w * 0.91), int(h * 0.80))
+                )
             else:
                 rx, ry = int(w * 0.91), int(h * 0.80)
             adb.tap(rx, ry, delay_after=0.8)
@@ -559,11 +572,16 @@ def apply_team_in_game(
 
         # 3. Confirmation of Formation
         fresh = adb.screencap()
-        confirm_match = meta.get("button_confirm_formation") or vision.find_template(
+        confirm_match: Any = meta.get("button_confirm_formation") or vision.find_template(
             fresh, "button_confirm_formation"
         )
-        if isinstance(confirm_match, (tuple, list)) and len(confirm_match) >= 2:
-            cx, cy = int(confirm_match[0]), int(confirm_match[1])
+        if isinstance(confirm_match, (tuple, list)):
+            c_seq = cast("tuple[Any, ...] | list[Any]", confirm_match)
+            cx, cy = (
+                (int(c_seq[0]), int(c_seq[1]))
+                if len(c_seq) >= 2
+                else (int(w * 0.88), int(h * 0.80))
+            )
         else:
             cx, cy = int(w * 0.88), int(h * 0.80)
 

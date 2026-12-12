@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, overload
+from typing import Any, cast, overload
 
 import cv2
 import numpy as np
@@ -122,13 +122,18 @@ class BannerExtractor:
                     continue
                 if re.match(r"^(?:growth|grow|5)$", txt, flags=re.IGNORECASE):
                     continue
-                if isinstance(box, (list, tuple)) and len(box) >= 4:
-                    min_y = min(float(pt[1]) for pt in box)
-                    max_y = max(float(pt[1]) for pt in box)
-                    min_x = min(float(pt[0]) for pt in box)
-                    center_y = sum(float(pt[1]) for pt in box) / float(len(box))
-                    if min_y < 110 and max_y < 115 and "growth" in txt.lower():
-                        continue
+                if isinstance(box, (list, tuple)):
+                    box_pts = cast("list[Any] | tuple[Any, ...]", box)
+                    if len(box_pts) >= 4:
+                        min_y = min(float(pt[1]) for pt in box_pts)
+                        max_y = max(float(pt[1]) for pt in box_pts)
+                        min_x = min(float(pt[0]) for pt in box_pts)
+                        center_y = sum(float(pt[1]) for pt in box_pts) / float(len(box_pts))
+                        if min_y < 110 and max_y < 115 and "growth" in txt.lower():
+                            continue
+                    else:
+                        min_x = 0.0
+                        center_y = 150.0
                 else:
                     min_x = 0.0
                     center_y = 150.0

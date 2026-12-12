@@ -4,7 +4,7 @@ import logging
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -36,7 +36,7 @@ class RestoreStaInspection:
     """Result of inspecting any Restore STA / Aged Meat modal via templates and OCR."""
 
     modal_kind: str = "unknown"  # "choice", "confirm_item", "select_item", "list", "unknown"
-    items: dict[str, MeatItemDetection] = field(default_factory=dict)
+    items: dict[str, MeatItemDetection] = field(default_factory=dict[str, MeatItemDetection])
     generic_meat_button: tuple[int, int] | None = None
     change_button: tuple[int, int] | None = None
     minus_button: tuple[int, int] | None = None
@@ -321,19 +321,27 @@ def _ocr_boxes(ocr_engine: Any, screen: np.ndarray) -> list[tuple[int, int, str]
     if ocr_engine is None:
         return []
     try:
+        results: Any
         results, _ = ocr_engine(screen)
     except Exception as e:
         logger.debug(f"OCR execution failed: {e}")
         return []
     boxes: list[tuple[int, int, str]] = []
-    for item in results or []:
-        if not item or len(item) < 2:
+    ocr_list: list[Any] = cast("list[Any]", results) if isinstance(results, list) else []
+    for item in ocr_list:
+        if not isinstance(item, (list, tuple)):
             continue
-        pts, txt = item[0], str(item[1]).strip()
-        if not txt or not pts:
+        item_seq = cast("list[Any] | tuple[Any, ...]", item)
+        if len(item_seq) < 2:
             continue
-        cx = int(sum(p[0] for p in pts) / len(pts))
-        cy = int(sum(p[1] for p in pts) / len(pts))
+        pts_raw, txt = item_seq[0], str(item_seq[1]).strip()
+        if not txt or not isinstance(pts_raw, (list, tuple)):
+            continue
+        pts = cast("list[Any] | tuple[Any, ...]", pts_raw)
+        if not pts:
+            continue
+        cx = int(sum(float(p[0]) for p in pts) / len(pts))
+        cy = int(sum(float(p[1]) for p in pts) / len(pts))
         boxes.append((cx, cy, txt))
     return boxes
 

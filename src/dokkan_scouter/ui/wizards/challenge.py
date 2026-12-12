@@ -7,7 +7,6 @@ import questionary
 from rich.panel import Panel
 
 from dokkan_scouter.ai.models.boss_models import DIFFICULTY_NAMES
-from dokkan_scouter.core.i18n import t
 from dokkan_scouter.ui import wizards
 from dokkan_scouter.ui.briefing import (
     render_mission_batches,
@@ -157,13 +156,13 @@ def _resolve_quest_difficulty(
         )
     if len(stages_arr) > 1 and allow_prompt:
         chosen_diff = questionary.select(
-            t("cli.challenge.select_difficulty"),
+            "🛡️ Choose stage difficulty:",
             choices=wizards.build_difficulty_choices(stages_arr),
             use_arrow_keys=True,
             use_jk_keys=False,
         ).ask()
         if not chosen_diff or chosen_diff == "cancel":
-            console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+            console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
             return None
         return chosen_diff.get("stage_id"), wizards.extract_stage_difficulty(chosen_diff)
     matched_s = wizards.resolve_stage_by_diff(stages_arr, None)
@@ -177,10 +176,10 @@ def _select_challenge_stage(
     engine: BotEngineProtocol, console: Console, parsed: _ChallengeArgs
 ) -> _ChallengeTarget | None:
     """Selects a challenge event, stage, and difficulty via flags or interactive prompts."""
-    console.print(f"[dim]{t('cli.challenge.loading')}[/dim]")
+    console.print(f"[dim]{'⏳ Loading Challenge events from DokkanDB...'}[/dim]")
     events = engine.dokkandb.get_challenge_events(active_only=not parsed.show_all)
     if not events:
-        console.print(f"[yellow]{t('cli.challenge.no_events')}[/yellow]")
+        console.print(f"[yellow]{'⚠️ No Challenge events found.'}[/yellow]")
         return None
 
     query = " ".join(str(a) for a in parsed.query_args).strip().lower()
@@ -207,14 +206,14 @@ def _select_challenge_stage(
         )
     else:
         selected_event = questionary.select(
-            t("cli.challenge.select_event"),
+            "⚔️ Choose the Challenge event to clear:",
             choices=wizards.build_event_choices(events, limit=100),
             use_arrow_keys=True,
             use_jk_keys=False,
         ).ask()
 
     if not selected_event or selected_event == "cancel":
-        console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+        console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
         return None
 
     ev_id = int(selected_event.get("id") or 0)
@@ -255,13 +254,13 @@ def _select_challenge_stage(
     elif quests and not parsed.auto_confirm:
         stage_choices = wizards.build_quest_stage_choices(quests, include_all=True)
         chosen_stage_dict = questionary.select(
-            t("cli.challenge.select_stage"),
+            "🎯 Choose the Stage to challenge:",
             choices=stage_choices,
             use_arrow_keys=True,
             use_jk_keys=False,
         ).ask()
         if not chosen_stage_dict or chosen_stage_dict == "cancel":
-            console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+            console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
             return None
         target_stage_num = chosen_stage_dict.get("stage_num", 1)
         target_stage_name = chosen_stage_dict.get("stage_name")
@@ -343,13 +342,13 @@ def _prepare_challenge_missions(
                     questionary.Choice(title=f"🎯 {m.display_title}", value=m) for m in restricted
                 ]
                 selected_missions = questionary.checkbox(
-                    t("cli.challenge.prompt_missions"),
+                    "Select stage missions to target (Space to toggle, Enter to confirm/skip):",
                     choices=m_choices,
                     use_arrow_keys=True,
                     use_jk_keys=False,
                 ).ask()
                 if selected_missions is None:
-                    console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                    console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                     return None
                 if selected_missions:
                     batches = MissionBundler.bundle_missions(
@@ -358,8 +357,8 @@ def _prepare_challenge_missions(
                     summary_txt = " | ".join(b.summary for b in batches)
                     console.print(
                         Panel.fit(
-                            f"[bold green]{t('cli.challenge.mission_targeting_enabled', summary=summary_txt)}[/bold green]\n"
-                            f"[dim]{t('cli.challenge.mission_targeting_hint')}[/dim]",
+                            f"[bold green]{f'🎯 Mission Targeting Enabled: {summary_txt}'}[/bold green]\n"
+                            f"[dim]{'The AI Solver will strictly constrain team synthesis to satisfy these mission conditions.'}[/dim]",
                             border_style="green",
                         )
                     )
@@ -377,9 +376,11 @@ def _launch_challenge_endgame(
 ) -> None:
     """Confirms start, ensures ADB connection when live, and starts the AI endgame runner."""
     if not parsed.auto_confirm:
-        start = questionary.confirm(t("cli.challenge.start_confirm"), default=True).ask()
+        start = questionary.confirm(
+            "Start autonomous Challenge run with adaptive retry loop?", default=True
+        ).ask()
         if not start:
-            console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+            console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
             return
 
     diff_str = DIFFICULTY_NAMES.get(target.difficulty, f"Diff {target.difficulty}")
@@ -389,13 +390,13 @@ def _launch_challenge_endgame(
         + f" [{diff_str}]"
     )
     console.print(
-        f"[bold green]{t('cli.challenge.starting', name=target.ev_name, stage=stage_str)}[/bold green]"
+        f"[bold green]{f"Starting Challenge Solver on '{target.ev_name}' ({stage_str})..."}[/bold green]"
     )
     if not parsed.dry_run and not engine.adb.is_connected():
         try:
             engine.connect()
         except Exception as e:
-            console.print(f"[yellow]{t('cli.scan_box.connect_error', error=e)}[/yellow]")
+            console.print(f"[yellow]{f'Cannot connect to device: {e}'}[/yellow]")
 
     boss_stage = wizards.build_boss_stage(
         boss_info,

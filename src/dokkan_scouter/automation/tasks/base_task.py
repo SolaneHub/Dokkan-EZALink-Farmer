@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -15,7 +15,6 @@ from dokkan_scouter.automation.stamina_meat import (
 )
 from dokkan_scouter.automation.vision import VisionProtocol, screen_finders
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
-from dokkan_scouter.core.i18n import t
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -100,8 +99,16 @@ class BaseTask:
             ocr_engine = get_shared_ocr()
             if ocr_engine is None:
                 return
+            res: Any
             res, _ = ocr_engine(strip)
-            texts = " ".join(str(item[1]) for item in (res or []) if item and len(item) >= 2)
+            ocr_items: list[Any] = cast("list[Any]", res) if isinstance(res, list) else []
+            text_parts: list[str] = []
+            for item in ocr_items:
+                if isinstance(item, (list, tuple)):
+                    item_seq = cast("list[Any] | tuple[Any, ...]", item)
+                    if len(item_seq) >= 2:
+                        text_parts.append(str(item_seq[1]))
+            texts = " ".join(text_parts)
             m = re.search(r"(?:STA\s*)?(\d{1,3})", texts, re.IGNORECASE)
             if m:
                 cost = int(m.group(1))
@@ -126,17 +133,17 @@ class BaseTask:
         self._stop_event.set()
         self._pause_event.set()
         self.is_running = False
-        self.log(t("tasks.task_stop_requested"))
+        self.log("Task stop requested...")
 
     def pause(self) -> None:
         """Pauses the task loop."""
         self._pause_event.clear()
-        self.log(t("tasks.task_paused"))
+        self.log("Task paused.")
 
     def resume(self) -> None:
         """Resumes the task loop."""
         self._pause_event.set()
-        self.log(t("tasks.task_resumed"))
+        self.log("Task resumed.")
 
     def is_stopped(self) -> bool:
         """Returns True if the task has been asked to stop."""
@@ -165,14 +172,16 @@ class BaseTask:
         mode = self.config.get("farming", {}).get("friend_selection_mode", "reset_on_confirm")
         if mode == "refresh" and meta and "friend_refresh_button" in meta:
             x, y = meta["friend_refresh_button"]
-            self.log(t("tasks.base.friend_auto_assign", x=x, y=y))
+            self.log(f"Auto-assigning Friend supporter via Refresh button ({x}, {y})...")
             self.adb.tap(x, y, delay_after=0.8)
             return
 
         # Pick first card in Friend Select list (~50% X, ~32% Y)
         first_card_x = int(screen_w * 0.50)
         first_card_y = int(screen_h * 0.32)
-        self.log(t("tasks.base.friend_select_first_card", x=first_card_x, y=first_card_y))
+        self.log(
+            f"Selecting first supporter card in Friend Select list ({first_card_x}, {first_card_y})..."
+        )
         self.adb.tap(first_card_x, first_card_y, delay_after=0.8)
 
     def handle_team_confirm_friend_reset(
@@ -196,13 +205,13 @@ class BaseTask:
 
         if refresh_coord:
             rx, ry = refresh_coord
-            self.log(t("tasks.base.friend_reset_confirm", x=rx, y=ry))
+            self.log(f"Friend reset: tapping auto-assign supporter on TEAM_CONFIRM ({rx}, {ry})...")
             self.adb.tap(rx, ry, delay_after=0.8)
         else:
             # Fallback coordinate for friend reset button on TEAM_CONFIRM (~85% X, ~58.5% Y)
             rx = int(screen_w * 0.85)
             ry = int(screen_h * 0.585)
-            self.log(t("tasks.base.friend_reset_confirm", x=rx, y=ry))
+            self.log(f"Friend reset: tapping auto-assign supporter on TEAM_CONFIRM ({rx}, {ry})...")
             self.adb.tap(rx, ry, delay_after=0.8)
 
     def handle_boost_toggle(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> None:
@@ -219,7 +228,7 @@ class BaseTask:
         if self.use_boost:
             if boost_off_coord:
                 boost_btn_x, boost_btn_y = boost_off_coord[0], boost_off_coord[1]
-                self.log(t("tasks.link.boost_enable"))
+                self.log("🚀 Boost flag enabled: activating Boost (tapping BOOST OFF)...")
                 self.adb.tap(boost_btn_x, boost_btn_y, delay_after=0.5)
                 # Check if 0/3 charges depleted popup dialog appears
                 try:
@@ -238,7 +247,9 @@ class BaseTask:
                                 depleted = True
 
                     if depleted and ok_match:
-                        self.log(t("tasks.base.boost_depleted_continue"))
+                        self.log(
+                            "Boost charges depleted (0/3). Popup dismissed, continuing farming without boost."
+                        )
                         self.adb.tap(ok_match[0], ok_match[1], delay_after=0.5)
                         self.use_boost = False
                 except Exception as exc:
@@ -246,7 +257,7 @@ class BaseTask:
                         "Failed to dismiss boost depleted dialog: %s", exc
                     )
             else:
-                self.log(t("tasks.link.boost_already_on"))
+                self.log("Boost already active.")
         elif not boost_off_coord:
             # Only tap to disable if we are on a screen known to contain a boost button (STAGE_SELECT or modal)
             is_stage_or_modal = (
@@ -255,10 +266,10 @@ class BaseTask:
             if is_stage_or_modal:
                 boost_btn_x = int(w * 0.64)
                 boost_btn_y = int(h * 0.777)
-                self.log(t("tasks.link.boost_disable"))
+                self.log("Boost flag disabled: turning Boost OFF if active...")
                 self.adb.tap(boost_btn_x, boost_btn_y, delay_after=0.4)
         else:
-            self.log(t("tasks.link.boost_already_off"))
+            self.log("Boost already OFF.")
 
     def tap_friend_first(
         self, screen_w: int, screen_h: int, meta: dict[str, Any] | None = None
@@ -273,7 +284,7 @@ class BaseTask:
         else:
             # Fallback coordinate for START button: bottom right (~75% X, ~88% Y)
             x, y = int(screen_w * 0.75), int(screen_h * 0.88)
-        self.log(t("tasks.base.mission_start", x=x, y=y))
+        self.log(f"Starting mission (START at {x}, {y})...")
         self.adb.tap(x, y, delay_after=0.4)
 
     def dismiss_results_and_popups(
@@ -291,13 +302,13 @@ class BaseTask:
         """
         if "dont_send_button" in meta:
             x, y = meta["dont_send_button"]
-            self.log(t("tasks.base.friend_request_rejected", x=x, y=y))
+            self.log(f"Declining friend request at ({x}, {y})...")
             self.adb.tap(x, y, delay_after=0.4)
             return
 
         if "close_button" in meta:
             x, y = meta["close_button"]
-            self.log(t("tasks.base.close_clicked", x=x, y=y))
+            self.log(f"Tapped Close at ({x}, {y})...")
             self.adb.tap(x, y, delay_after=0.4)
             return
 
@@ -329,7 +340,7 @@ class BaseTask:
                 if max_sta is not None:
                     self._last_sta_max = max_sta
             x, y = meta["ok_button"]
-            self.log(t("tasks.base.ok_clicked", x=x, y=y))
+            self.log(f"Tapped OK at ({x}, {y})...")
             self.adb.tap(x, y, delay_after=0.5)
             return
 
@@ -339,7 +350,9 @@ class BaseTask:
                 "attempt_again_button"
             ) or screen_finders.find_attempt_again_button(self.vision, screen)
             if again_pos:
-                self.log(t("tasks.link.attempt_again_clicked", x=again_pos[0], y=again_pos[1]))
+                self.log(
+                    f"🔄 'Attempt Again' detected at ({again_pos[0]}, {again_pos[1]}): restarting stage directly via team management..."
+                )
                 self.adb.tap(again_pos[0], again_pos[1], delay_after=0.5)
                 return
             # Guard: if bottom OK is right-shifted (side-by-side with Attempt Again), never tap OK
@@ -348,18 +361,14 @@ class BaseTask:
                 if (ok_y / screen_h) > 0.75 and (ok_x / screen_w) > 0.55:
                     fallback_again = (int(screen_w * 0.28), ok_y)
                     self.log(
-                        t(
-                            "tasks.link.attempt_again_clicked",
-                            x=fallback_again[0],
-                            y=fallback_again[1],
-                        )
+                        f"🔄 'Attempt Again' detected at ({fallback_again[0]}, {fallback_again[1]}): restarting stage directly via team management..."
                     )
                     self.adb.tap(fallback_again[0], fallback_again[1], delay_after=0.5)
                     return
 
         if "ok_button" in meta:
             x, y = meta["ok_button"]
-            self.log(t("tasks.base.ok_clicked", x=x, y=y))
+            self.log(f"Tapped OK at ({x}, {y})...")
             self.adb.tap_burst(
                 [(int(screen_w * 0.50), int(screen_h * 0.50)), (x, y)], interval_ms=80
             )
@@ -367,7 +376,7 @@ class BaseTask:
             # Tap center to skip counting animations, then tap OK button (50% X, 85% Y)
             ok_x = int(screen_w * 0.50)
             ok_y = int(screen_h * 0.85)
-            self.log(t("tasks.base.dismiss_advancing", x=ok_x, y=ok_y))
+            self.log(f"Advancing results: skip tap and OK press at ({ok_x}, {ok_y})...")
             self.adb.tap_burst([(ok_x, int(screen_h * 0.50)), (ok_x, ok_y)], interval_ms=80)
 
     def get_stamina_refill_mode(self) -> str:
@@ -407,19 +416,15 @@ class BaseTask:
             max_sta=max_sta,
         )
         if not plan:
-            self.log(t("tasks.base.stamina_no_meat_abort"))
+            self.log(
+                "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
+            )
             self.adb.tap(*cancel_pos, delay_after=0.5)
             return False
 
         plan_desc = ", ".join(f"{sz}(+{AGED_MEAT_STA_VALUES[sz]})" for sz in plan)
         self.log(
-            t(
-                "tasks.base.stamina_meat_selected",
-                plan=plan_desc,
-                used_s=self.meat_planner.session_used["S"] + plan.count("S"),
-                used_m=self.meat_planner.session_used["M"] + plan.count("M"),
-                used_l=self.meat_planner.session_used["L"] + plan.count("L"),
-            )
+            f"🥩 Homogeneous Aged Meat refill: {plan_desc} [Session used -> S:{self.meat_planner.session_used['S'] + plan.count('S')}, M:{self.meat_planner.session_used['M'] + plan.count('M')}, L:{self.meat_planner.session_used['L'] + plan.count('L')}]"
         )
         for sz in plan:
             item = inspection.items[sz]
@@ -450,11 +455,11 @@ class BaseTask:
         cancel_pos = meta.get("cancel_button") or default_cancel
 
         if mode != "meat":
-            self.log(t("tasks.base.stamina_depleted_abort"))
+            self.log("Stamina depleted! Refill mode is disabled. Stopping bot.")
             self.adb.tap(*cancel_pos, delay_after=0.5)
             return False
 
-        self.log(t("tasks.base.stamina_refill_meat"))
+        self.log("Stamina depleted: using Aged Meat...")
         runs_remaining = (
             max(1, self.runs_target - self.runs_completed)
             if getattr(self, "runs_target", None)
@@ -473,13 +478,7 @@ class BaseTask:
             p_sz, p_qty, p_val = pending_usage
             self.meat_planner.record_usage([p_sz] * p_qty)
             self.log(
-                t(
-                    "tasks.base.stamina_meat_selected",
-                    plan=f"{p_qty}x {p_sz}(+{p_qty * p_val} STA)",
-                    used_s=self.meat_planner.session_used["S"],
-                    used_m=self.meat_planner.session_used["M"],
-                    used_l=self.meat_planner.session_used["L"],
-                )
+                f"🥩 Homogeneous Aged Meat refill: {f'{p_qty}x {p_sz}(+{p_qty * p_val} STA)'} [Session used -> S:{self.meat_planner.session_used['S']}, M:{self.meat_planner.session_used['M']}, L:{self.meat_planner.session_used['L']}]"
             )
             usage_recorded = True
 
@@ -543,7 +542,9 @@ class BaseTask:
                     and max_sta is not None
                     and (max_sta - cur_sta) < AGED_MEAT_STA_VALUES["S"]
                 ):
-                    self.log(t("tasks.base.stamina_no_meat_overflow"))
+                    self.log(
+                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
+                    )
                     self.adb.tap(*cancel_pos, delay_after=0.5)
                     return False
 
@@ -555,7 +556,9 @@ class BaseTask:
                         min(int(screen_h * 0.65), mb[1] + int(screen_h * 0.056)),
                     )
                 if not meat_select:
-                    self.log(t("tasks.base.stamina_no_meat_abort"))
+                    self.log(
+                        "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
+                    )
                     self.adb.tap(*cancel_pos, delay_after=0.5)
                     return False
 
@@ -574,7 +577,9 @@ class BaseTask:
                     max_sta=max_sta,
                 )
                 if not chosen or chosen not in insp.items:
-                    self.log(t("tasks.base.stamina_no_meat_abort"))
+                    self.log(
+                        "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
+                    )
                     exit_btn = insp.back_button or cancel_pos
                     self.adb.tap(exit_btn[0], exit_btn[1], delay_after=0.5)
                     return False
@@ -616,7 +621,9 @@ class BaseTask:
                         self.adb.tap(insp.change_button[0], insp.change_button[1], delay_after=0.7)
                         meta = {}
                         continue
-                    self.log(t("tasks.base.stamina_no_meat_overflow"))
+                    self.log(
+                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
+                    )
                     self.adb.tap(*cancel_pos, delay_after=0.5)
                     return False
 
@@ -629,7 +636,9 @@ class BaseTask:
                     owned_count=owned_cnt,
                 )
                 if target_qty <= 0:
-                    self.log(t("tasks.base.stamina_no_meat_overflow"))
+                    self.log(
+                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
+                    )
                     self.adb.tap(*cancel_pos, delay_after=0.5)
                     return False
 
@@ -663,7 +672,9 @@ class BaseTask:
                         self.adb.tap(insp.minus_button[0], insp.minus_button[1], delay_after=0.3)
                         meta = {}
                         continue
-                    self.log(t("tasks.base.stamina_no_meat_overflow"))
+                    self.log(
+                        "⚠️ Skipping Aged Meat refill: any item would exceed max STA (no extra allowed). Stopping bot."
+                    )
                     self.adb.tap(*cancel_pos, delay_after=0.5)
                     return False
 
@@ -682,11 +693,13 @@ class BaseTask:
                 return self._consume_meat_from_inspection(insp, cancel_pos)
 
             # Unknown / no Aged Meat detected -> Cancel safely, NEVER touch Dragon Stones
-            self.log(t("tasks.base.stamina_no_meat_abort"))
+            self.log(
+                "Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot."
+            )
             self.adb.tap(*cancel_pos, delay_after=0.5)
             return False
 
-        self.log(t("tasks.base.stamina_no_meat_abort"))
+        self.log("Out of Aged Meat! Cancelled dialog to prevent Dragon Stone usage. Stopping bot.")
         self.adb.tap(*cancel_pos, delay_after=0.5)
         return False
 
@@ -702,7 +715,7 @@ class BaseTask:
         if now - self._last_auto_map_tap_ts >= self._auto_toggle_cooldown_s:
             map_off = screen_finders.find_auto_map_off(self.vision, screen)
             if map_off:
-                self.log(t("tasks.base.enabling_auto_map", x=map_off[0], y=map_off[1]))
+                self.log(f"🗺️ Auto Map is inactive: turning ON at ({map_off[0]}, {map_off[1]})...")
                 self.adb.tap(map_off[0], map_off[1], delay_after=0.3)
                 self._last_auto_map_tap_ts = time.monotonic()
                 return True
@@ -710,7 +723,9 @@ class BaseTask:
         if now - self._last_auto_battle_tap_ts >= self._auto_toggle_cooldown_s:
             battle_off = screen_finders.find_auto_battle_off(self.vision, screen)
             if battle_off:
-                self.log(t("tasks.base.enabling_auto_battle", x=battle_off[0], y=battle_off[1]))
+                self.log(
+                    f"⚔️ Auto Battle is inactive: turning ON at ({battle_off[0]}, {battle_off[1]})..."
+                )
                 self.adb.tap(battle_off[0], battle_off[1], delay_after=0.3)
                 self._last_auto_battle_tap_ts = time.monotonic()
                 return True
@@ -737,7 +752,7 @@ class BaseTask:
 
         # Only tap manually if auto controls are not present (e.g. first time clearing a stage)
         if not screen_finders.has_auto_controls(self.vision, screen):
-            self.log(t("tasks.base.auto_controls_not_present"))
+            self.log("ℹ️ Auto controls not present on screen: proceeding with manual advance...")
             self.adb.tap(int(screen_w * 0.50), int(screen_h * 0.52), delay_after=0.5)
 
     def handle_map(
@@ -770,7 +785,7 @@ class BaseTask:
         8. If popups (Close, OK, Cancel) -> dismisses them.
         9. Anywhere else (EZA screen, Team, Box, Shop, etc.) -> taps bottom bar HOME icon to reset to Home.
         """
-        self.log(t("tasks.nav.navigating_to_zbattle"))
+        self.log("🌐 Navigating to Z-Battle event list...")
 
         for _step in range(1, max_steps + 1):
             if self._stop_event.is_set():
@@ -796,39 +811,39 @@ class BaseTask:
             )
 
             if state == GameState.Z_BATTLE_LIST:
-                self.log(t("tasks.nav.zbattle_list_reached"))
+                self.log("✅ Arrived at Z-Battle event list!")
                 return True
 
             if state == GameState.EVENT_SELECT:
-                self.log(t("tasks.nav.event_select"))
+                self.log("📑 At Event Select -> selecting Z-Battle tab...")
                 if "zbattle_tab" in meta:
                     self.adb.tap(*meta["zbattle_tab"], delay_after=2.0)
                 else:
                     self.adb.tap(int(w * 0.83), int(h * 0.21), delay_after=2.0)
 
             elif state == GameState.MODE_SELECT:
-                self.log(t("tasks.nav.mode_select"))
+                self.log("📋 At Mode Select -> tapping Event...")
                 if "event_button" in meta:
                     self.adb.tap(*meta["event_button"], delay_after=2.5)
                 else:
                     self.adb.tap(int(w * 0.50), int(h * 0.32), delay_after=2.5)
 
             elif state == GameState.HOME_SCREEN:
-                self.log(t("tasks.nav.home_screen"))
+                self.log("🏠 At Home Screen -> tapping START...")
                 if "start_button" in meta:
                     self.adb.tap(*meta["start_button"], delay_after=2.0)
                 else:
                     self.adb.tap(int(w * 0.50), int(h * 0.64), delay_after=2.0)
 
             elif state == GameState.TITLE_SCREEN:
-                self.log(t("tasks.nav.title_tap"))
+                self.log("Tapping Title Screen to start...")
                 if "touch_start" in meta:
                     self.adb.tap(*meta["touch_start"], delay_after=3.0)
                 else:
                     self.adb.tap(int(w * 0.50), int(h * 0.70), delay_after=3.0)
 
             elif state == GameState.RESULTS_SCREEN:
-                self.log(t("tasks.eza.results_ok"))
+                self.log("Results screen: pressed OK...")
                 self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.3)
                 if "ok_button" in meta:
                     self.adb.tap(*meta["ok_button"], delay_after=1.5)
@@ -840,35 +855,31 @@ class BaseTask:
 
             elif "dont_send_button" in meta:
                 self.log(
-                    t(
-                        "tasks.base.friend_request_rejected",
-                        x=meta["dont_send_button"][0],
-                        y=meta["dont_send_button"][1],
-                    )
+                    f"Declining friend request at ({meta['dont_send_button'][0]}, {meta['dont_send_button'][1]})..."
                 )
                 self.adb.tap(*meta["dont_send_button"], delay_after=1.5)
 
             elif "close_button" in meta:
-                self.log(t("tasks.nav.dismiss_close"))
+                self.log("Dismissing Close popup...")
                 self.adb.tap(*meta["close_button"], delay_after=1.5)
 
             elif "ok_button" in meta:
-                self.log(t("tasks.nav.dismiss_ok"))
+                self.log("Dismissing OK popup...")
                 self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.2)
                 self.adb.tap(*meta["ok_button"], delay_after=1.5)
 
             elif "cancel_button" in meta:
-                self.log(t("tasks.nav.dismiss_cancel"))
+                self.log("Dismissing Cancel popup...")
                 self.adb.tap(*meta["cancel_button"], delay_after=1.5)
 
             else:
                 # Any other screen: tap bottom bar HOME button
                 home_x = int(w * 0.095)
                 home_y = int(h * 0.854)
-                self.log(t("tasks.nav.reset_to_home", x=home_x, y=home_y))
+                self.log(f"Resetting to HOME via bottom navigation bar ({home_x}, {home_y})...")
                 self.adb.tap(home_x, home_y, delay_after=2.5)
 
             self.wait_check(1.0)
 
-        self.log(t("tasks.nav.nav_failed"))
+        self.log("⚠️ Could not reach Z-Battle event list automatically.")
         return False

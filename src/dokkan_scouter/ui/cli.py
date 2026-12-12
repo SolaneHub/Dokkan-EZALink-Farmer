@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import logging
 import os
 import sys
@@ -14,17 +13,16 @@ from rich.prompt import Prompt
 if TYPE_CHECKING:
     from dokkan_scouter.core.bot_engine import BotEngineProtocol
 
-from dokkan_scouter.core.i18n import get_available_languages, get_language, set_language, t
 from dokkan_scouter.ui import briefing, panels, team_presentation, wizards
 
 logger = logging.getLogger(__name__)
 
 if sys.platform == "win32":
     with contextlib.suppress(Exception):
-        if isinstance(sys.stdout, io.TextIOWrapper):
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        if isinstance(sys.stderr, io.TextIOWrapper):
-            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        for _stream in (sys.stdout, sys.stderr):
+            _reconfigure = getattr(_stream, "reconfigure", None)
+            if callable(_reconfigure):
+                _reconfigure(encoding="utf-8", errors="replace")
 
 
 def _get_flag_val(flags: list[str], *flag_names: str) -> str | None:
@@ -115,7 +113,7 @@ class TerminalCLI:
     def _on_run_update(self, curr: int, tot: Any) -> None:
         """Displays run completion counter."""
         tot_str = str(tot) if tot and tot > 0 else "∞"
-        self.console.print(f"[bold green]{t('cli.progress_format', curr=curr, tot=tot_str)}[/]")
+        self.console.print(f"[bold green]{f'✓ Progress: {curr}/{tot_str} completed'}[/]")
 
     def print_banner(self) -> None:
         """Renders stylized welcome banner."""
@@ -143,7 +141,7 @@ class TerminalCLI:
         except (KeyboardInterrupt, EOFError):
             with contextlib.suppress(Exception):
                 self.engine.stop_task()
-            self.console.print(f"\n[bold yellow]{t('cli.exit_message')}[/]")
+            self.console.print(f"\n[bold yellow]{'Exiting bot... Goodbye!'}[/]")
 
     def execute_flags(self, flags: list[str]) -> bool:
         """Parses declarative CLI flags and executes the matching action without interactive prompts."""
@@ -323,7 +321,7 @@ class TerminalCLI:
         if not stage:
             if target_stage is not None:
                 self.console.print(
-                    f"[bold red]{t('cli.challenge.stage_not_found', stage=target_stage)}[/bold red]"
+                    f"[bold red]{f"Stage '{target_stage}' not found in catalog or DokkanDB."}[/bold red]"
                 )
             return
 
@@ -361,19 +359,23 @@ class TerminalCLI:
         args = args or []
         force = "--force" in args or "-f" in args
         target_file = next((a for a in args if not a.startswith("-")), None)
-        mode_desc = t("cli.enrich_box.mode_refresh") if force else t("cli.enrich_box.mode_cache")
+        mode_desc = (
+            "Refreshing details from DokkanDB (adaptive rate limiting & exponential backoff)"
+            if force
+            else "Syncing character box details using disk cache (instant)"
+        )
         self.console.print(
-            f"[cyan]{t('cli.enrich_box.starting')}[/cyan]\n[dim]{mode_desc}...[/dim]"
+            f"[cyan]{'Enriching character box with deep card details (leader skills, categories, passives)...'}[/cyan]\n[dim]{mode_desc}...[/dim]"
         )
         try:
             enriched = DokkanSyncer().sync_box_details(
                 box_file=target_file, force=force, save_to_file=True
             )
             self.console.print(
-                f"[bold green]{t('cli.enrich_box.success', count=len(enriched))}[/bold green]"
+                f"[bold green]{f'✓ Successfully enriched {len(enriched)} cards in box!'}[/bold green]"
             )
         except Exception as e:
-            self.console.print(f"[bold red]{t('cli.enrich_box.error', error=e)}[/bold red]")
+            self.console.print(f"[bold red]{f'Box enrichment failed: {e}'}[/bold red]")
 
     def select_challenge_boss_stage(self, active_only: bool = True) -> Any:
         return wizards.select_challenge_boss_stage(
@@ -465,7 +467,7 @@ class TerminalCLI:
                 serial = cmd_args[0] if cmd_args else None
                 self.engine.connect(serial)
         except Exception as e:
-            self.console.print(f"[bold red]{t('cli.devices.connect_error', error=str(e))}[/]")
+            self.console.print(f"[bold red]{f'Connection error: {e!s}'}[/]")
 
     def run(self, args: list[str] | None = None, interactive: bool | None = None) -> None:
         """Runs the CLI: executes declarative flags, monitors running tasks, or runs interactive shell."""
@@ -488,12 +490,14 @@ class TerminalCLI:
         try:
             self.engine.connect()
         except Exception as e:
-            self.console.print(f"[yellow]{t('cli.no_device_warning', error=str(e))}[/]")
-            self.console.print(f"[dim]{t('cli.no_device_connect_hint')}[/dim]\n")
+            self.console.print(f"[yellow]{f'No Android device connected at startup ({e!s}).'}[/]")
+            self.console.print(
+                f"[dim]{"Enable Wireless Debugging on the same Wi-Fi (or connect USB) and type 'connect', 'connect qr', 'connect pair <code>', or 'connect wifi'."}[/dim]\n"
+            )
 
         while True:
             try:
-                prompt_text = f"[bold cyan]{t('cli.prompt')}[/bold cyan]"
+                prompt_text = f"[bold cyan]{'dokkan-scouter>'}[/bold cyan]"
                 line = Prompt.ask(prompt_text).strip()
                 if not line:
                     continue
@@ -506,13 +510,11 @@ class TerminalCLI:
                     if self.engine.is_task_running():
                         self.engine.stop_task()
                     self.engine.stop_scrcpy()
-                    self.console.print(f"[bold yellow]{t('cli.exit_message')}[/]")
+                    self.console.print(f"[bold yellow]{'Exiting bot... Goodbye!'}[/]")
                     break
 
                 if cmd in ("help", "?"):
                     self.print_help()
-                elif cmd == "lang":
-                    self._dispatch_lang(cmd_args)
                 elif cmd == "connect":
                     self._dispatch_connect(cmd_args)
                 elif cmd == "scrcpy":
@@ -528,52 +530,36 @@ class TerminalCLI:
                 elif self._dispatch_interactive_task(cmd, cmd_args):
                     pass
                 else:
-                    self.console.print(f"[red]{t('cli.unknown_command', cmd=cmd)}[/]")
+                    self.console.print(
+                        f"[red]{f"Unknown command: '{cmd}'. Type 'help' for the command list."}[/]"
+                    )
 
             except (KeyboardInterrupt, EOFError):
                 if self.engine.is_task_running():
                     self.engine.stop_task()
                 self.engine.stop_scrcpy()
-                self.console.print(f"\n[bold yellow]{t('cli.exit_message')}[/]")
+                self.console.print(f"\n[bold yellow]{'Exiting bot... Goodbye!'}[/]")
                 break
             except Exception as e:
-                self.console.print(f"[bold red]{t('cli.unexpected_error', error=str(e))}[/]")
-
-    def _dispatch_lang(self, args: list[str]) -> None:
-        if not args:
-            avail = ", ".join(get_available_languages())
-            self.console.print(
-                f"[cyan]{t('cli.current_language', lang=get_language())}[/] ({t('cli.available_prefix', available=avail)})"
-            )
-            return
-        target = args[0].lower()
-        if target in get_available_languages():
-            set_language(target)
-            self.engine.config["language"] = target
-            self.engine.save_config()
-            self.console.print(f"[bold green]{t('cli.language_changed', lang=target)}[/]")
-        else:
-            self.console.print(
-                f"[bold red]{t('cli.invalid_language', lang=target, available=', '.join(get_available_languages()))}[/]"
-            )
+                self.console.print(f"[bold red]{f'Unexpected error: {e!s}'}[/]")
 
     def _dispatch_inspect(self) -> None:
         try:
             st = self.engine.inspect_current_state()
             self.console.print(
-                f"[bold green]{t('cli.inspect.state_format', state=f'[bold yellow]{st.value}[/bold yellow]')}[/]"
+                f"[bold green]{f'Current screen state: {f"[bold yellow]{st.value}[/bold yellow]"}'}[/]"
             )
         except Exception as e:
-            self.console.print(f"[red]{t('cli.inspect.error', error=str(e))}[/]")
+            self.console.print(f"[red]{f'Inspect error: {e!s}'}[/]")
 
     def _dispatch_shot(self, args: list[str]) -> None:
         fn = args[0] if args else f"screenshot_{int(time.time())}.png"
         try:
             self.console.print(
-                f"[green]{t('cli.shot.saved', path=self.engine.save_screenshot_to_file(fn))}[/]"
+                f"[green]{f'Screenshot saved to: {self.engine.save_screenshot_to_file(fn)}'}[/]"
             )
         except Exception as e:
-            self.console.print(f"[red]{t('cli.shot.error', error=str(e))}[/]")
+            self.console.print(f"[red]{f'Screenshot error: {e!s}'}[/]")
 
     def _dispatch_interactive_task(self, cmd: str, cmd_args: list[str]) -> bool:
         if cmd == "devices":

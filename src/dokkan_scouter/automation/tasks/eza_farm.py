@@ -6,7 +6,6 @@ import numpy as np
 
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision.game_state import GameState
-from dokkan_scouter.core.i18n import t
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -53,18 +52,13 @@ class EZAFarmTask(BaseTask):
         self.platinum_statues_earned += 1
         est_zeni = self.platinum_statues_earned * 1.5
         self.log(
-            t(
-                "tasks.eza.victory",
-                runs=self.runs_completed,
-                statues=self.platinum_statues_earned,
-                zeni=f"{est_zeni:.1f}",
-            )
+            f"🏆 EZA stage cleared! [Total: {self.runs_completed} | Platinum Statues: +{self.platinum_statues_earned} (~{f'{est_zeni:.1f}'}M Zeni)]"
         )
         self.on_run_complete(self.runs_completed, self.target_level)
 
     def scroll_to_bottom(self, max_flings: int = 15) -> None:
         """Fling-scrolls rapidly until reaching the very bottom of the Z-Battle list."""
-        self.log(t("tasks.eza.scrolling_to_bottom"))
+        self.log("Scrolling to bottom of EZA list...")
         prev_screen = None
         for _ in range(max_flings):
             if self._stop_event.is_set():
@@ -76,7 +70,7 @@ class EZAFarmTask(BaseTask):
             # Fast check: if tag_lv_999 is already visible in lower screen, we are at the bottom
             tag_bottom = self.vision.find_template(screen, "tag_lv_999")
             if tag_bottom and tag_bottom[1] > int(h * 0.70):
-                self.log(t("tasks.eza.scroll_finished"))
+                self.log("Reached bottom of EZA list.")
                 break
 
             # Fast fling swipe upwards
@@ -98,7 +92,7 @@ class EZAFarmTask(BaseTask):
                     )
                 )
                 if diff < 8.0:
-                    self.log(t("tasks.eza.scroll_finished"))
+                    self.log("Reached bottom of EZA list.")
                     break
             prev_screen = curr_screen
 
@@ -111,7 +105,7 @@ class EZAFarmTask(BaseTask):
         """
         template_999 = self.vision.load_template("num_999")
         if template_999 is None:
-            self.log(t("tasks.eza.num_999_missing"))
+            self.log("⚠️ Template num_999 not found! Unable to verify level 999.")
             return False
 
         max_scroll_ups = 10
@@ -127,13 +121,13 @@ class EZAFarmTask(BaseTask):
                 screen, "tag_next_lv", threshold=0.78, min_distance=80
             )
             if not badges:
-                self.log(t("tasks.eza.no_banner_found"))
+                self.log("No EZA banner found with tag_next_lv, retrying...")
                 self.wait_check(1.0)
                 continue
 
             # Sort badges from bottom to top (descending Y)
             badges.sort(key=lambda b: b[1], reverse=True)
-            self.log(t("tasks.eza.scanning_banners", count=len(badges)))
+            self.log(f"🔍 Found {len(badges)} EZA banners on screen (scanning bottom to top)...")
 
             for idx, (cx, cy, _conf) in enumerate(badges):
                 # Crop number area to the right of 'NEXT >> Lv.'
@@ -145,23 +139,23 @@ class EZAFarmTask(BaseTask):
                 is_999 = isinstance(score, int | float) and score >= 0.85
 
                 if is_999:
-                    self.log(t("tasks.eza.banner_already_999", idx=idx + 1, y=cy))
+                    self.log(f"  ⏭️ Banner {idx + 1} (Y={cy}): Already at Lv. 999. Skipping.")
                 else:
-                    self.log(t("tasks.eza.target_found", y=cy))
+                    self.log(f"🎯 FOUND FIRST INCOMPLETE EZA (< 999)! (Y={cy})")
                     tap_x = int(w * 0.50)
                     tap_y = max(int(h * 0.25), cy - 80)
-                    self.log(t("tasks.eza.select_tap", x=tap_x, y=tap_y))
+                    self.log(f"👆 Selecting EZA (tap at {tap_x}, {tap_y})...")
                     self.adb.tap(tap_x, tap_y, delay_after=2.5)
                     return True
 
             # If all banners on screen are 999, scroll up to reveal preceding ones
-            self.log(t("tasks.eza.scrolling_up"))
+            self.log("All visible EZA banners are 999. Scrolling upwards...")
             self.adb.swipe(
                 int(w * 0.50), int(h * 0.35), int(w * 0.50), int(h * 0.70), duration_ms=300
             )
             self.wait_check(1.0)
 
-        self.log(t("tasks.eza.all_completed"))
+        self.log("⚠️ No incomplete EZA (< 999) found in list.")
         return False
 
     def find_and_select_specific_eza(self, max_scrolls: int = 20) -> bool:
@@ -174,7 +168,7 @@ class EZAFarmTask(BaseTask):
             return False
 
         target_name = (self.target_eza.get("name") if self.target_eza else None) or "Target EZA"
-        self.log(t("tasks.eza.searching_target", name=target_name))
+        self.log(f"🔍 Searching for banner '{target_name}' in Z-Battle list...")
 
         prev_screen = None
         for _attempt in range(max_scrolls):
@@ -190,7 +184,7 @@ class EZAFarmTask(BaseTask):
             )
             if match:
                 _cx, cy, conf = match
-                self.log(t("tasks.eza.target_banner_found", name=target_name, conf=f"{conf:.2f}"))
+                self.log(f"🎯 Found banner for '{target_name}' (conf: {f'{conf:.2f}'})! Opening...")
                 # Tap safely within the banner vertical bounds
                 tap_x = int(w * 0.50)
                 tap_y = max(int(h * 0.20), min(int(h * 0.80), cy))
@@ -210,7 +204,7 @@ class EZAFarmTask(BaseTask):
                     )
                 )
                 if diff < 6.0:
-                    self.log(t("tasks.eza.target_banner_not_found", name=target_name))
+                    self.log(f"⚠️ Banner for '{target_name}' not found in Z-Battle list.")
                     return False
 
             prev_screen = screen
@@ -220,7 +214,7 @@ class EZAFarmTask(BaseTask):
             )
             self.wait_check(1.0)
 
-        self.log(t("tasks.eza.target_banner_not_found", name=target_name))
+        self.log(f"⚠️ Banner for '{target_name}' not found in Z-Battle list.")
         return False
 
     def run(self) -> None:
@@ -228,7 +222,7 @@ class EZAFarmTask(BaseTask):
         self.is_running = True
         self.runs_completed = 0
         self.platinum_statues_earned = 0
-        self.log(t("tasks.eza.started", level=self.target_level))
+        self.log(f"🔥 Extreme Z-Battle (EZA) farm started up to level {self.target_level}!")
 
         unknown_counter = 0
         in_battle = False
@@ -240,9 +234,9 @@ class EZAFarmTask(BaseTask):
                 initial_screen = self.adb.screencap()
                 initial_state, _ = self.detector.detect(initial_screen)
                 if initial_state != GameState.Z_BATTLE_LIST:
-                    self.log(t("tasks.nav.navigating_to_zbattle"))
+                    self.log("🌐 Navigating to Z-Battle event list...")
                     if not self.navigate_to_zbattle_list():
-                        self.log(t("tasks.eza.nav_retry"))
+                        self.log("⚠️ Could not reach Z-Battle list. Retrying in loop...")
             except Exception as e:
                 self.log(f"Navigation check error: {e}")
 
@@ -252,7 +246,7 @@ class EZAFarmTask(BaseTask):
             try:
                 screen = self.adb.screencap()
             except Exception as e:
-                self.log(t("tasks.stage.screencap_error", error=str(e)))
+                self.log(f"⚠️ Screencap error: {e!s}")
                 self.wait_check(2.0)
                 continue
 
@@ -278,14 +272,18 @@ class EZAFarmTask(BaseTask):
                     in_battle = False
                     self._record_victory()
                     if self.runs_completed >= self.target_level:
-                        self.log(t("tasks.eza.target_reached", level=self.target_level))
+                        self.log(
+                            f"🎉 REACHED TARGET LEVEL {self.target_level}! EZA climb completed!"
+                        )
                         self.stop()
                         break
 
                 # If a specific target EZA was requested and hasn't been selected yet,
                 # navigate to Z_BATTLE_LIST to avoid farming whatever random EZA is currently open
                 if self.target_eza and not self.target_eza_selected:
-                    self.log(t("tasks.eza.not_target_eza_navigating"))
+                    self.log(
+                        "🔄 Current EZA screen is not the selected target. Navigating to Z-Battle list..."
+                    )
                     self.navigate_to_zbattle_list()
                     continue
 
@@ -294,7 +292,7 @@ class EZAFarmTask(BaseTask):
                 else:
                     # Challenge / Next Level button coordinate in EZA screen (~50% X, ~69% Y)
                     x, y = int(w * 0.50), int(h * 0.69)
-                self.log(t("tasks.eza.starting_next_level", x=x, y=y))
+                self.log(f"Starting next EZA level (tap at {x}, {y})...")
                 self.adb.tap(x, y, delay_after=2.0)
 
             # 2. Friend Supporter Selection
@@ -304,7 +302,9 @@ class EZAFarmTask(BaseTask):
                     in_battle = False
                     self._record_victory()
                     if self.runs_completed >= self.target_level:
-                        self.log(t("tasks.eza.target_reached", level=self.target_level))
+                        self.log(
+                            f"🎉 REACHED TARGET LEVEL {self.target_level}! EZA climb completed!"
+                        )
                         self.stop()
                         break
 
@@ -328,14 +328,14 @@ class EZAFarmTask(BaseTask):
             # 5. K.O. Screen
             elif state == GameState.KO_SCREEN:
                 unknown_counter = 0
-                self.log(t("tasks.eza.ko_advance"))
+                self.log("💥 Boss defeated! Advancing past K.O...")
                 self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.5)
                 self.adb.tap(int(w * 0.50), int(h * 0.85), delay_after=1.0)
 
             # 6. Results / Clear / Rewards Screen: PRESS OK!
             elif state == GameState.RESULTS_SCREEN:
                 unknown_counter = 0
-                self.log(t("tasks.eza.results_ok"))
+                self.log("Results screen: pressed OK...")
                 self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.3)
                 if "ok_button" in meta:
                     self.adb.tap(*meta["ok_button"], delay_after=1.5)
@@ -351,22 +351,24 @@ class EZAFarmTask(BaseTask):
 
             # 8. Game Over Safety Check
             elif state == GameState.GAME_OVER:
-                self.log(t("tasks.eza.defeat_warning"))
-                self.log(t("tasks.eza.game_over_abort"))
+                self.log("⚠️ EZA defeat! Boss is too strong for current team.")
+                self.log(
+                    "Battle defeated. Cancelling continuation (no Dragon Stones used). Stopping bot."
+                )
                 self.adb.tap(int(w * 0.35), int(h * 0.60), delay_after=1.0)
                 self.stop()
                 break
 
             # 9. Box Full Detection
             elif self.vision.find_template(screen, "popup_box_full"):
-                self.log(t("tasks.eza.box_full"))
+                self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
                 self.stop()
                 break
 
             # 10. Title Screen (Touch Screen to Start)
             elif state == GameState.TITLE_SCREEN:
                 unknown_counter = 0
-                self.log(t("tasks.eza.touch_start"))
+                self.log("Start screen detected: tapping to enter...")
                 if "touch_start" in meta:
                     self.adb.tap(*meta["touch_start"], delay_after=3.0)
                 else:
@@ -375,7 +377,7 @@ class EZAFarmTask(BaseTask):
             # 11. Home Screen -> Enter Event Selection via START
             elif state == GameState.HOME_SCREEN:
                 unknown_counter = 0
-                self.log(t("tasks.eza.home_detected"))
+                self.log("🏠 Home screen detected. Tapping START to go to Events...")
                 if "start_button" in meta:
                     self.adb.tap(*meta["start_button"], delay_after=2.0)
                 else:
@@ -384,7 +386,7 @@ class EZAFarmTask(BaseTask):
             # 12. Mode Select Menu -> Tap Event
             elif state == GameState.MODE_SELECT:
                 unknown_counter = 0
-                self.log(t("tasks.eza.mode_select"))
+                self.log("📋 Mode menu detected. Tapping 'Event'...")
                 if "event_button" in meta:
                     self.adb.tap(*meta["event_button"], delay_after=2.5)
                 else:
@@ -393,7 +395,7 @@ class EZAFarmTask(BaseTask):
             # 13. Events Screen -> Tap Z-Battle Tab
             elif state == GameState.EVENT_SELECT:
                 unknown_counter = 0
-                self.log(t("tasks.eza.events_detected"))
+                self.log("📑 Events screen detected. Selecting 'Z-Battle' tab...")
                 if "zbattle_tab" in meta:
                     self.adb.tap(*meta["zbattle_tab"], delay_after=2.0)
                 else:
@@ -402,14 +404,16 @@ class EZAFarmTask(BaseTask):
             # 14. Z-Battle Event List Screen -> Select specific EZA or bottom non-999
             elif state == GameState.Z_BATTLE_LIST:
                 unknown_counter = 0
-                self.log(t("tasks.eza.list_detected"))
+                self.log("📋 Z-Battle list detected. Searching for first EZA < 999...")
                 if self.target_eza and self._target_banner_img is not None:
                     selected = self.find_and_select_specific_eza()
                     if selected:
                         self.target_eza_selected = True
                     else:
                         target_name = self.target_eza.get("name", "Target EZA")
-                        self.log(t("tasks.eza.target_not_available_stop", name=target_name))
+                        self.log(
+                            f"⚠️ Event '{target_name}' is not currently available in the active Z-Battle list (it may be in the Portal of Memories). Stopping bot safely."
+                        )
                         self.stop()
                         break
                 else:
@@ -418,33 +422,39 @@ class EZAFarmTask(BaseTask):
                     if selected:
                         self.target_eza_selected = True
                     else:
-                        self.log(t("tasks.eza.no_banner_found"))
+                        self.log("No EZA banner found with tag_next_lv, retrying...")
                 self.wait_check(2.0)
 
             # 15. Unknown / Post-Battle Transition Screen
             else:
                 unknown_counter += 1
                 if "ok_button" in meta:
-                    self.log(t("tasks.eza.ok_popup_detected", coords=str(meta["ok_button"])))
+                    self.log(f"OK button detected ({meta['ok_button']!s}). Confirming...")
                     self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.2)
                     self.adb.tap(*meta["ok_button"], delay_after=1.2)
                 elif "close_button" in meta:
-                    self.log(t("tasks.eza.close_popup_detected", coords=str(meta["close_button"])))
+                    self.log(f"Close button detected ({meta['close_button']!s}). Closing...")
                     self.adb.tap(*meta["close_button"], delay_after=1.2)
                 elif "cancel_button" in meta:
                     self.adb.tap(*meta["cancel_button"], delay_after=1.2)
                 elif in_battle:
-                    self.log(t("tasks.eza.post_battle_advance", cycles=unknown_counter))
+                    self.log(
+                        f"Post-battle advance (cycle {unknown_counter}): tapping center & OK..."
+                    )
                     self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.4)
                     self.adb.tap(int(w * 0.50), int(h * 0.85), delay_after=0.8)
                 elif unknown_counter >= 3 and not in_battle:
-                    self.log(t("tasks.eza.reset_to_home", cycles=unknown_counter))
+                    self.log(
+                        f"Unknown screen for {unknown_counter} cycles. Tapping HOME to reset navigation..."
+                    )
                     home_x = int(w * 0.095)
                     home_y = int(h * 0.854)
                     self.adb.tap(home_x, home_y, delay_after=2.0)
                     unknown_counter = 0
                 elif unknown_counter % 2 == 0:
-                    self.log(t("tasks.eza.waiting_screen", cycles=unknown_counter))
+                    self.log(
+                        f"Waiting for EZA screen ({unknown_counter} cycles). Tapping to advance..."
+                    )
                     self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.3)
                     self.adb.tap(int(w * 0.50), int(h * 0.85), delay_after=0.5)
 
@@ -452,4 +462,6 @@ class EZAFarmTask(BaseTask):
 
         self.is_running = False
         tot_zeni = self.platinum_statues_earned * 1.5
-        self.log(t("tasks.eza.session_finished", runs=self.runs_completed, zeni=f"{tot_zeni:.1f}"))
+        self.log(
+            f"🏁 EZA session finished: {self.runs_completed} stages cleared. Estimated Zeni: ~{f'{tot_zeni:.1f}'}M."
+        )

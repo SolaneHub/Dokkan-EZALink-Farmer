@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import sys
 import time
 from typing import Any
 
 if sys.platform == "win32":
     with contextlib.suppress(Exception):
-        if isinstance(sys.stdout, io.TextIOWrapper):
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        if isinstance(sys.stderr, io.TextIOWrapper):
-            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        for _stream in (sys.stdout, sys.stderr):
+            _reconfigure: Any = getattr(_stream, "reconfigure", None)
+            if callable(_reconfigure):
+                _reconfigure(encoding="utf-8", errors="replace")
 
 from dokkan_scouter import __version__
 from dokkan_scouter.core.bot_engine import BotEngine

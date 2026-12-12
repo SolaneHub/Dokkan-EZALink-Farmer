@@ -9,7 +9,6 @@ from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision import VisionProtocol
 from dokkan_scouter.automation.vision import screen_finders as sf
 from dokkan_scouter.automation.vision.game_state import GameState
-from dokkan_scouter.core.i18n import t
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
@@ -125,7 +124,7 @@ class LinkLevelFarmTask(BaseTask):
         """
         if self._target_banner_img is None:
             # If no cached banner, fallback to tapping first event under Bonus
-            self.log(t("tasks.link.banner_missing_fallback"))
+            self.log("Event banner not cached: using default event coordinates...")
             self.adb.tap(int(w * 0.50), int(h * 0.58), delay_after=2.5)
             self.event_banner_selected = True
             return True
@@ -133,7 +132,7 @@ class LinkLevelFarmTask(BaseTask):
         target_name = (
             self.target_event.get("name") if self.target_event else None
         ) or "Chamber of Spirit and Time"
-        self.log(t("tasks.link.searching_banner", name=target_name))
+        self.log(f"Searching for event banner '{target_name}' in Bonus tab...")
 
         # Ensure Bonus tab is active (Category 4 events are in Bonus tab)
         if "bonus_tab" in meta:
@@ -157,7 +156,7 @@ class LinkLevelFarmTask(BaseTask):
             )
             if match:
                 _cx, cy, conf = match
-                self.log(t("tasks.link.banner_found", name=target_name, conf=f"{conf:.2f}"))
+                self.log(f"🎯 Found event banner '{target_name}' (confidence {f'{conf:.2f}'})!")
                 tap_x = int(w * 0.50)
                 tap_y = max(int(h * 0.25), min(int(h * 0.78), cy))
                 self.adb.tap(tap_x, tap_y, delay_after=2.5)
@@ -165,7 +164,7 @@ class LinkLevelFarmTask(BaseTask):
                 return True
 
             # Scroll down to reveal more events
-            self.log(t("tasks.link.scrolling_events"))
+            self.log("Scrolling through events list...")
             self.adb.swipe(
                 int(w * 0.50), int(h * 0.65), int(w * 0.50), int(h * 0.35), duration_ms=250
             )
@@ -174,7 +173,7 @@ class LinkLevelFarmTask(BaseTask):
             if prev_screen is not None:
                 diff = float(np.mean(np.abs(prev_screen.astype(float) - curr_screen.astype(float))))
                 if diff < 4.0:
-                    self.log(t("tasks.link.end_of_events_list"))
+                    self.log("Reached end of events list.")
                     break
             prev_screen = curr_screen
 
@@ -212,13 +211,13 @@ class LinkLevelFarmTask(BaseTask):
         if self.target_stage == "area_39_3":
             s39_3 = meta.get("stage_area39_3") or sf.find_stage_area39_3(self.vision, screen)
             if s39_3:
-                self.log(t("tasks.link.select_stage_card_target", name="Area 39 Stage 3"))
+                self.log(f"🎯 Selecting target stage '{'Area 39 Stage 3'}'...")
                 self.adb.tap(int(w * 0.50), s39_3[1], delay_after=2.0)
                 return True
         elif self.target_stage == "area_35_1":
             s35_1 = meta.get("stage_area35_1") or sf.find_stage_area35_1(self.vision, screen)
             if s35_1:
-                self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
+                self.log(f"🎯 Selecting target stage '{'Area 35 Stage 1'}'...")
                 self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
                 return True
 
@@ -226,13 +225,13 @@ class LinkLevelFarmTask(BaseTask):
         if self.target_stage == "area_39_3":
             b39 = meta.get("badge_area_39") or sf.find_badge_area_39(self.vision, screen)
             if b39:
-                self.log(t("tasks.link.select_quest_area", area="39"))
+                self.log(f"🗺️ Selecting Quest Area {'39'}...")
                 self.adb.tap(int(w * 0.50), b39[1], delay_after=2.0)
                 return True
         elif self.target_stage == "area_35_1":
             b35 = meta.get("badge_area_35") or sf.find_badge_area_35(self.vision, screen)
             if b35:
-                self.log(t("tasks.link.select_quest_area", area="35"))
+                self.log(f"🗺️ Selecting Quest Area {'35'}...")
                 self.adb.tap(int(w * 0.50), b35[1], delay_after=2.0)
                 return True
 
@@ -244,7 +243,7 @@ class LinkLevelFarmTask(BaseTask):
         if is_inside_ch6 and self.target_stage == "area_35_1":
             # In Chapter 6 area list, Area 35 is further down: scroll inside scrollable region to reveal Area 35
             for _ in range(2):
-                self.log(t("tasks.link.scrolling_quest_areas"))
+                self.log("📜 Scrolling Quest areas to locate Area 35...")
                 self.adb.swipe(
                     int(w * 0.50), int(h * 0.65), int(w * 0.50), int(h * 0.45), duration_ms=250
                 )
@@ -252,7 +251,7 @@ class LinkLevelFarmTask(BaseTask):
                 curr = self.adb.screencap()
                 b35 = sf.find_badge_area_35(self.vision, curr)
                 if b35:
-                    self.log(t("tasks.link.select_quest_area", area="35"))
+                    self.log(f"🗺️ Selecting Quest Area {'35'}...")
                     self.adb.tap(int(w * 0.50), b35[1], delay_after=2.0)
                     return True
             return True
@@ -261,12 +260,12 @@ class LinkLevelFarmTask(BaseTask):
         if c6 and not is_inside_ch6:
             # If Chapter 6 is below center in carousel (Y > 55% H)
             if c6[1] > int(h * 0.55):
-                self.log(t("tasks.link.centering_chapter_6"))
+                self.log("🔄 Centering Chapter 6 in Chapter Carousel...")
                 self.adb.swipe(
                     int(w * 0.50), int(h * 0.67), int(w * 0.50), int(h * 0.40), duration_ms=250
                 )
                 self.wait_check(1.0)
-            self.log(t("tasks.link.entering_chapter_6"))
+            self.log("🚪 Entering Chapter 6...")
             self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=2.0)
             return True
 
@@ -278,7 +277,7 @@ class LinkLevelFarmTask(BaseTask):
             # If targeting Area 35 Stage 1, we might be inside Area 35 stage list where Stage 1 is at the bottom!
             if self.target_stage == "area_35_1":
                 for _ in range(3):
-                    self.log(t("tasks.link.scrolling_stages"))
+                    self.log("📜 Scrolling stage list to locate target stage...")
                     self.adb.swipe(
                         int(w * 0.50), int(h * 0.70), int(w * 0.50), int(h * 0.32), duration_ms=250
                     )
@@ -286,12 +285,12 @@ class LinkLevelFarmTask(BaseTask):
                     curr = self.adb.screencap()
                     s35_1 = sf.find_stage_area35_1(self.vision, curr)
                     if s35_1:
-                        self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
+                        self.log(f"🎯 Selecting target stage '{'Area 35 Stage 1'}'...")
                         self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
                         return True
 
             # If not in target stage list, tap green back button to navigate backwards
-            self.log(t("tasks.link.nav_back_to_carousel"))
+            self.log("🔙 Tapping back button to navigate to Chapter Carousel...")
             self.adb.tap(back_btn[0], back_btn[1], delay_after=2.0)
             return True
 
@@ -312,26 +311,26 @@ class LinkLevelFarmTask(BaseTask):
             if "diff_super" in meta and self.preferred_difficulty == "super":
                 sx, sy = meta["diff_super"]
                 self._record_stage_sta_from_row(screen, sy, w, h)
-                self.log(t("tasks.link.select_super_diff"))
+                self.log("Selecting SUPER difficulty (40 STA)...")
                 self.adb.tap(sx, sy, delay_after=2.0)
                 return
 
             if "diff_z_hard" in meta and self.preferred_difficulty == "z_hard":
                 zx, zy = meta["diff_z_hard"]
                 self._record_stage_sta_from_row(screen, zy, w, h)
-                self.log(t("tasks.link.select_zhard_diff"))
+                self.log("Selecting Z-HARD difficulty (25 STA)...")
                 self.adb.tap(zx, zy, delay_after=2.0)
                 return
 
             if "diff_super" in meta:
                 sx, sy = meta["diff_super"]
-                self.log(t("tasks.link.select_super_diff"))
+                self.log("Selecting SUPER difficulty (40 STA)...")
                 self.adb.tap(sx, sy, delay_after=2.0)
                 return
 
             if "diff_z_hard" in meta:
                 zx, zy = meta["diff_z_hard"]
-                self.log(t("tasks.link.select_zhard_diff"))
+                self.log("Selecting Z-HARD difficulty (25 STA)...")
                 self.adb.tap(zx, zy, delay_after=2.0)
                 return
 
@@ -339,7 +338,7 @@ class LinkLevelFarmTask(BaseTask):
         if self.target_stage == "area_39_3":
             s39_3 = meta.get("stage_area39_3") or sf.find_stage_area39_3(self.vision, screen)
             if s39_3:
-                self.log(t("tasks.link.select_stage_card_target", name="Area 39 Stage 3"))
+                self.log(f"🎯 Selecting target stage '{'Area 39 Stage 3'}'...")
                 self.adb.tap(int(w * 0.50), s39_3[1], delay_after=2.0)
                 return
             self.handle_quest_navigation(screen, w, h, meta)
@@ -348,7 +347,7 @@ class LinkLevelFarmTask(BaseTask):
         if self.target_stage == "area_35_1":
             s35_1 = meta.get("stage_area35_1") or sf.find_stage_area35_1(self.vision, screen)
             if s35_1:
-                self.log(t("tasks.link.select_stage_card_target", name="Area 35 Stage 1"))
+                self.log(f"🎯 Selecting target stage '{'Area 35 Stage 1'}'...")
                 self.adb.tap(int(w * 0.50), s35_1[1], delay_after=2.0)
                 return
             self.handle_quest_navigation(screen, w, h, meta)
@@ -359,12 +358,12 @@ class LinkLevelFarmTask(BaseTask):
             self.vision, screen
         )
         if st_match:
-            self.log(t("tasks.link.select_saiyan_training"))
+            self.log("🥋 Selecting stage '1. Saiyan Training'...")
             self.adb.tap(st_match[0], st_match[1], delay_after=2.0)
             return
 
         # Fallback to Stage 1 at ~55% Y
-        self.log(t("tasks.link.select_stage_card"))
+        self.log("Selecting event stage...")
         self.adb.tap(int(w * 0.50), int(h * 0.55), delay_after=2.0)
 
     def open_box_filter(
@@ -406,7 +405,7 @@ class LinkLevelFarmTask(BaseTask):
     ) -> None:
         """Legacy helper kept for backward compatibility."""
         human_slot = slot_idx + 1
-        self.log(t("tasks.link.unit_maxed_swap", slot=human_slot))
+        self.log(f"🔄 Swapping unit in Slot {human_slot} (All Links MAX Lv. 10)...")
         self.check_and_swap_team_via_filter(screen_w, screen_h, meta)
 
     def check_and_swap_team_if_needed(
@@ -427,30 +426,32 @@ class LinkLevelFarmTask(BaseTask):
             or "Link Level Stage"
         )
         runs_display = str(self.runs_target) if self.runs_target is not None else "∞"
-        self.log(t("tasks.link.started", runs=runs_display, event=event_name))
-        rarity_tags = []
+        self.log(f"Starting Link Level farming on '{event_name}': {runs_display} runs scheduled.")
+        rarity_tags: list[str] = []
         if self.filter_ur:
             rarity_tags.append("UR")
         if self.filter_lr:
             rarity_tags.append("LR")
         if rarity_tags:
-            self.log(t("tasks.link.rarity_active", rarities=" + ".join(rarity_tags)))
+            self.log(f"Active Card Rarity filter: {' + '.join(rarity_tags)}")
         if self.auto_swap:
-            self.log(t("tasks.link.auto_swap_hint"))
+            self.log(
+                "Auto-Swap active: any unit with links at MAX Lv. 10 will be automatically replaced."
+            )
 
     def _record_completed_run(self) -> None:
         self.runs_completed += 1
         self._needs_team_link_check = True
         self._team_prepared_for_run = False
         tot_display = self.runs_target if self.runs_target is not None else "∞"
-        self.log(t("tasks.link.run_completed", curr=self.runs_completed, tot=tot_display))
+        self.log(f"Link Level run completed! [{self.runs_completed}/{tot_display}]")
         self.on_run_complete(
             self.runs_completed, self.runs_target if self.runs_target is not None else 0
         )
 
     def _handle_mode_select(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> None:
         if self.target_stage in ("area_39_3", "area_35_1"):
-            self.log(t("tasks.link.nav_to_quest", stage=self.stage_name))
+            self.log(f"🗺️ Navigating to Quest Dokkan Story for '{self.stage_name}'...")
             if "quest_button" in meta:
                 self.adb.tap(*meta["quest_button"], delay_after=2.0)
             else:
@@ -462,7 +463,7 @@ class LinkLevelFarmTask(BaseTask):
             self.wait_check(2.0)
             return
 
-        self.log(t("tasks.link.nav_from_mode"))
+        self.log("📋 Mode Menu detected: tapping Event...")
         if "event_button" in meta:
             self.adb.tap(*meta["event_button"], delay_after=2.0)
         else:
@@ -471,7 +472,7 @@ class LinkLevelFarmTask(BaseTask):
 
     def _handle_event_select(self, screen: np.ndarray, w: int, h: int, meta: dict[str, Any]) -> str:
         if self.target_stage in ("area_39_3", "area_35_1"):
-            self.log(t("tasks.link.nav_to_quest", stage=self.stage_name))
+            self.log(f"🗺️ Navigating to Quest Dokkan Story for '{self.stage_name}'...")
             back_btn = meta.get("back_green_button")
             if back_btn:
                 self.adb.tap(*back_btn, delay_after=0.6)
@@ -482,7 +483,7 @@ class LinkLevelFarmTask(BaseTask):
 
         found = self.navigate_to_event_banner(screen, w, h, meta)
         if not found:
-            self.log(t("tasks.link.event_not_found_stop"))
+            self.log("⚠️ Unable to locate event banner in Bonus tab. Stopping task.")
             self.stop()
             return "break"
         self.wait_check(1.0)
@@ -545,7 +546,7 @@ class LinkLevelFarmTask(BaseTask):
             and self.runs_target is not None
             and self.runs_completed >= self.runs_target
         ):
-            self.log(t("tasks.link.runs_target_reached", curr=self.runs_completed))
+            self.log(f"Target of {self.runs_completed} runs reached!")
             self.dismiss_results_and_popups(w, h, meta, prefer_again=False, screen=screen)
             self.stop()
             return True
@@ -568,7 +569,7 @@ class LinkLevelFarmTask(BaseTask):
     ) -> int:
         unknown_counter += 1
         if "ok_button" in meta:
-            self.log(t("tasks.link.popup_dismiss_ok"))
+            self.log("Detected confirmation/limit popup: tapping OK...")
             self.adb.tap(*meta["ok_button"], delay_after=1.5)
         elif self.target_stage in (
             "area_39_3",
@@ -580,7 +581,7 @@ class LinkLevelFarmTask(BaseTask):
             # Do not tap blindly during in-run transitions/animations; Auto Map & Auto Battle handle progression
             pass
         elif unknown_counter % 5 == 0:
-            self.log(t("tasks.link.stage_card_advance", cycles=unknown_counter))
+            self.log("Advancing stage selection...")
             self.adb.tap(int(w * 0.50), int(h * 0.55), delay_after=0.8)
         return unknown_counter
 
@@ -603,7 +604,7 @@ class LinkLevelFarmTask(BaseTask):
             try:
                 screen = self.adb.screencap()
             except Exception as e:
-                self.log(t("tasks.stage.screencap_error", error=str(e)))
+                self.log(f"⚠️ Screencap error: {e!s}")
                 self.wait_check(0.5)
                 continue
 
@@ -625,7 +626,7 @@ class LinkLevelFarmTask(BaseTask):
 
             if state == GameState.HOME_SCREEN:
                 unknown_counter = 0
-                self.log(t("tasks.link.nav_from_home"))
+                self.log("🏠 Home Screen detected: tapping START/Events...")
                 if "start_button" in meta:
                     self.adb.tap(*meta["start_button"], delay_after=2.0)
                 else:
@@ -660,7 +661,7 @@ class LinkLevelFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                 if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                    self.log(t("tasks.link.runs_target_reached", curr=self.runs_completed))
+                    self.log(f"Target of {self.runs_completed} runs reached!")
                     break
                 self.handle_stage_selection(screen, w, h, meta)
                 self.wait_check(0.5)
@@ -718,7 +719,7 @@ class LinkLevelFarmTask(BaseTask):
                     battle_seen = False
                 self.wait_check(0.5)
             elif state == GameState.GAME_OVER:
-                self.log(t("tasks.link.unexpected_game_over"))
+                self.log("Unexpected Game Over! Stopping.")
                 self.adb.tap(int(w * 0.35), int(h * 0.60), delay_after=1.0)
                 self.stop()
                 break
@@ -730,4 +731,4 @@ class LinkLevelFarmTask(BaseTask):
             self.wait_check(loop_delay)
 
         self.is_running = False
-        self.log(t("tasks.link.farming_finished", curr=self.runs_completed))
+        self.log(f"Link Level farming finished: {self.runs_completed} runs executed.")

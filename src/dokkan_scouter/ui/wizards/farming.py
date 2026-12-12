@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
 from rich.prompt import Prompt
 
-from dokkan_scouter.core.i18n import t
 from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.ui import wizards
 
@@ -35,7 +34,7 @@ def _resolve_link_stage(val: str) -> tuple[str, str]:
     if low in ("35-1", "35_1", "351", "area_35_1"):
         return "area_35_1", STAGE_NAMES["area_35_1"]
     if low in ("spirit", "spirit_and_time", "event"):
-        return "spirit_and_time", t("cli.link.stage_spirit")
+        return "spirit_and_time", "⏳ Chamber of Spirit and Time: High boost daily/event"
     m = re.match(r"^(?:area_)?(\d+)[-_](\d+)$", low)
     if m:
         return f"area_{m.group(1)}_{m.group(2)}", f"Area {m.group(1)} Stage {m.group(2)}"
@@ -45,7 +44,7 @@ def _resolve_link_stage(val: str) -> tuple[str, str]:
 def _ask_target_level(default_lvl: int) -> int | None:
     """Prompts for target EZA climbing level."""
     lvl_str = questionary.text(
-        t("cli.dokkandb.target_level_prompt", default=default_lvl),
+        f"🎯 Enter target level (default: {default_lvl}):",
         default=str(default_lvl),
     ).ask()
     if lvl_str is None:
@@ -58,12 +57,9 @@ def handle_eza_interactive(
 ) -> None:
     """Handles EZA command: declarative flag execution or interactive DokkanDB selection."""
     args = list(args) if args else []
-    farming_cfg = (
-        engine.config.get("farming", {})
-        if isinstance(getattr(engine, "config", None), dict)
-        else {}
-    )
-    raw_lvl = farming_cfg.get("eza_target_level", 999) if isinstance(farming_cfg, dict) else 999
+    raw_farming: Any = engine.config.get("farming")
+    farming_cfg = cast("dict[str, Any]", raw_farming) if isinstance(raw_farming, dict) else {}
+    raw_lvl: Any = farming_cfg.get("eza_target_level", 999)
     default_lvl = raw_lvl if isinstance(raw_lvl, int) else 999
 
     # 1. Declarative CLI flag priority: zero interaction if target level is provided
@@ -96,36 +92,43 @@ def handle_eza_interactive(
             break
 
     if target_lvl is not None:
-        console.print(f"[bold green]{t('cli.eza.started', level=target_lvl)}[/bold green]")
+        console.print(
+            f"[bold green]{f'🔥 Extreme Z-Battle (EZA) farm started up to level {target_lvl}!'}[/bold green]"
+        )
         engine.start_eza_farm(target_level=target_lvl)
         return
 
     # 2. Interactive questionary wizard (only triggered when executed without target arguments)
     with wizards.ui_boundary(console):
         choices = [
-            questionary.Choice(title=t("cli.dokkandb.opt_select"), value="select"),
-            questionary.Choice(title=t("cli.dokkandb.opt_auto"), value="auto"),
-            questionary.Choice(title=t("cli.dokkandb.opt_cancel"), value="cancel"),
+            questionary.Choice(
+                title="🎯 Select a specific EZA from DokkanDB (Arrow navigation & search)",
+                value="select",
+            ),
+            questionary.Choice(
+                title="⚡ Classic Auto-Farm (first available EZA from bottom)", value="auto"
+            ),
+            questionary.Choice(title="❌ Cancel", value="cancel"),
         ]
-        action = questionary.select(t("cli.dokkandb.menu_title"), choices=choices).ask()
+        action = questionary.select("🔥 Select EZA Farming mode:", choices=choices).ask()
         if not action or action == "cancel":
-            console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+            console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
             return
 
         if action == "auto":
             lvl = _ask_target_level(default_lvl)
             if lvl is None:
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                 return
             engine.start_eza_farm(target_level=lvl)
             return
 
         if action == "select":
-            console.print(f"[cyan]{t('cli.dokkandb.fetching')}[/cyan]")
+            console.print(f"[cyan]{'⏳ Fetching events and Z-Battles from DokkanDB...'}[/cyan]")
             events: list[dict[str, Any]] = engine.dokkandb.get_zbattles()
             if not events:
                 console.print(
-                    f"[red]{t('cli.dokkandb.fetch_error', error='No events returned')}[/red]"
+                    f"[red]{f'⚠️ Failed to retrieve data from DokkanDB: {"No events returned"}'}[/red]"
                 )
                 return
 
@@ -137,39 +140,39 @@ def handle_eza_interactive(
                 )
                 for e in events
             ]
-            choices_eza.append(
-                questionary.Choice(title=t("cli.dokkandb.opt_cancel"), value="cancel")
-            )
+            choices_eza.append(questionary.Choice(title="❌ Cancel", value="cancel"))
 
             chosen = questionary.select(
-                t("cli.dokkandb.select_prompt"),
+                "🔍 Use ↑/↓ arrows to navigate or type to filter EZAs:",
                 choices=choices_eza,
                 use_search_filter=True,
                 use_arrow_keys=True,
                 use_jk_keys=False,
             ).ask()
             if not chosen or chosen == "cancel":
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                 return
 
             lvl = _ask_target_level(default_lvl)
             if lvl is None:
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                 return
 
             chosen_name = chosen.get("name", "Selected EZA")
-            console.print(f"[dim]{t('cli.dokkandb.downloading_banner', name=chosen_name)}[/dim]")
+            console.print(f"[dim]{f"Downloading banner image for '{chosen_name}'..."}[/dim]")
             banner_path = engine.dokkandb.download_banner(chosen)
             if banner_path:
                 chosen["banner_local_path"] = banner_path
                 console.print(
-                    f"[green]{t('cli.dokkandb.banner_downloaded', path=os.path.basename(banner_path))}[/green]"
+                    f"[green]{f'✓ Banner ready ({os.path.basename(banner_path)})'}[/green]"
                 )
             else:
-                console.print(f"[yellow]{t('cli.dokkandb.banner_unavailable')}[/yellow]")
+                console.print(
+                    f"[yellow]{'⚠️ Banner download unavailable, will attempt in-game search.'}[/yellow]"
+                )
 
             console.print(
-                f"[bold green]{t('cli.dokkandb.selected_summary', name=chosen_name, level=lvl)}[/bold green]"
+                f"[bold green]{f'🎯 Selected: {chosen_name} (Target Lv: {lvl})'}[/bold green]"
             )
             engine.start_eza_farm(target_level=lvl, target_eza=chosen)
 
@@ -230,23 +233,31 @@ def handle_link_interactive(
             stage_choices = [
                 questionary.Choice(title=STAGE_NAMES["area_39_3"], value="area_39_3"),
                 questionary.Choice(title=STAGE_NAMES["area_35_1"], value="area_35_1"),
-                questionary.Choice(title=t("cli.link.stage_spirit"), value="spirit_and_time"),
-                questionary.Choice(title=t("cli.dokkandb.opt_cancel"), value="cancel"),
+                questionary.Choice(
+                    title="⏳ Chamber of Spirit and Time: High boost daily/event",
+                    value="spirit_and_time",
+                ),
+                questionary.Choice(title="❌ Cancel", value="cancel"),
             ]
             selected_stage = questionary.select(
-                t("cli.link.menu_title"), choices=stage_choices
+                "⚡ Select Link Level Stage to Farm:", choices=stage_choices
             ).ask()
             if not selected_stage or selected_stage == "cancel":
-                console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                 return
 
             target_stage = str(selected_stage)
-            stage_name = STAGE_NAMES.get(target_stage, t("cli.link.stage_spirit"))
+            stage_name = STAGE_NAMES.get(
+                target_stage, "⏳ Chamber of Spirit and Time: High boost daily/event"
+            )
 
             if runs is None:
-                runs_str = questionary.text(t("cli.link.runs_prompt"), default="").ask()
+                runs_str = questionary.text(
+                    "🔢 Enter number of runs (leave empty for unlimited / until stamina runs out):",
+                    default="",
+                ).ask()
                 if runs_str is None:
-                    console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                    console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                     return
                 if runs_str.isdigit():
                     runs = int(runs_str)
@@ -257,10 +268,11 @@ def handle_link_interactive(
                     questionary.Choice(title="👑 LR (Legendary Rare)", value="lr"),
                 ]
                 selected_rarities = questionary.checkbox(
-                    t("cli.link.rarity_prompt"), choices=rarity_choices
+                    "🏷️ Select card rarities to farm (press Space to select, Enter to confirm):",
+                    choices=rarity_choices,
                 ).ask()
                 if selected_rarities is None:
-                    console.print(f"[yellow]{t('cli.dokkandb.canceled')}[/yellow]")
+                    console.print(f"[yellow]{'Operation cancelled.'}[/yellow]")
                     return
                 filter_ur = "ur" in selected_rarities
                 filter_lr = "lr" in selected_rarities
@@ -271,34 +283,30 @@ def handle_link_interactive(
         target_stage, stage_name = "area_39_3", STAGE_NAMES["area_39_3"]
 
     boost_label = (
-        t("cli.link.boost_on")
+        "Boost: ON"
         if use_boost is True
-        else (t("cli.link.boost_off") if use_boost is False else t("cli.link.boost_config"))
+        else ("Boost: OFF" if use_boost is False else "Boost: From config")
     )
-    runs_display = f"{runs} runs" if runs is not None else t("cli.link.runs_unlimited")
+    runs_display = f"{runs} runs" if runs is not None else "Until stamina depleted (Unlimited)"
     rarity_tags = [r for r, cond in [("UR", filter_ur), ("LR", filter_lr)] if cond]
-    rarity_label = " + ".join(rarity_tags) if rarity_tags else t("cli.link.rarity_all")
+    rarity_label = " + ".join(rarity_tags) if rarity_tags else "All Rarities (default)"
 
     meat_suffix = (
         " | Meat: ON" if use_meat is True else (" | Meat: OFF" if use_meat is False else "")
     )
-    console.print(f"[bold green]{t('cli.link.selected_stage', name=stage_name)}[/bold green]")
+    console.print(f"[bold green]{f'Selected Stage: {stage_name}'}[/bold green]")
     console.print(
-        f"[dim]{t('cli.link.summary', runs=runs_display, boost=boost_label, rarity=rarity_label)}{meat_suffix}[/dim]"
+        f"[dim]{f'Runs: {runs_display} | {boost_label} | Rarity: {rarity_label}'}{meat_suffix}[/dim]"
     )
 
     spirit_event = None
     if target_stage == "spirit_and_time":
-        console.print(f"[cyan]{t('cli.dokkandb.fetching')}[/cyan]")
+        console.print(f"[cyan]{'⏳ Fetching events and Z-Battles from DokkanDB...'}[/cyan]")
         spirit_event = engine.dokkandb.get_chamber_of_spirit_and_time()
         if spirit_event:
-            status_text = (
-                t("cli.link.status_open")
-                if spirit_event.get("is_currently_open")
-                else t("cli.link.status_rotating")
-            )
+            status_text = "🟢 [OPEN]" if spirit_event.get("is_currently_open") else "🟡 [ROTATING]"
             console.print(
-                f"[bold green]{t('cli.link.event_info', name=spirit_event.get('name', stage_name), status=status_text)}[/bold green]"
+                f"[bold green]{f'⚡ [Link Level] Event: {spirit_event.get("name", stage_name)} {status_text}'}[/bold green]"
             )
 
     link_kwargs: dict[str, Any] = {
@@ -363,18 +371,16 @@ def handle_stage_farm_interactive(
         elif str(arg).isdigit() and int(arg) > 0:
             runs = int(arg)
 
-    runs_display = f"{runs} runs" if runs is not None else t("cli.stage.runs_unlimited")
-    boost_label = (
-        t("cli.stage.boost_on")
-        if use_boost is True
-        else (t("cli.stage.boost_off") if use_boost is False else t("cli.stage.boost_default"))
-    )
-    diff_label = preferred_diff.upper() if preferred_diff else t("cli.stage.diff_auto")
+    runs_display = f"{runs} runs" if runs is not None else "until stamina is depleted"
+    boost_label = "ON" if use_boost is True else ("OFF" if use_boost is False else "unchanged")
+    diff_label = preferred_diff.upper() if preferred_diff else "Auto"
 
     console.print(
-        f"[bold green]{t('cli.stage.summary', runs=runs_display, boost=boost_label, diff=diff_label)}[/bold green]"
+        f"[bold green]{f'Stage Auto-Clear | Runs: {runs_display} | Boost: {boost_label} | Difficulty: {diff_label}'}[/bold green]"
     )
-    console.print(f"[dim cyan]{t('cli.stage.hint_navigate')}[/dim cyan]")
+    console.print(
+        f"[dim cyan]{'Tip: Navigate to your desired stage in-game (Difficulty Select, Friend Select, or Team Confirm).'}[/dim cyan]"
+    )
 
     stage_kwargs: dict[str, Any] = {
         "runs": runs,
@@ -393,17 +399,21 @@ def handle_box_scan_interactive(
     log_file: str | None = None,
 ) -> None:
     """Interactive OCR Character Box Scanner to autonomously build user_box.json."""
-    with wizards.ui_boundary(console, cancel_msg=t("cli.scan_box.cancelled")):
-        console.print(f"\n[bold cyan]{t('cli.scan_box.title')}[/bold cyan]")
-        console.print(f"[dim]{t('cli.scan_box.desc')}[/dim]\n")
+    with wizards.ui_boundary(console, cancel_msg="Box scan cancelled."):
+        console.print(f"\n[bold cyan]{'📦 Autonomous Character Box Scanner (OCR)'}[/bold cyan]")
+        console.print(
+            f"[dim]{'Scans your owned in-game cards, recognizes names & titles, and creates user_box.json.'}[/dim]\n"
+        )
 
         if not engine.adb.is_connected():
-            console.print(f"[yellow]{t('cli.scan_box.device_not_connected')}[/yellow]")
+            console.print(
+                f"[yellow]{'Device not connected. Attempting auto-connection...'}[/yellow]"
+            )
             try:
                 serial = engine.connect()
-                console.print(f"[green]{t('cli.scan_box.connected', serial=serial)}[/green]")
+                console.print(f"[green]{f'✓ Connected to {serial}!'}[/green]")
             except Exception as e:
-                console.print(f"[bold red]{t('cli.scan_box.connect_error', error=e)}[/bold red]")
+                console.print(f"[bold red]{f'Cannot connect to device: {e}'}[/bold red]")
                 return
 
         max_cards: int | None = None
@@ -438,25 +448,27 @@ def handle_box_scan_interactive(
         existing_ids = get_user_box_card_ids()
         if existing_ids:
             if fresh_scan:
-                console.print(f"[yellow]⚡ {t('cli.scan_box.fresh_scan_notice')}[/yellow]\n")
+                console.print(
+                    f"[yellow]⚡ {'Fresh scan mode: existing box database will be reset and rescanned from scratch.'}[/yellow]\n"
+                )
             else:
                 console.print(
-                    f"[green]{t('cli.scan_box.existing_cards', count=len(existing_ids))}[/green]\n"
+                    f"[green]{f'Found existing box database with {len(existing_ids)} cards indexed.'}[/green]\n"
                 )
 
         if max_cards is None and not has_direct_flags and not args_list:
             choices = [
-                questionary.Choice(t("cli.scan_box.opt_full"), value=0),
-                questionary.Choice(t("cli.scan_box.opt_quick"), value=50),
-                questionary.Choice(t("cli.scan_box.opt_custom"), value=-1),
-                questionary.Choice(t("cli.scan_box.opt_cancel"), value="cancel"),
+                questionary.Choice("🚀 Full Box Scan (All owned UR/LR characters)", value=0),
+                questionary.Choice("⚡ Quick Scan (First 50 cards)", value=50),
+                questionary.Choice("🎯 Custom Card Limit", value=-1),
+                questionary.Choice("❌ Cancel", value="cancel"),
             ]
-            mode = questionary.select(t("cli.scan_box.select_scope"), choices=choices).ask()
+            mode = questionary.select("📦 Select Box Scan scope:", choices=choices).ask()
             if mode is None or mode == "cancel":
-                console.print(f"[yellow]{t('cli.scan_box.cancelled')}[/yellow]")
+                console.print(f"[yellow]{'Box scan cancelled.'}[/yellow]")
                 return
             if mode == -1:
-                lim_str = Prompt.ask(t("cli.scan_box.prompt_max_cards"), default="100").strip()
+                lim_str = Prompt.ask("Enter maximum cards to scan", default="100").strip()
                 max_cards = int(lim_str) if lim_str.isdigit() else 100
             elif mode > 0:
                 max_cards = mode
@@ -464,13 +476,11 @@ def handle_box_scan_interactive(
             max_cards = 0
 
         target_log = custom_log if custom_log is not None else AppPaths.get_box_scan_log_path()
-        limit_text = (
-            t("cli.scan_box.limit_cards", count=max_cards)
-            if max_cards
-            else t("cli.scan_box.limit_all")
+        limit_text = f"up to {max_cards} cards" if max_cards else "all cards"
+        console.print(
+            f"[bold green]{f'Starting autonomous box scanner ({limit_text})...'}[/bold green]"
         )
-        console.print(f"[bold green]{t('cli.scan_box.starting', limit=limit_text)}[/bold green]")
-        console.print(f"[dim]{t('cli.scan_box.debug_log_saved', path=target_log)}[/dim]\n")
+        console.print(f"[dim]{f'Debug log saved to: {target_log}'}[/dim]\n")
 
         engine.start_box_scanner(
             output_file=AppPaths.get_user_box_path(),

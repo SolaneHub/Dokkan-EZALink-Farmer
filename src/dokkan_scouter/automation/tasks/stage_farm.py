@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.vision.game_state import GameState
-from dokkan_scouter.core.i18n import t
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,31 +62,31 @@ class StageFarmTask(BaseTask):
             pref_key = f"diff_{self.preferred_difficulty}"
             if pref_key in meta:
                 self._record_stage_sta_from_row(screen, meta[pref_key][1], w, h)
-                self.log(t("tasks.stage_farm.select_diff", diff=self.preferred_difficulty.upper()))
+                self.log(f"Selecting {self.preferred_difficulty.upper()} difficulty...")
                 self.adb.tap(*meta[pref_key], delay_after=0.6)
                 return
 
         # 2. Check available difficulty templates in hierarchy
         if "diff_super2" in meta:
             self._record_stage_sta_from_row(screen, meta["diff_super2"][1], w, h)
-            self.log(t("tasks.stage_farm.select_diff", diff="SUPER2"))
+            self.log(f"Selecting {'SUPER2'} difficulty...")
             self.adb.tap(*meta["diff_super2"], delay_after=0.6)
             return
 
         if "diff_super" in meta:
             self._record_stage_sta_from_row(screen, meta["diff_super"][1], w, h)
-            self.log(t("tasks.stage_farm.select_diff", diff="SUPER"))
+            self.log(f"Selecting {'SUPER'} difficulty...")
             self.adb.tap(*meta["diff_super"], delay_after=0.6)
             return
 
         if "diff_z_hard" in meta:
             self._record_stage_sta_from_row(screen, meta["diff_z_hard"][1], w, h)
-            self.log(t("tasks.stage_farm.select_diff", diff="Z-HARD"))
+            self.log(f"Selecting {'Z-HARD'} difficulty...")
             self.adb.tap(*meta["diff_z_hard"], delay_after=0.6)
             return
 
         if "stage_saiyan_training" in meta:
-            self.log(t("tasks.link.select_saiyan_training"))
+            self.log("🥋 Selecting stage '1. Saiyan Training'...")
             self.adb.tap(*meta["stage_saiyan_training"], delay_after=0.6)
             return
 
@@ -100,7 +99,7 @@ class StageFarmTask(BaseTask):
             return
 
         # 3. Fallback: tap center (~50% X, ~55% Y) where Dokkan stage/difficulty cards are located
-        self.log(t("tasks.stage_farm.tap_stage_card"))
+        self.log("Tapping stage/difficulty card to enter...")
         self.adb.tap(int(w * 0.50), int(h * 0.55), delay_after=0.6)
 
     def run(self) -> None:
@@ -110,24 +109,15 @@ class StageFarmTask(BaseTask):
         self.stamina_depleted = False
 
         runs_display = (
-            str(self.runs_target) if self.runs_target is not None else t("cli.stage.runs_unlimited")
+            str(self.runs_target) if self.runs_target is not None else "until stamina is depleted"
         )
         boost_display = (
             "ON" if self.use_boost is True else ("OFF" if self.use_boost is False else "AUTO")
         )
-        diff_display = (
-            self.preferred_difficulty.upper()
-            if self.preferred_difficulty
-            else t("cli.stage.diff_auto")
-        )
+        diff_display = self.preferred_difficulty.upper() if self.preferred_difficulty else "Auto"
 
         self.log(
-            t(
-                "tasks.stage_farm.started",
-                runs=runs_display,
-                boost=boost_display,
-                diff=diff_display,
-            )
+            f"Starting Stage Farm: {runs_display} runs scheduled (Boost: {boost_display}, Diff: {diff_display})."
         )
 
         unknown_counter = 0
@@ -146,7 +136,7 @@ class StageFarmTask(BaseTask):
                     self.wait_check(0.5)
                     continue
             except Exception as e:
-                self.log(t("tasks.stage.screencap_error", error=str(e)))
+                self.log(f"⚠️ Screencap error: {e!s}")
                 self.wait_check(0.5)
                 continue
 
@@ -168,7 +158,7 @@ class StageFarmTask(BaseTask):
 
             # Check for character box full safety
             if self.vision.find_template(screen, "popup_box_full"):
-                self.log(t("tasks.eza.box_full"))
+                self.log("📦 Character Box full! Sell or train Hercule statues and restart.")
                 self.stop()
                 break
 
@@ -185,7 +175,7 @@ class StageFarmTask(BaseTask):
                     self.adb.tap(int(w * 0.50), int(h * 0.785), delay_after=1.5)
 
                 self.stamina_depleted = True
-                self.log(t("tasks.stage_farm.stamina_depleted"))
+                self.log("⚡ Stamina depleted! Stage farming completed successfully.")
                 self.stop()
                 break
 
@@ -197,19 +187,13 @@ class StageFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(
-                        t(
-                            "tasks.stage_farm.run_completed",
-                            curr=self.runs_completed,
-                            tot=tot_display,
-                        )
-                    )
+                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
                     self.on_run_complete(
                         self.runs_completed, self.runs_target if self.runs_target is not None else 0
                     )
 
                 if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                    self.log(t("tasks.stage_farm.runs_target_reached", curr=self.runs_completed))
+                    self.log(f"Target of {self.runs_completed} runs reached!")
                     self.stop()
                     break
 
@@ -224,19 +208,13 @@ class StageFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(
-                        t(
-                            "tasks.stage_farm.run_completed",
-                            curr=self.runs_completed,
-                            tot=tot_display,
-                        )
-                    )
+                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
                     self.on_run_complete(
                         self.runs_completed, self.runs_target if self.runs_target is not None else 0
                     )
 
                 if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                    self.log(t("tasks.stage_farm.runs_target_reached", curr=self.runs_completed))
+                    self.log(f"Target of {self.runs_completed} runs reached!")
                     self.stop()
                     break
 
@@ -283,21 +261,13 @@ class StageFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(
-                        t(
-                            "tasks.stage_farm.run_completed",
-                            curr=self.runs_completed,
-                            tot=tot_display,
-                        )
-                    )
+                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
                     self.on_run_complete(
                         self.runs_completed, self.runs_target if self.runs_target is not None else 0
                     )
 
                     if self.runs_target is not None and self.runs_completed >= self.runs_target:
-                        self.log(
-                            t("tasks.stage_farm.runs_target_reached", curr=self.runs_completed)
-                        )
+                        self.log(f"Target of {self.runs_completed} runs reached!")
                         self.dismiss_results_and_popups(
                             w, h, meta, prefer_again=False, screen=screen
                         )
@@ -319,13 +289,7 @@ class StageFarmTask(BaseTask):
                     in_run = False
                     battle_seen = False
                     tot_display = self.runs_target if self.runs_target is not None else "∞"
-                    self.log(
-                        t(
-                            "tasks.stage_farm.run_completed",
-                            curr=self.runs_completed,
-                            tot=tot_display,
-                        )
-                    )
+                    self.log(f"Stage cleared! [{self.runs_completed}/{tot_display}]")
                     self.on_run_complete(
                         self.runs_completed, self.runs_target if self.runs_target is not None else 0
                     )
@@ -333,7 +297,7 @@ class StageFarmTask(BaseTask):
 
             # 10. Game Over Screen
             elif state == GameState.GAME_OVER:
-                self.log(t("tasks.stage_farm.game_over"))
+                self.log("Defeat detected (Game Over)! Cancelling revival and stopping task.")
                 if "cancel_button" in meta:
                     self.adb.tap(*meta["cancel_button"], delay_after=1.5)
                 else:
@@ -343,24 +307,18 @@ class StageFarmTask(BaseTask):
 
             # 11. Home Screen notice
             elif state == GameState.HOME_SCREEN:
-                self.log(t("tasks.stage_farm.home_screen_notice"))
+                self.log("Home screen detected: please enter the desired stage manually.")
                 self.wait_check(2.0)
 
             # 12. Modal dialogs or unknown screens
             else:
                 unknown_counter += 1
                 if "ok_button" in meta:
-                    self.log(
-                        t("tasks.base.ok_clicked", x=meta["ok_button"][0], y=meta["ok_button"][1])
-                    )
+                    self.log(f"Tapped OK at ({meta['ok_button'][0]}, {meta['ok_button'][1]})...")
                     self.adb.tap(*meta["ok_button"], delay_after=1.5)
                 elif "close_button" in meta:
                     self.log(
-                        t(
-                            "tasks.base.close_clicked",
-                            x=meta["close_button"][0],
-                            y=meta["close_button"][1],
-                        )
+                        f"Tapped Close at ({meta['close_button'][0]}, {meta['close_button'][1]})..."
                     )
                     self.adb.tap(*meta["close_button"], delay_after=1.5)
                 elif "cancel_button" in meta:
@@ -369,10 +327,10 @@ class StageFarmTask(BaseTask):
                     # Do not tap blindly during in-run transitions/animations; Auto Map & Auto Battle handle progression
                     pass
                 elif unknown_counter % 5 == 0:
-                    self.log(t("tasks.stage_farm.waiting_action", cycles=unknown_counter))
+                    self.log(f"Waiting on screen (cycle {unknown_counter})...")
                     self.adb.tap(int(w * 0.50), int(h * 0.50), delay_after=0.8)
 
             self.wait_check(loop_delay)
 
         self.is_running = False
-        self.log(t("tasks.stage_farm.farming_finished", curr=self.runs_completed))
+        self.log(f"Stage farming finished: {self.runs_completed} runs executed.")

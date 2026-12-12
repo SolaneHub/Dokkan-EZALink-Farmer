@@ -47,10 +47,8 @@ def _has_stacking_def(c: DokkanCard) -> bool:
 def build_rotation_role_map(
     team_cards: list[DokkanCard],
     boss_stage: Any,
-    lang: str,
 ) -> dict[int, str]:
     """Maps card IDs to human-readable rotation roles for a 6-card team."""
-    _ = lang
     role_map: dict[int, str] = {}
     if len(team_cards) != 6:
         return role_map
@@ -189,7 +187,6 @@ def format_team_summary_table(
     team_cards: list[DokkanCard],
     leader: DokkanCard | None = None,
     boss_stage: Any = None,
-    language: str = "en",
 ) -> str:
     """Renders a plain-text tabular summary for the 6 team slots."""
     if not team_cards:
@@ -206,7 +203,7 @@ def format_team_summary_table(
         "Ruolo",
         "Tag Difensivi",
     ]
-    rot_roles = build_rotation_role_map(team_cards, boss_stage, language)
+    rot_roles = build_rotation_role_map(team_cards, boss_stage)
     rows: list[list[str]] = []
 
     for idx, c in enumerate(team_cards, start=1):
@@ -261,11 +258,10 @@ def format_team_summary_table(
     )
 
 
-def format_stage_tactical_briefing(boss_stage: Any, language: str = "en") -> str:
+def format_stage_tactical_briefing(boss_stage: Any) -> str:
     """Formats complete multi-battle stage intelligence, HP, ATK, actions, immunities, and skills."""
     if not boss_stage:
         return ""
-    _ = language
     tb, phases = getattr(boss_stage, "total_battles", 1), getattr(boss_stage, "phases", [])
     lines: list[str] = [
         f"**Event**: {boss_stage.event_name} | **Stage**: {boss_stage.stage_name} (ID: {boss_stage.stage_id})",
@@ -334,10 +330,8 @@ def generate_deterministic_tactical_guide(
     leader: DokkanCard,
     friend: DokkanCard,
     boss_stage: Any = None,
-    language: str = "en",
 ) -> str:
     """Generates the clean algorithmic tactical guide adhering to standard rotation structure."""
-    _ = language
 
     def _nb(c: DokkanCard) -> str:
         b = (
@@ -410,7 +404,7 @@ def generate_deterministic_tactical_guide(
         if getattr(u, "has_pre_attack_only_dr", False) and not getattr(u, "is_dr_permanent", False)
     ]:
         hdr = "### 🛑 Critical Pre-Attack Defense Alert (0% DR Post-Attack)"
-        rows = []
+        rows: list[str] = []
         for u in pre_atk:
             ki_req = getattr(u, "pre_attack_dr_ki_req", None)
             ki_txt = f" with {ki_req}+ Ki" if ki_req else ""

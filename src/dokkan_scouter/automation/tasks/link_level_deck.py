@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.automation.vision import screen_finders as sf
 from dokkan_scouter.automation.vision.game_state import GameState
-from dokkan_scouter.core.i18n import t
 
 if TYPE_CHECKING:
     from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
@@ -29,7 +28,7 @@ def open_box_filter(
         st, cur_meta = task.detector.detect(curr)
         meta = cur_meta or meta
 
-    task.log(t("tasks.link.opening_box_filter"))
+    task.log("Opening Character Box filter options...")
     yellow_btn = sf.find_yellow_sort_button(task.vision, curr)
     if yellow_btn:
         fx, fy = yellow_btn
@@ -70,18 +69,18 @@ def set_box_link_filter(
         curr_screen = task.adb.screencap()
 
     if not sf.is_filter_released_selected(task.vision, curr_screen):
-        task.log(t("tasks.link.setting_display_order_released"))
+        task.log("Setting Display Order to 'Released'...")
         rel_x = int(screen_w * 0.46)
         rel_y = int(screen_h * 0.40)
         task.adb.tap(rel_x, rel_y, delay_after=0.8)
         curr_screen = task.adb.screencap()
     else:
-        task.log(t("tasks.link.released_already_selected"))
+        task.log("✅ Display Order 'Released' is already selected.")
 
     if task.filter_ur or task.filter_lr:
         ur_str = "ON" if task.filter_ur else "OFF"
         lr_str = "ON" if task.filter_lr else "OFF"
-        task.log(t("tasks.link.setting_rarity_filter", ur=ur_str, lr=lr_str))
+        task.log(f"Setting card rarity filter in box: UR={ur_str}, LR={lr_str}...")
 
         ur_is_sel = sf.is_filter_ur_selected(task.vision, curr_screen)
         if (task.filter_ur and not ur_is_sel) or (not task.filter_ur and ur_is_sel):
@@ -95,7 +94,7 @@ def set_box_link_filter(
             task.adb.tap(lr_x, lr_y, delay_after=0.6)
             curr_screen = task.adb.screencap()
 
-    task.log(t("tasks.link.scrolling_to_link_filter"))
+    task.log("Scrolling to Link Skill Level filter section...")
     task.adb.swipe(
         int(screen_w * 0.50),
         int(screen_h * 0.68),
@@ -125,13 +124,13 @@ def set_box_link_filter(
     max_coords = status["all_at_max"]["coords"]
 
     if mode == "level_up_possible":
-        task.log(t("tasks.link.setting_filter_level_up"))
+        task.log("Setting filter to 'Level Up Possible' (showing unmaxed characters)...")
         if not lu_sel:
             task.adb.tap(lu_coords[0], lu_coords[1], delay_after=0.6)
         if max_sel:
             task.adb.tap(max_coords[0], max_coords[1], delay_after=0.6)
     elif mode == "all_max":
-        task.log(t("tasks.link.setting_filter_all_max"))
+        task.log("Setting filter to 'All at Max Level' (showing maxed characters)...")
         if not max_sel:
             task.adb.tap(max_coords[0], max_coords[1], delay_after=0.6)
         if lu_sel:
@@ -139,7 +138,7 @@ def set_box_link_filter(
 
     ok_coords = status["ok_button"] or (int(screen_w * 0.50), int(screen_h * 0.93))
     task.adb.tap(ok_coords[0], ok_coords[1], delay_after=2.0)
-    task.log(t("tasks.link.filter_applied"))
+    task.log("Link Skill Level filter updated and applied.")
     task.box_filter_initialized = True
     return True
 
@@ -148,7 +147,7 @@ def check_team_links_via_filter(
     task: LinkLevelFarmTask, screen_w: int, screen_h: int
 ) -> dict[int, bool]:
     """Determines link max status for team slots 1..6 using the 'Level Up Possible' filter."""
-    task.log(t("tasks.link.checking_team_max_status"))
+    task.log("Directly checking team link levels via in-game box filter...")
     if not task.box_filter_initialized or task.ensure_filter_every_run:
         task.set_box_link_filter("level_up_possible", screen_w, screen_h)
         task.wait_check(1.0)
@@ -161,9 +160,9 @@ def check_team_links_via_filter(
         is_max = slot not in visible_slots
         status[slot] = is_max
         if is_max:
-            task.log(t("tasks.link.slot_links_maxed", slot=slot))
+            task.log(f"Slot {slot} has all links MAXED (Lv. 10).")
         else:
-            task.log(t("tasks.link.slot_links_unmaxed", slot=slot))
+            task.log(f"Slot {slot} has links available to level up.")
 
     return status
 
@@ -177,7 +176,7 @@ def rebuild_team_from_box(
     meta = cur_meta or meta or {}
 
     if st == GameState.TEAM_CONFIRM:
-        task.log(t("tasks.link.rebuilding_team_start"))
+        task.log("🧹 Pre-stage team prep: opening Team Formation...")
         if "team_formation_button" in meta:
             task.adb.tap(*meta["team_formation_button"], delay_after=2.5)
         elif "edit_team_button" in meta:
@@ -194,15 +193,19 @@ def rebuild_team_from_box(
             if (task.filter_ur and task.filter_lr)
             else ("UR" if task.filter_ur else ("LR" if task.filter_lr else "All"))
         )
-        task.log(t("tasks.link.filter_first_run_init", rarities=rarity_desc))
+        task.log(
+            f"⚙️ Initializing box filters (Run 1): Setting 'Released', '{rarity_desc}' and 'Level Up Possible'..."
+        )
         task.set_box_link_filter("level_up_possible", screen_w, screen_h)
         curr_screen = task.adb.screencap()
         st, cur_meta = task.detector.detect(curr_screen)
         meta = cur_meta or meta
     else:
-        task.log(t("tasks.link.filter_reused"))
+        task.log(
+            "⚡ Box filters already active from Run 1: skipping filter check and proceeding directly to card rebuild..."
+        )
 
-    task.log(t("tasks.link.team_remove_all"))
+    task.log("🗑️ Tapping 'Remove All': clearing all cards from team...")
     deck_rm = meta.get("button_deck_remove_all") or sf.find_deck_remove_all(
         task.vision, curr_screen
     )
@@ -215,12 +218,12 @@ def rebuild_team_from_box(
         task.adb.tap(ok_match[0], ok_match[1], delay_after=0.8)
     task.wait_check(0.8)
 
-    task.log(t("tasks.link.team_inserting_cards"))
+    task.log("🃏 Inserting 6 cards from filtered box (top-to-bottom, left-to-right)...")
     curr_box = task.adb.screencap()
     candidate_coords = sf.get_top_box_card_coords(curr_box, count=10)
     for idx in range(min(6, len(candidate_coords))):
         cx, cy = candidate_coords[idx]
-        task.log(t("tasks.link.team_card_inserted", idx=idx + 1, x=cx, y=cy))
+        task.log(f"🃏 Inserted card {idx + 1}/6 at coords ({cx}, {cy}).")
         task.adb.tap(cx, cy, delay_after=0.45)
 
     fresh = task.adb.screencap()
@@ -244,20 +247,20 @@ def rebuild_team_from_box(
             int(screen_h * task.box_confirm_coords[1]),
         )
 
-    task.log(t("tasks.link.confirm_char_select"))
+    task.log("Confirming character selection...")
     task.adb.tap(cx, cy, delay_after=2.5)
 
     chk = task.adb.screencap()
     chk_st, _ = task.detector.detect(chk)
     if chk_st == GameState.TEAM_EDIT:
-        task.log(t("tasks.link.confirm_team"))
+        task.log("Confirming new team and returning to mission...")
         c_match = task.vision.find_template(chk, "button_confirm_formation")
         if c_match:
             task.adb.tap(c_match[0], c_match[1], delay_after=2.5)
         else:
             task.adb.tap(int(screen_w * 0.88), int(screen_h * 0.88), delay_after=2.5)
 
-    task.log(t("tasks.link.team_rebuild_complete"))
+    task.log("✅ Team successfully rebuilt with 'Released' and 'Level Up Possible' cards!")
     return True
 
 
@@ -289,7 +292,7 @@ def check_and_swap_team_via_filter(
     ]
 
     if maxed_slots:
-        task.log(t("tasks.link.unit_maxed_swap", slot=maxed_slots[0]))
+        task.log(f"🔄 Swapping unit in Slot {maxed_slots[0]} (All Links MAX Lv. 10)...")
         task.rebuild_team_from_box(screen_w, screen_h, meta)
         return True
 
@@ -305,13 +308,13 @@ def check_and_swap_team_via_filter(
             int(screen_h * task.box_confirm_coords[1]),
         )
 
-    task.log(t("tasks.link.confirm_char_select"))
+    task.log("Confirming character selection...")
     task.adb.tap(cx, cy, delay_after=2.5)
 
     chk = task.adb.screencap()
     chk_st, _ = task.detector.detect(chk)
     if chk_st == GameState.TEAM_EDIT:
-        task.log(t("tasks.link.confirm_team"))
+        task.log("Confirming new team and returning to mission...")
         task.adb.tap(int(screen_w * 0.15), int(screen_h * 0.86), delay_after=2.0)
 
     return False

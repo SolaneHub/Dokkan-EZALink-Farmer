@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from dokkan_scouter.automation.vision import screen_finders
 
@@ -25,8 +25,12 @@ def verify_and_enforce_filters(task: Any) -> bool:
     if screen is None or (hasattr(screen, "size") and screen.size == 0):
         return True
 
-    size = task.adb.get_screen_size() if task.adb else (1080, 2400)
-    w, h = size if isinstance(size, (tuple, list)) and len(size) >= 2 else (1080, 2400)
+    raw_size: Any = task.adb.get_screen_size() if task.adb else (1080, 2400)
+    if isinstance(raw_size, (tuple, list)):
+        size_seq = cast("tuple[Any, ...] | list[Any]", raw_size)
+        w, h = (int(size_seq[0]), int(size_seq[1])) if len(size_seq) >= 2 else (1080, 2400)
+    else:
+        w, h = (1080, 2400)
 
     sort_ok = bool(
         task.vision.find_template(screen, "filters/tag_sort_released.png", threshold=0.70)

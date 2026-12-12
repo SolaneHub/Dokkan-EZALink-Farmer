@@ -74,7 +74,6 @@ def render_team_summary_table_rich(
     team_cards: list[Any],
     leader: Any | None = None,
     boss_stage: Any = None,
-    language: str | None = None,
     friend_leader: Any | None = None,
     rotation_a: Any = None,
     rotation_b: Any = None,
@@ -89,7 +88,6 @@ def render_team_summary_table_rich(
     from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
     from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 
-    _ = language
     lead = leader or (team_cards[0] if team_cards else None)
     t = Table(
         title="🛡️ Dokkan AI Optimal 6+1 Team Formation"

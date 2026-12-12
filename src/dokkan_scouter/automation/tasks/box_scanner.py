@@ -296,10 +296,7 @@ class BoxScannerTask(BaseTask):
         detected_rarity: int | None = None,
     ) -> tuple[dict[str, Any] | None, float]:
         matcher = CatalogMatcher()
-        matcher.subname_index = {
-            k: list(v) if isinstance(v, (list, set)) else [v]
-            for k, v in self._subname_index.items()
-        }
+        matcher.subname_index = {k: list(v) for k, v in self._subname_index.items()}
         matcher.id_index = self._id_index
         return match_card_candidate(
             matcher,

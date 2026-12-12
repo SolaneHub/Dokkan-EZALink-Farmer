@@ -18,7 +18,6 @@ from dokkan_scouter.automation.tasks.link_level_farm import LinkLevelFarmTask
 from dokkan_scouter.automation.tasks.stage_farm import StageFarmTask
 from dokkan_scouter.automation.vision import Vision
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
-from dokkan_scouter.core.i18n import set_language, t
 from dokkan_scouter.core.system_tools import (
     ToolLocator,
     atomic_write_yaml,
@@ -208,9 +207,6 @@ class BotEngine:
         self.config_path = get_config_path(config_path)
         self.config = self.load_config()
 
-        # Initialize UI language from configuration
-        set_language(self.config.get("language", "en"))
-
         self.adb = ADBClient(
             serial=self.config.get("device", {}).get("serial") or None,
             adb_path=self.config.get("device", {}).get("adb_path", "adb"),
@@ -304,7 +300,7 @@ class BotEngine:
         """Connects to a specific Android device or auto-detects first available."""
         active_serial = self.adb.connect_device(serial) if serial else self.adb.auto_connect()
         self.emit_log(
-            t("tasks.device_connected", serial=active_serial, res=str(self.adb.get_screen_size()))
+            f"Device connected: {active_serial} (Resolution: {self.adb.get_screen_size()})"
         )
         return active_serial
 
@@ -331,15 +327,15 @@ class BotEngine:
         scrcpy_path = self.config.get("device", {}).get("scrcpy_path", "scrcpy")
         ok = self.adb.start_scrcpy(scrcpy_path=scrcpy_path)
         if ok:
-            self.emit_log(t("tasks.scrcpy_started"))
+            self.emit_log("scrcpy screen mirror started successfully.")
         else:
-            self.emit_log(t("tasks.scrcpy_failed"))
+            self.emit_log("Failed to start scrcpy. Verify that it is installed.")
         return ok
 
     def stop_scrcpy(self) -> None:
         """Terminates scrcpy mirror process."""
         self.adb.stop_scrcpy()
-        self.emit_log(t("tasks.scrcpy_stopped"))
+        self.emit_log("scrcpy window closed.")
 
     def get_screenshot(self) -> np.ndarray:
         """Captures screen as OpenCV BGR image."""
@@ -361,7 +357,7 @@ class BotEngine:
     ) -> bool:
         """Starts EZA continuous battle climbing task."""
         if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
+            self.emit_log("A task is already running! Stop the current task first.")
             return False
 
         self.current_task = EZAFarmTask(
@@ -389,7 +385,7 @@ class BotEngine:
     ) -> bool:
         """Starts Link Level farming with stage selection, rarity filtering, and auto-swap."""
         if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
+            self.emit_log("A task is already running! Stop the current task first.")
             return False
 
         self.current_task = LinkLevelFarmTask(
@@ -420,7 +416,7 @@ class BotEngine:
     ) -> bool:
         """Starts repeated clearing of currently selected stage until stamina runs out."""
         if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
+            self.emit_log("A task is already running! Stop the current task first.")
             return False
 
         self.current_task = StageFarmTask(
@@ -446,7 +442,7 @@ class BotEngine:
     ) -> bool:
         """Starts autonomous Character Box scanner with DokkanDB enrichment and debug logging."""
         if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
+            self.emit_log("A task is already running! Stop the current task first.")
             return False
 
         from dokkan_scouter.core.catalogs.syncer import DokkanSyncer, enrich_box_cards
@@ -596,7 +592,7 @@ class BotEngine:
     ) -> bool:
         """Starts autonomous AI Endgame & Challenge Trial & Error runner task in background."""
         if self.is_task_running():
-            self.emit_log(t("tasks.task_already_running"))
+            self.emit_log("A task is already running! Stop the current task first.")
             return False
 
         try:
@@ -662,9 +658,9 @@ class BotEngine:
         if self.current_task:
             self.current_task.stop()
             self.current_task.is_running = False
-            self.emit_log(t("tasks.stopping_task"))
+            self.emit_log("Stopping current task...")
         else:
-            self.emit_log(t("tasks.no_task_running"))
+            self.emit_log("No task is currently running.")
 
     def wait_for_task(self, timeout: float = 5.0) -> bool:
         """Waits for the background task thread to finish, returning True if stopped."""
@@ -678,13 +674,13 @@ class BotEngine:
         """Pauses active automation task."""
         if self.current_task and self.current_task.is_running:
             self.current_task.pause()
-            self.emit_log(t("tasks.task_paused"))
+            self.emit_log("Task paused.")
 
     def resume_task(self) -> None:
         """Resumes paused automation task."""
         if self.current_task and self.current_task.is_running:
             self.current_task.resume()
-            self.emit_log(t("tasks.task_resumed"))
+            self.emit_log("Task resumed.")
 
     def is_task_running(self) -> bool:
         """Returns True if a task is currently executing."""
@@ -696,7 +692,7 @@ class BotEngine:
         return {
             "device_serial": self.adb.serial,
             "task_running": running,
-            "task_type": type(self.current_task).__name__ if running else t("cli.status.none"),
+            "task_type": type(self.current_task).__name__ if running else "None",
             "runs_completed": self.current_task.runs_completed if self.current_task else 0,
             "runs_target": getattr(self.current_task, "runs_target", None)
             if self.current_task

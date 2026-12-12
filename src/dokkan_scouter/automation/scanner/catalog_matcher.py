@@ -78,7 +78,7 @@ class CatalogMatcher:
 
         for card in self._catalog:
             self.index_single_card(card)
-            awakening_list = card.get("awakening_data") or []
+            awakening_list: list[dict[str, Any]] = card.get("awakening_data") or []
             for awk in awakening_list:
                 self.index_single_card(awk, parent_card=card)
 

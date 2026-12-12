@@ -14,10 +14,12 @@ class ScanSessionContext:
     a transparent, typed session context.
     """
 
-    seen_ids: set[int] = field(default_factory=set)
-    recently_scanned_positions: dict[int, tuple[float, float]] = field(default_factory=dict)
-    scanned_cards: dict[int, dict[str, Any]] = field(default_factory=dict)
-    catalog_index: dict[int, dict[str, Any]] = field(default_factory=dict)
+    seen_ids: set[int] = field(default_factory=set[int])
+    recently_scanned_positions: dict[int, tuple[float, float]] = field(
+        default_factory=dict[int, tuple[float, float]]
+    )
+    scanned_cards: dict[int, dict[str, Any]] = field(default_factory=dict[int, dict[str, Any]])
+    catalog_index: dict[int, dict[str, Any]] = field(default_factory=dict[int, dict[str, Any]])
     last_registered_card_id: int | None = None
 
     def is_card_seen(self, card_id: int | None) -> bool:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import questionary
 from rich.panel import Panel
@@ -13,7 +13,6 @@ from dokkan_scouter.ai.models.boss_models import (
     infer_difficulty_from_stage_id,
     parse_difficulty_code,
 )
-from dokkan_scouter.core.i18n import t
 from dokkan_scouter.ui.briefing import render_linking_partners
 
 if TYPE_CHECKING:
@@ -49,9 +48,9 @@ def ui_boundary(console: Console, cancel_msg: str | None = None) -> Generator[No
     try:
         yield
     except (KeyboardInterrupt, EOFError):
-        console.print(f"\n[yellow]{cancel_msg or t('cli.dokkandb.canceled')}[/yellow]")
+        console.print(f"\n[yellow]{cancel_msg or 'Operation cancelled.'}[/yellow]")
     except Exception as e:
-        console.print(f"[bold red]{t('cli.unexpected_error', error=str(e))}[/bold red]")
+        console.print(f"[bold red]{f'Unexpected error: {e!s}'}[/bold red]")
 
 
 def build_event_choices(events: list[dict[str, Any]], limit: int = 50) -> list[Any]:
@@ -67,7 +66,7 @@ def build_event_choices(events: list[dict[str, Any]], limit: int = 50) -> list[A
         choices.append(
             questionary.Choice(title=f"{status_tag} {clean_t} (ID: {e.get('id')})", value=e)
         )
-    choices.append(questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"))
+    choices.append(questionary.Choice(title="❌ Cancel", value="cancel"))
     return choices
 
 
@@ -119,7 +118,7 @@ def build_quest_stage_choices(quests: list[dict[str, Any]], include_all: bool = 
     if include_all:
         choices.append(
             questionary.Choice(
-                title=t("cli.challenge.all_stages"),
+                title="🌟 All Stages (Full Event Clearance)",
                 value={
                     "stage_num": 0,
                     "stage_id": None,
@@ -128,7 +127,7 @@ def build_quest_stage_choices(quests: list[dict[str, Any]], include_all: bool = 
                 },
             )
         )
-    choices.append(questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"))
+    choices.append(questionary.Choice(title="❌ Cancel", value="cancel"))
     return choices
 
 
@@ -147,7 +146,7 @@ def build_difficulty_choices(stages: list[dict[str, Any]]) -> list[Any]:
         id_str = f" (ID: {s_id})" if s_id else ""
         title = f"{prefix}{diff_label}{sta_str}{id_str}"
         choices.append(questionary.Choice(title=title, value=s))
-    choices.append(questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"))
+    choices.append(questionary.Choice(title="❌ Cancel", value="cancel"))
     return choices
 
 
@@ -173,7 +172,7 @@ def resolve_stage_by_diff(stages: list[dict[str, Any]], diff_spec: Any) -> dict[
 
 def extract_six_team_cards(rec: Any) -> list[Any]:
     """Extracts the 6 player-owned team cards (excluding Friend) from a TeamRecommendation."""
-    raw_cards = getattr(rec, "all_cards", None) or getattr(rec, "team_cards", None) or []
+    raw_cards: list[Any] = getattr(rec, "all_cards", None) or getattr(rec, "team_cards", None) or []
     cards: list[Any] = []
     seen: set[int] = set()
     for c in raw_cards:
@@ -193,8 +192,13 @@ def extract_mission_category_ids(mission_batch: Any) -> list[int] | None:
     if not mission_batch:
         return None
     cat_ids: set[int] = set()
-    missions = getattr(mission_batch, "missions", None) or (
-        mission_batch if isinstance(mission_batch, list) else [mission_batch]
+    missions_raw: Any = getattr(mission_batch, "missions", None)
+    missions: list[Any] = (
+        cast("list[Any]", missions_raw)
+        if isinstance(missions_raw, list)
+        else (
+            cast("list[Any]", mission_batch) if isinstance(mission_batch, list) else [mission_batch]
+        )
     )
     for m in missions:
         for cid in getattr(m, "category_ids", []) or []:
@@ -211,9 +215,11 @@ def extract_mission_category_names(mission_batch: Any) -> list[str] | None:
     seen: set[str] = set()
 
     def _add_name(val: Any) -> None:
-        if isinstance(val, tuple) and len(val) >= 2:
-            val = val[1]
-        s = str(val).strip()
+        target: Any = val
+        if isinstance(val, tuple):
+            val_t = cast("tuple[Any, ...]", val)
+            target = val_t[1] if len(val_t) >= 2 else val_t
+        s = str(target).strip()
         if s and s.lower() not in seen:
             seen.add(s.lower())
             names.append(s)
@@ -221,14 +227,20 @@ def extract_mission_category_names(mission_batch: Any) -> list[str] | None:
     for entry in getattr(mission_batch, "required_categories", []) or []:
         _add_name(entry)
 
-    missions = getattr(mission_batch, "missions", None) or (
-        mission_batch if isinstance(mission_batch, list) else [mission_batch]
+    missions_raw2: Any = getattr(mission_batch, "missions", None)
+    missions: list[Any] = (
+        cast("list[Any]", missions_raw2)
+        if isinstance(missions_raw2, list)
+        else (
+            cast("list[Any]", mission_batch) if isinstance(mission_batch, list) else [mission_batch]
+        )
     )
     for m in missions:
         for attr in ("required_categories", "categories", "category_names", "category"):
             val = getattr(m, attr, None)
             if isinstance(val, (list, tuple, set)):
-                for item in val:
+                seq = cast("list[Any] | tuple[Any, ...] | set[Any]", val)
+                for item in seq:
                     _add_name(item)
             elif val:
                 _add_name(val)
@@ -270,14 +282,14 @@ def select_challenge_boss_stage(
 ) -> Any:
     """Interactively prompts the user to select an endgame stage from DokkanDB."""
     with ui_boundary(console):
-        console.print(f"[dim]{t('cli.challenge.loading')}[/dim]")
+        console.print(f"[dim]{'⏳ Loading Challenge events from DokkanDB...'}[/dim]")
         events = engine.dokkandb.get_challenge_events(active_only=active_only)
         if not events:
-            console.print(f"[yellow]{t('cli.challenge.no_events')}[/yellow]")
+            console.print(f"[yellow]{'⚠️ No Challenge events found.'}[/yellow]")
             return None
 
         selected = questionary.select(
-            t("cli.challenge.select_event"),
+            "⚔️ Choose the Challenge event to clear:",
             choices=build_event_choices(events, limit=50),
             use_arrow_keys=True,
             use_jk_keys=False,
@@ -295,12 +307,12 @@ def select_challenge_boss_stage(
         )
         if not quests:
             console.print(
-                f"[yellow]{t('cli.challenge.no_stages_found', name=ev_name, id=ev_id)}[/yellow]"
+                f"[yellow]{f"No stages found for event '{ev_name}' (ID: {ev_id})."}[/yellow]"
             )
             return None
 
         chosen_stage = questionary.select(
-            t("cli.challenge.select_stage"),
+            "🎯 Choose the Stage to challenge:",
             choices=build_quest_stage_choices(quests),
             use_arrow_keys=True,
             use_jk_keys=False,
@@ -313,7 +325,7 @@ def select_challenge_boss_stage(
         target_diff = 1
         if len(stages_arr) > 1:
             chosen_diff = questionary.select(
-                t("cli.challenge.select_difficulty"),
+                "🛡️ Choose stage difficulty:",
                 choices=build_difficulty_choices(stages_arr),
                 use_arrow_keys=True,
                 use_jk_keys=False,
@@ -364,7 +376,7 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
             stage_num = int(m.group(1))
 
         try:
-            with console.status(f"[dim]{t('cli.challenge.fetching_missions')}[/dim]"):
+            with console.status(f"[dim]{'Fetching stage missions from DokkanDB...'}[/dim]"):
                 raw_missions = dokkandb.get_event_missions(ev_id)
         except Exception:
             return None
@@ -381,7 +393,7 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
 
         choices = [questionary.Choice(title=f"🎯 {m.display_title}", value=m) for m in restricted]
         selected = questionary.checkbox(
-            t("cli.challenge.prompt_missions"),
+            "Select stage missions to target (Space to toggle, Enter to confirm/skip):",
             choices=choices,
             use_arrow_keys=True,
             use_jk_keys=False,
@@ -392,8 +404,8 @@ def prompt_stage_missions(stage: Any, dokkandb: Any, console: Console) -> Any | 
         batch = MissionBundler.create_batch_from_selection(selected)
         console.print(
             Panel.fit(
-                f"[bold green]{t('cli.challenge.mission_targeting_enabled', summary=batch.summary)}[/bold green]\n"
-                f"[dim]{t('cli.challenge.mission_targeting_hint')}[/dim]",
+                f"[bold green]{f'🎯 Mission Targeting Enabled: {batch.summary}'}[/bold green]\n"
+                f"[dim]{'The AI Solver will strictly constrain team synthesis to satisfy these mission conditions.'}[/dim]",
                 border_style="green",
             )
         )
@@ -413,14 +425,16 @@ def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "
         from dokkan_scouter.ai.models.card_models import DokkanCard
 
         if not query:
-            query = questionary.text(t("cli.ai.query_prompt")).ask()
+            query = questionary.text(
+                "Enter character name to search (e.g., Gohan, Goku, Broly):"
+            ).ask()
             if not query:
                 return
 
-        console.print(f"[dim]{t('cli.ai.searching')}[/dim]")
+        console.print(f"[dim]{'Searching cards in DokkanDB...'}[/dim]")
         cards = engine.dokkandb.search_cards(query, limit=12)
         if not cards:
-            console.print(f"[yellow]{t('cli.ai.no_cards_found', query=query)}[/yellow]")
+            console.print(f"[yellow]{f"No cards found matching query '{query}'."}[/yellow]")
             return
 
         choices = [
@@ -430,15 +444,15 @@ def ai_find_partners(engine: BotEngineProtocol, console: Console, query: str = "
             )
             for c in cards
         ]
-        choices.append(questionary.Choice(title=t("cli.ai.opt_cancel"), value="cancel"))
+        choices.append(questionary.Choice(title="❌ Cancel", value="cancel"))
 
-        chosen_id = questionary.select(t("cli.ai.select_leader"), choices=choices).ask()
+        chosen_id = questionary.select("👤 Select Leader Card:", choices=choices).ask()
         if not chosen_id or chosen_id == "cancel":
             return
 
         card_data = engine.dokkandb.get_card(int(chosen_id))
         if not card_data:
-            console.print(f"[red]{t('cli.ai.could_not_load_card')}[/red]")
+            console.print(f"[red]{'Could not load card details.'}[/red]")
             return
 
         target_card = DokkanCard.from_dokkandb(card_data)
