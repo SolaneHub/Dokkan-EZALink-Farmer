@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 _AOE_TOKENS = ("all enemies", "all targets", "entire party", "aoe")
 
@@ -151,7 +151,9 @@ def _build_super_attacks(
     sa_rates: list[Any] = list(card.get("special_increase_rates") or [])
     sa_ids: list[Any] = list(card.get("special_ids") or [])
     specials_rows: list[dict[str, Any]] = [
-        r for r in (card.get("specials_rows") or []) if isinstance(r, dict)
+        cast("dict[str, Any]", r)
+        for r in cast("list[Any]", card.get("specials_rows") or [])
+        if isinstance(r, dict)
     ]
 
     sa_actions = [a for a in action_summary if a["action_type"] >= 2]
@@ -228,7 +230,7 @@ def _extract_enemy_skill_modifiers(skills: list[dict[str, Any]]) -> dict[str, in
         v1 = _to_int(s.get("eff_value1"), 0)
         v2 = _to_int(s.get("eff_value2"), 0)
         v3 = _to_int(s.get("eff_value3"), 0)
-        causality_rows = s.get("causality_rows") or []
+        causality_rows: list[Any] = list(s.get("causality_rows") or [])
 
         if eff == 7 and v1 > 0:
             damage_reduction_pct = max(damage_reduction_pct, v1)
@@ -245,7 +247,8 @@ def _extract_enemy_skill_modifiers(skills: list[dict[str, Any]]) -> dict[str, in
         elif eff == 23 and calc == 2 and v1 > 0:
             # Unconditional or HP-threshold ATK boost (e.g. HP <= 50% => ATK +100%)
             is_hp_threshold = any(
-                isinstance(c, dict) and _to_int(c.get("causality_type"), -1) == 2
+                isinstance(c, dict)
+                and _to_int(cast("dict[str, Any]", c).get("causality_type"), -1) == 2
                 for c in causality_rows
             )
             atk_boost_max_pct += v1

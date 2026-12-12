@@ -5,6 +5,8 @@ Provides core lifecycle management, configuration persistence, single-instance m
 system diagnostics, internationalization, and cryptographic updates.
 """
 
+from __future__ import annotations
+
 from dokkan_scouter.core.i18n import (
     get_available_languages,
     get_language,

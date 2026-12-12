@@ -12,7 +12,7 @@ import socket
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import segno
 
@@ -78,7 +78,7 @@ def load_wireless_cache() -> list[dict[str, Any]]:
             data = json.load(f)
     except (OSError, json.JSONDecodeError, ValueError):
         return []
-    return data if isinstance(data, list) else []
+    return cast("list[dict[str, Any]]", data) if isinstance(data, list) else []
 
 
 def save_wireless_endpoint(
@@ -244,22 +244,36 @@ def try_adb_connect(run_cmd: Callable[..., str], endpoint: str, timeout: int = 4
     return "connected" in res.lower()
 
 
+def _default_tcp_probe(ip: str, port: int, timeout: float) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        return s.connect_ex((ip, port)) == 0
+
+
 def probe_tcp_and_connect(
-    run_cmd: Callable[..., str], ip: str, port: int, *, timeout: float
+    run_cmd: Callable[..., str],
+    ip: str,
+    port: int,
+    *,
+    timeout: float,
+    tcp_probe: Callable[[str, int, float], bool] | None = None,
 ) -> bool:
     """Probes TCP reachability before invoking `adb connect`."""
+    probe_fn = tcp_probe or _default_tcp_probe
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            if s.connect_ex((ip, port)) == 0:
-                return try_adb_connect(run_cmd, f"{ip}:{port}", timeout=4)
+        if probe_fn(ip, port, timeout):
+            return try_adb_connect(run_cmd, f"{ip}:{port}", timeout=4)
     except (OSError, subprocess.SubprocessError) as e:
         logger.debug(f"TCP probe/connect failed for {ip}:{port}: {e}")
     return False
 
 
 def probe_and_connect_wireless(
-    run_cmd: Callable[..., str], *, device_id: str | None = None
+    run_cmd: Callable[..., str],
+    *,
+    device_id: str | None = None,
+    tcp_probe: Callable[[str, int, float], bool] | None = None,
+    bonjour_fn: Callable[[], list[str]] | None = None,
 ) -> list[str]:
     """Discovers and connects to paired Android phones on the same Wi-Fi network."""
     connected: list[str] = []
@@ -276,7 +290,8 @@ def probe_and_connect_wireless(
 
     # 2. macOS Bonjour fallback if ADB's mDNS daemon missed broadcasts
     if not candidates and sys.platform == "darwin":
-        for ep in browse_macos_bonjour_wireless():
+        discover_bonjour = bonjour_fn or browse_macos_bonjour_wireless
+        for ep in discover_bonjour():
             if ep not in candidates:
                 candidates.append(ep)
 
@@ -298,7 +313,9 @@ def probe_and_connect_wireless(
                     ports_to_try.append(p)
             for port in ports_to_try:
                 ep = f"{ip}:{port}"
-                if ep not in candidates and probe_tcp_and_connect(run_cmd, ip, port, timeout=0.12):
+                if ep not in candidates and probe_tcp_and_connect(
+                    run_cmd, ip, port, timeout=0.12, tcp_probe=tcp_probe
+                ):
                     connected.append(ep)
                     save_wireless_endpoint(ep, ip=ip, port=port, device_id=device_id)
                     break
@@ -307,13 +324,16 @@ def probe_and_connect_wireless(
 
 
 def probe_and_connect_emulators(
-    run_cmd: Callable[..., str], ports: Sequence[int] = COMMON_EMULATOR_PORTS
+    run_cmd: Callable[..., str],
+    ports: Sequence[int] = COMMON_EMULATOR_PORTS,
+    *,
+    tcp_probe: Callable[[str, int, float], bool] | None = None,
 ) -> list[str]:
     """Probes standard emulator loopback ports on localhost and connects if open."""
     return [
         f"127.0.0.1:{port}"
         for port in ports
-        if probe_tcp_and_connect(run_cmd, "127.0.0.1", port, timeout=0.04)
+        if probe_tcp_and_connect(run_cmd, "127.0.0.1", port, timeout=0.04, tcp_probe=tcp_probe)
     ]
 
 
@@ -468,6 +488,7 @@ def start_scrcpy(
     serial: str | None,
     scrcpy_path: str = "scrcpy",
     extra_args: list[str] | None = None,
+    popen_fn: Callable[..., Any] | None = None,
 ) -> tuple[subprocess.Popen[Any] | None, bool]:
     """Starts a scrcpy mirror window in background, returning `(proc, started)`."""
     if current_proc and current_proc.poll() is None:
@@ -481,12 +502,16 @@ def start_scrcpy(
     if extra_args:
         cmd.extend(extra_args)
 
+    spawn: Callable[..., Any] = popen_fn or subprocess.Popen
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=sanitize_process_env(),
+        proc = cast(
+            "subprocess.Popen[Any]",
+            spawn(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=sanitize_process_env(),
+            ),
         )
     except FileNotFoundError:
         return None, False

@@ -51,6 +51,7 @@ from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.team_models import TeamRecommendation
     from dokkan_scouter.automation.endgame.retry_policy import (
+        BoxDataLoaderFn,
         BoxSyncerProtocol,
         StageLoaderFn,
     )
@@ -143,6 +144,7 @@ class EndgameRunner:
         memory: EndgameMemoryProtocol | None = None,
         stage_loader: StageLoaderFn | None = None,
         box_syncer: BoxSyncerProtocol | None = None,
+        box_data_loader: BoxDataLoaderFn | None = None,
         telemetry_tracker: CombatTelemetryTracker | None = None,
         user_box_path: str | Path | None = None,
         memory_path: str | Path | None = None,
@@ -183,6 +185,7 @@ class EndgameRunner:
         self.memory: EndgameMemoryProtocol | None = memory
         self.stage_loader: StageLoaderFn | None = stage_loader
         self.box_syncer: BoxSyncerProtocol | None = box_syncer
+        self.box_data_loader: BoxDataLoaderFn | None = box_data_loader
         self.telemetry_tracker = telemetry_tracker or CombatTelemetryTracker(
             ring_buffer=CombatRingBuffer(capacity=4 if enable_telemetry else 1),
             episodic_memory=self.memory,
@@ -295,6 +298,7 @@ class EndgameRunner:
             dokkandb=self.dokkandb,
             log=self.log,
             box_syncer=self.box_syncer,
+            box_data_loader=self.box_data_loader,
         )
         return self.user_box
 

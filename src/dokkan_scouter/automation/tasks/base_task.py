@@ -1,8 +1,9 @@
+from __future__ import annotations
+
 import logging
 import threading
 import time
-from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -15,7 +16,11 @@ from dokkan_scouter.automation.stamina_meat import (
 from dokkan_scouter.automation.vision import VisionProtocol, screen_finders
 from dokkan_scouter.automation.vision.game_state import GameState, StateDetector
 from dokkan_scouter.core.i18n import t
-from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from dokkan_scouter.integrations.adb_client import ADBProtocol
 
 
 class BaseTask:

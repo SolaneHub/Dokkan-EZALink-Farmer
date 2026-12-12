@@ -10,12 +10,6 @@ from dokkan_scouter.automation.scanner.banner_extractor import (
     read_card_title_from_screen,
     stitch_marquee_text,
 )
-from dokkan_scouter.automation.scanner.box_storage import (
-    load_existing_box,
-    load_user_box_data,
-    resolve_box_path,
-    save_box,
-)
 from dokkan_scouter.automation.scanner.card_registry import register_card
 from dokkan_scouter.automation.scanner.catalog_matcher import (
     CatalogMatcher,
@@ -66,8 +60,6 @@ __all__ = [
     "index_single_card",
     "is_card_details_screen",
     "is_right_arrow_visible",
-    "load_existing_box",
-    "load_user_box_data",
     "match_card_by_text",
     "match_card_candidate",
     "normalize_title",
@@ -75,8 +67,6 @@ __all__ = [
     "read_card_title_from_screen",
     "read_counter_total_cards",
     "register_card",
-    "resolve_box_path",
-    "save_box",
     "save_diagnostic_crops",
     "scan_detail_screen",
     "scroll_to_top",

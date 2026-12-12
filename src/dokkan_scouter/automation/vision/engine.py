@@ -1,18 +1,21 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import os
-from collections.abc import Callable, Generator
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
 
 import cv2
 import numpy as np
 
 from dokkan_scouter.core.system_tools import get_resource_path
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
 logger = logging.getLogger(__name__)
 
 SHARED_OCR_CACHE: dict[str, Any] = {}
-_ocr_cache = SHARED_OCR_CACHE
 
 
 def get_shared_ocr() -> Any:

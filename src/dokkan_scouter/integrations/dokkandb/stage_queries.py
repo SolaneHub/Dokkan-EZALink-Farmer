@@ -4,7 +4,7 @@ import contextlib
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import requests
 
@@ -30,16 +30,20 @@ def _event_sort_key(k: Any) -> int:
 def parse_stage_battles(
     stage_data: dict[str, Any], enemy_info: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    payload = stage_data.get("payload", {})
-    sug = payload.get("sugoroku", {}) if isinstance(payload, dict) else {}
-    events = sug.get("events", {}) if isinstance(sug, dict) else {}
+    payload: Any = stage_data.get("payload", {})
+    sug: Any = (
+        cast("dict[str, Any]", payload).get("sugoroku", {}) if isinstance(payload, dict) else {}
+    )
+    events: Any = cast("dict[str, Any]", sug).get("events", {}) if isinstance(sug, dict) else {}
 
     battle_events: list[dict[str, Any]] = []
     if isinstance(events, dict):
+        events_dict = cast("dict[str, Any]", events)
         battle_events = [
-            events[k]
-            for k in sorted(events.keys(), key=_event_sort_key)
-            if isinstance(events[k], dict) and events[k].get("type") == 301
+            cast("dict[str, Any]", events_dict[k])
+            for k in sorted(events_dict.keys(), key=_event_sort_key)
+            if isinstance(events_dict[k], dict)
+            and cast("dict[str, Any]", events_dict[k]).get("type") == 301
         ]
 
     if battle_events:
@@ -98,19 +102,22 @@ def enrich_boss_cards(
         ):
             continue
         try:
-            full_card: Any = client.get_card(cid, region=region, force_refresh=force_refresh)
+            raw_card: Any = client.get_card(cid, region=region, force_refresh=force_refresh)
+            full_card: dict[str, Any] | None = (
+                cast("dict[str, Any]", raw_card) if isinstance(raw_card, dict) else None
+            )
             if (
-                isinstance(full_card, dict)
+                full_card is not None
                 and not full_card.get("special_increase_rates")
                 and not force_refresh
             ):
-                refreshed = client.get_card(cid, region=region, force_refresh=True)
+                refreshed: Any = client.get_card(cid, region=region, force_refresh=True)
                 if isinstance(refreshed, dict):
-                    full_card = refreshed
-            if not isinstance(full_card, dict):
+                    full_card = cast("dict[str, Any]", refreshed)
+            if full_card is None:
                 continue
             if not card.get("category_names") and not card.get("categories"):
-                cats = full_card.get("category_names") or []
+                cats: list[Any] = full_card.get("category_names") or []
                 card["category_names"] = card["categories"] = cats
                 card["category_ids"] = full_card.get("category_ids") or []
             for field in sa_fields:
@@ -140,15 +147,19 @@ def fetch_stage_boss_info(
         return None
 
     stage_data = data[0]
-    enemy_info_raw = stage_data.get("enemy_info")
+    enemy_info_raw: Any = stage_data.get("enemy_info")
+    enemy_info: dict[str, Any]
     if isinstance(enemy_info_raw, str):
         try:
-            enemy_info = json.loads(enemy_info_raw)
+            parsed_info: Any = json.loads(enemy_info_raw)
         except (json.JSONDecodeError, TypeError) as e:
             logger.debug(f"Failed parsing enemy_info JSON for stage {stage_id}: {e}")
             return None
+        if not isinstance(parsed_info, dict):
+            return None
+        enemy_info = cast("dict[str, Any]", parsed_info)
     elif isinstance(enemy_info_raw, dict):
-        enemy_info = enemy_info_raw
+        enemy_info = cast("dict[str, Any]", enemy_info_raw)
     else:
         return None
 
@@ -167,12 +178,18 @@ def fetch_stage_boss_info(
 
     cards_list: list[Any] = client.get_cards_by_ids(list(all_card_ids), region=region)
     cards_map: dict[Any, dict[str, Any]] = {
-        c.get("id"): c for c in cards_list if isinstance(c, dict) and "id" in c
+        cast("dict[str, Any]", c).get("id"): cast("dict[str, Any]", c)
+        for c in cards_list
+        if isinstance(c, dict) and "id" in c
     }
     enrich_boss_cards(client, all_card_ids, cards_map, region=region, force_refresh=force_refresh)
 
     skills_list: list[Any] = client.get_enemy_skills_by_ids(list(all_skill_ids), region=region)
-    skills_map = {s.get("id"): s for s in skills_list if isinstance(s, dict) and "id" in s}
+    skills_map: dict[Any, dict[str, Any]] = {
+        cast("dict[str, Any]", s).get("id"): cast("dict[str, Any]", s)
+        for s in skills_list
+        if isinstance(s, dict) and "id" in s
+    }
 
     ai_map: dict[int, list[dict[str, Any]]] = {}
     pending_ai_types: set[int] = set(all_ai_types)
@@ -258,13 +275,18 @@ def fetch_challenge_missions(
     clean_name = event_name.split("[")[0].replace("RE", "").strip().lower()
 
     seen_ids: set[int] = set()
-    all_missions = [
-        m
-        for grp in data
-        if isinstance(grp, dict)
-        for m in grp.get("missions", [])
-        if (m_id := m.get("id")) and m_id not in seen_ids and not seen_ids.add(m_id)
-    ]
+    all_missions: list[dict[str, Any]] = []
+    for grp in data:
+        if not isinstance(grp, dict):
+            continue
+        for m in cast("list[Any]", cast("dict[str, Any]", grp).get("missions", [])):
+            if not isinstance(m, dict):
+                continue
+            m_dict = cast("dict[str, Any]", m)
+            m_id = m_dict.get("id")
+            if m_id and m_id not in seen_ids:
+                seen_ids.add(int(m_id))
+                all_missions.append(m_dict)
 
     matched: list[dict[str, Any]] = []
     for keyword in (edition_keyword, clean_name):

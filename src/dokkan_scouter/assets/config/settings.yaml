@@ -10,7 +10,6 @@ farming:
   eza_target_level: 999
   friend_selection_mode: reset_on_confirm
   stamina_refill_mode: none
-language: en
 link_leveling:
   box_confirm_coords:
   - 0.88

@@ -4,6 +4,7 @@ import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
+from dokkan_scouter.ai.catalogs.support_catalog import get_recommended_support_items
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_scouter.ai.combat.rotations import (
     optimize_rotations_for_team,
@@ -17,6 +18,7 @@ from dokkan_scouter.ai.solver.engine import (
     CandidateEvaluation,
     DokkanConstraintSolver,
 )
+from dokkan_scouter.ai.solver.mission_solver import MissionBundler
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.endgame.telemetry import FailureReport
@@ -62,7 +64,7 @@ class TeamBuilder:
         self,
         cards: list[DokkanCard],
         boss_target: str | None = None,
-        language: str = "it",
+        language: str = "en",
         friend_leader: DokkanCard | None = None,
         candidate_pool: list[DokkanCard] | None = None,
         boss_stage: Any = None,
@@ -111,8 +113,6 @@ class TeamBuilder:
             f"Floaters: {', '.join(f.name for f in floaters)}"
         )
 
-        from dokkan_scouter.ai.catalogs.support_catalog import get_recommended_support_items
-
         rec_items = [
             str(it["name"])
             for it in get_recommended_support_items(boss_stage=boss_stage)
@@ -137,10 +137,8 @@ class TeamBuilder:
         batch: Any,
         attempt: int = 1,
         boss_target: str | None = None,
-        language: str = "it",
+        language: str = "en",
     ) -> TeamRecommendation:
-        from dokkan_scouter.ai.solver.mission_solver import MissionBundler
-
         eligible = MissionBundler.filter_cards_for_batch(batch, candidate_pool)
         if len(eligible) < 6:
             eligible = candidate_pool[:]
@@ -232,7 +230,7 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        language: str = "it",
+        language: str = "en",
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         excluded_ids: set[int] | None = None,
@@ -284,7 +282,7 @@ class TeamBuilder:
         candidate_pool: list[DokkanCard],
         boss_stage: BossStage | None = None,
         forced_leader: DokkanCard | None = None,
-        language: str = "it",
+        language: str = "en",
         failure_report: FailureReport | None = None,
         mission_batch: Any | None = None,
         friend_pool: list[DokkanCard] | None = None,

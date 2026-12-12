@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 import threading
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 import yaml
 
@@ -41,7 +41,10 @@ def _deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[st
     merged: dict[str, Any] = copy.deepcopy(base)
     for key, value in override.items():
         if key in merged and isinstance(merged[key], dict) and isinstance(value, dict):
-            merged[key] = _deep_merge_dicts(merged[key], value)
+            merged[key] = _deep_merge_dicts(
+                cast("dict[str, Any]", merged[key]),
+                cast("dict[str, Any]", value),
+            )
         else:
             merged[key] = copy.deepcopy(value)
     return merged
@@ -49,7 +52,7 @@ def _deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[st
 
 @runtime_checkable
 class BotEngineProtocol(Protocol):
-    """Structural protocol for BotEngine consumed by CLI, wizards, Discord bot, and test fakes."""
+    """Structural protocol for BotEngine consumed by CLI, wizards, and test fakes."""
 
     config: dict[str, Any]
     adb: Any
@@ -237,7 +240,7 @@ class BotEngine:
                 with open(default_path, encoding="utf-8") as f:
                     loaded_defaults = yaml.safe_load(f)
                 if isinstance(loaded_defaults, dict):
-                    defaults = loaded_defaults
+                    defaults = cast("dict[str, Any]", loaded_defaults)
             except (yaml.YAMLError, OSError) as exc:
                 logger.warning("Failed to load default settings from %s: %s", default_path, exc)
 
@@ -247,7 +250,7 @@ class BotEngine:
                 with open(self.config_path, encoding="utf-8") as f:
                     loaded_user = yaml.safe_load(f)
                 if isinstance(loaded_user, dict):
-                    user_cfg = loaded_user
+                    user_cfg = cast("dict[str, Any]", loaded_user)
                 elif loaded_user is not None:
                     logger.warning(
                         "Invalid config format in %s (expected mapping); backing up and using defaults.",
@@ -447,6 +450,7 @@ class BotEngine:
             return False
 
         from dokkan_scouter.core.catalogs.syncer import DokkanSyncer, enrich_box_cards
+        from dokkan_scouter.core.storage.box_store import load_existing_box, save_box
         from dokkan_scouter.core.system_tools import AppPaths
 
         target_out = output_file if output_file is not None else AppPaths.get_user_box_path()
@@ -460,6 +464,8 @@ class BotEngine:
             dokkandb=self.dokkandb,
             syncer=DokkanSyncer(cache_dir=syncer_cache),
             enrich_fn=enrich_box_cards,
+            load_box_fn=load_existing_box,
+            save_box_fn=save_box,
             output_file=target_out,
             max_cards_to_scan=max_cards_to_scan,
             log_file=target_log,
@@ -522,6 +528,7 @@ class BotEngine:
             resolve_stage_input,
         )
         from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+        from dokkan_scouter.core.storage.box_store import load_user_box_data
         from dokkan_scouter.core.storage.memory import EpisodicMemory
         from dokkan_scouter.core.system_tools import AppPaths
 
@@ -554,6 +561,7 @@ class BotEngine:
             memory=memory,
             stage_loader=_stage_loader,
             box_syncer=box_syncer,
+            box_data_loader=load_user_box_data,
             boss_stage=target_stage,
             max_attempts=attempts,
             dry_run=dry_run,

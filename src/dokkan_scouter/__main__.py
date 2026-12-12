@@ -16,7 +16,6 @@ if sys.platform == "win32":
 
 from dokkan_scouter import __version__
 from dokkan_scouter.core.bot_engine import BotEngine
-from dokkan_scouter.core.i18n import set_language
 from dokkan_scouter.core.system_tools import AppPaths, SingleInstanceMutex
 from dokkan_scouter.core.updater import check_for_updates
 from dokkan_scouter.ui.cli import TerminalCLI
@@ -136,14 +135,6 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         description="Dokkan-Scouter: Automated EZA Climbing & Link Level Grinder (CLI)",
     )
     parser.add_argument(
-        "--lang",
-        "-l",
-        type=str,
-        choices=["en", "it"],
-        default=None,
-        help="Set interface language ('en' for English, 'it' for Italian)",
-    )
-    parser.add_argument(
         "--debug-telemetry",
         action="store_true",
         default=False,
@@ -218,9 +209,6 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 
 
 def _bootstrap_runtime(args: argparse.Namespace) -> BotEngine | None:
-    if args.lang:
-        set_language(args.lang)
-
     if args.check_updates:
         print(f"Current version: v{__version__}")
         print("Checking GitHub Releases...")
@@ -233,8 +221,6 @@ def _bootstrap_runtime(args: argparse.Namespace) -> BotEngine | None:
         return None
 
     engine = BotEngine(config_path=args.config)
-    if args.lang:
-        set_language(args.lang)
 
     if args.doctor:
         cli = TerminalCLI(engine)

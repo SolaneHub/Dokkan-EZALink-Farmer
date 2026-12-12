@@ -6,9 +6,16 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from dokkan_scouter.ai.combat.card_heuristics import get_effective_potential_percent
+from dokkan_scouter.ai.combat.card_heuristics import (
+    get_effective_potential_percent,
+    is_slot1_viable,
+)
+from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
+from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
 from dokkan_scouter.ai.models.skill_models import LeaderSkillSpec
+from dokkan_scouter.ai.parsers.dokkandb_parser import build_category_leaders_map
 from dokkan_scouter.ai.parsers.passive_parser import parse_leader_spec
+from dokkan_scouter.ai.solver.scoring import MIN_LEADER_BOOST_PCT, evaluate_card
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.models.card_models import DokkanCard
@@ -170,10 +177,6 @@ def enrich_leader_specs(
             if cat_id is None:
                 continue
             try:
-                from dokkan_scouter.ai.parsers.dokkandb_parser import (
-                    build_category_leaders_map,
-                )
-
                 raw_leaders = dokkandb.get_category_leaders(cat_id)
                 category_leaders_by_cat[cat_id] = build_category_leaders_map(raw_leaders, cat_id)
             except (OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -309,8 +312,6 @@ def rank_friend_candidates(
     eval_cache: Any,
 ) -> list[DokkanCard]:
     """Builds a bounded shortlist (top 18) of strong Friend Leaders (max boost >= 170%)."""
-    from dokkan_scouter.ai.solver.scoring import MIN_LEADER_BOOST_PCT, evaluate_card
-
     ranked: list[tuple[DokkanCard, float]] = []
     for f in friend_pool:
         if (
@@ -346,8 +347,6 @@ def is_leader_slot1_with_pool(
     prof = getattr(card, "defense_profile", None)
     if not (prof and prof.team_conditional_buffs and len(eligible_pairs) >= 5):
         return False
-    from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
-
     sample_subs = sorted(
         (o for o, _ in eligible_pairs),
         key=lambda o: (o.card_class == card.card_class, eval_cache.kit_power(o)),
@@ -367,8 +366,6 @@ def compute_rotation_synergy_bonus(
     eval_cache: Any,
 ) -> float:
     """Computes rotation link/Ki synergy bonus for a 7-card roster using precomputed evaluations."""
-    from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
-
     pre_evs = {id(c): ev for c, ev in zip(roster_7, roster_evs, strict=True)}
     rots = optimize_rotations_for_team(
         [leader, *chosen_subs],
@@ -393,8 +390,6 @@ def compute_rotation_synergy_bonus(
 
 def compute_leader_type_bonus(card: DokkanCard, ctx: Any) -> float:
     """Computes phase-weighted type advantage/disadvantage bonus for a candidate leader."""
-    from dokkan_scouter.ai.combat.damage_engine import check_type_matchup
-
     if ctx is None or not ctx.phases:
         return 0.0
     weighted_sum = total_weight = 0.0

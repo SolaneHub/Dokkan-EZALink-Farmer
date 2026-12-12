@@ -1,11 +1,10 @@
-"""Box storage resolution, loading, and saving."""
+"""Canonical persistence layer for ``user_box.json``."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
-import tempfile
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -13,7 +12,8 @@ from dokkan_scouter.ai.models.art_variants import (
     get_canonical_card_id,
     is_art_variant,
 )
-from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.ai.models.card_models import DokkanCard
+from dokkan_scouter.core.system_tools import AppPaths, atomic_write_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_box_path(preferred_path: str | None = None) -> str:
-    """Resolves canonical user box path (AppPaths.get_user_box_path() unless overridden)."""
+    """Resolves canonical user box path (``AppPaths.get_user_box_path()`` unless overridden)."""
     return preferred_path or AppPaths.get_user_box_path()
 
 
@@ -51,14 +51,18 @@ def load_user_box_data(path: str | None = None) -> dict[str, Any]:
 
 
 def get_user_box_card_ids(path: str | None = None) -> list[int]:
-    """Reads player-owned card IDs from user_box.json if available."""
+    """Reads player-owned card IDs from ``user_box.json`` if available."""
     target_path = resolve_box_path(path)
     if not os.path.exists(target_path):
         return []
     try:
         data = load_user_box_data(target_path)
-        cards = data.get("cards", [])
-        return [int(item["id"]) for item in cards if isinstance(item, dict) and "id" in item]
+        cards = cast("list[Any]", data.get("cards", []))
+        return [
+            int(cast("dict[str, Any]", item)["id"])
+            for item in cards
+            if isinstance(item, dict) and "id" in item
+        ]
     except (OSError, ValueError, TypeError) as e:
         logger.warning("Error reading user box file %s: %s", target_path, e)
         return []
@@ -70,11 +74,17 @@ def load_existing_box(output_file: str | None = None) -> dict[int, dict[str, Any
     cards: dict[int, dict[str, Any]] = {}
     if os.path.exists(target_path):
         data = load_user_box_data(target_path)
-        for item in data.get("cards", []):
-            if isinstance(item, dict) and "id" in item:
+        for raw_item in cast("list[Any]", data.get("cards", [])):
+            if isinstance(raw_item, dict) and "id" in raw_item:
+                item = cast("dict[str, Any]", raw_item)
                 cards[int(item["id"])] = item
         logger.info("Loaded %d existing cards from %s", len(cards), target_path)
     return cards
+
+
+def save_box_payload(output_file: str | os.PathLike[str], payload: dict[str, Any]) -> None:
+    """Atomically persists a pre-built ``user_box.json`` payload dictionary."""
+    atomic_write_json(output_file, payload)
 
 
 def save_box(
@@ -84,8 +94,7 @@ def save_box(
     enrich: bool = True,
     enrich_fn: BoxEnrichFn | None = None,
 ) -> None:
-    """Persists discovered cards to output_file, optionally enriching with an injected enrich_fn."""
-    os.makedirs(os.path.dirname(os.path.abspath(output_file)), exist_ok=True)
+    """Persists discovered cards to ``output_file``, optionally enriching with ``enrich_fn``."""
     card_list = list(scanned_cards.values())
     if enrich and dokkandb and enrich_fn is not None:
         try:
@@ -124,7 +133,7 @@ def save_box(
                         if k not in ec and k in orig:
                             ec[k] = orig[k]
                     scanned_cards[cid] = ec
-        except Exception as exc:
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
             logger.warning("Error enriching box with DokkanDB: %s", exc)
 
     # Ensure base contract guarantees on all card dictionaries in card_list
@@ -142,23 +151,52 @@ def save_box(
         "unique_cards": len(scanned_cards),
         "cards": card_list,
     }
-    target_dir = os.path.dirname(os.path.abspath(output_file))
-    fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".box_", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, output_file)
-    except Exception:
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
+    save_box_payload(output_file, payload)
+
+
+def load_user_box(box_path: str | None = None) -> list[DokkanCard]:
+    """Loads and parses ``user_box.json`` into ``DokkanCard`` objects."""
+    from dokkan_scouter.core.catalogs.syncer import DokkanSyncer
+
+    target_path = resolve_box_path(box_path)
+    if not os.path.exists(target_path):
+        raise FileNotFoundError(
+            f"Box file {target_path} not found. Run a box scan first or check your box path."
+        )
+
+    data_dict = load_user_box_data(target_path)
+    card_dicts: list[Any] = data_dict.get("cards", [])
+    syncer = DokkanSyncer()
+
+    cards: list[DokkanCard] = []
+    for c in card_dicts:
+        if not isinstance(c, dict):
+            continue
+        c_dict = cast("dict[str, Any]", c)
+        try:
+            cards.append(DokkanCard.from_dict(c_dict))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            try:
+                cards.append(syncer.build_dokkan_card(c_dict))
+            except (ValueError, TypeError, KeyError, AttributeError) as inner_e:
+                logger.debug("Failed parsing card %s: %s", c_dict.get("id"), inner_e)
+
+    if not cards:
+        raise ValueError(
+            f"Box file {target_path} contains 0 valid cards. Run a box scan or check the file."
+        )
+
+    logger.info("Loaded %d cards from %s", len(cards), target_path)
+    return cards
 
 
 __all__ = [
     "BoxEnrichFn",
     "get_user_box_card_ids",
     "load_existing_box",
+    "load_user_box",
     "load_user_box_data",
     "resolve_box_path",
     "save_box",
+    "save_box_payload",
 ]

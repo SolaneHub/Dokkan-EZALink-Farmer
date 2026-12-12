@@ -1,41 +1,16 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
-import tempfile
 import time
-from typing import Any
+from typing import Any, cast
 
 import requests
 
-from dokkan_scouter.core.system_tools import AppPaths, atomic_write_json
+from dokkan_scouter.core.system_tools import AppPaths, atomic_write_bytes, atomic_write_json
 
 logger = logging.getLogger(__name__)
-
-
-def atomic_write_bytes(path: str, content: bytes) -> None:
-    """Atomically writes raw bytes to ``path`` using a same-directory temporary file."""
-    parent = os.path.dirname(path) or "."
-    os.makedirs(parent, exist_ok=True)
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=parent,
-            prefix=f".{os.path.basename(path)}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = tmp_file.name
-            tmp_file.write(content)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
-        raise
 
 
 class DokkanDBCache:
@@ -98,11 +73,11 @@ class DokkanDBCache:
     ) -> list[dict[str, Any]] | None:
         """Reads the unified or regional cards catalog cache if valid."""
         unified = self.read_json(self.path_for("dokkandb_catalog.json"), ignore_ttl=True)
-        if isinstance(unified, list) and len(unified) >= min_entries:
-            return unified
+        if isinstance(unified, list) and len(cast("list[Any]", unified)) >= min_entries:
+            return cast("list[dict[str, Any]]", unified)
         regional = self.read_json(self.path_for(f"dokkandb_cards_catalog_{region.lower()}.json"))
-        if isinstance(regional, list) and len(regional) >= min_entries:
-            return regional
+        if isinstance(regional, list) and len(cast("list[Any]", regional)) >= min_entries:
+            return cast("list[dict[str, Any]]", regional)
         return None
 
     def read_link_skills(self, region: str) -> dict[str, dict[str, Any]]:
@@ -110,7 +85,7 @@ class DokkanDBCache:
         raw = self.read_json(
             self.path_for(f"link_skills_lv10_{region.lower()}.json"), ignore_ttl=True
         )
-        return raw if isinstance(raw, dict) else {}
+        return cast("dict[str, dict[str, Any]]", raw) if isinstance(raw, dict) else {}
 
     def write_link_skills(self, region: str, data: dict[str, dict[str, Any]]) -> None:
         """Atomically persists the regional link skills Lv.10 cache dictionary."""
@@ -121,7 +96,7 @@ class DokkanDBCache:
         loaded = self.read_json(
             self.path_for("catalog_index.json"), max_age_seconds=max_age_hours * 3600.0
         )
-        return loaded if isinstance(loaded, list) and loaded else None
+        return cast("list[dict[str, Any]]", loaded) if isinstance(loaded, list) and loaded else None
 
     def write_playable_catalog(self, index: list[dict[str, Any]]) -> None:
         """Atomically persists the playable UR/LR catalog index."""
@@ -154,9 +129,11 @@ class DokkanDBCache:
         filtered: list[dict[str, Any]] = []
         for raw in index:
             card_cat_ids: set[int] = set()
-            for c in raw.get("categories") or raw.get("category_ids") or []:
-                if isinstance(c, dict) and c.get("id") is not None:
-                    card_cat_ids.add(int(c["id"]))
+            for c in cast("list[Any]", raw.get("categories") or raw.get("category_ids") or []):
+                if isinstance(c, dict):
+                    c_dict = cast("dict[str, Any]", c)
+                    if c_dict.get("id") is not None:
+                        card_cat_ids.add(int(c_dict["id"]))
                 elif isinstance(c, (int, str)) and str(c).isdigit():
                     card_cat_ids.add(int(c))
             if card_cat_ids & target_cats:

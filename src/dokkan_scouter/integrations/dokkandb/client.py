@@ -7,7 +7,7 @@ import random
 import threading
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import requests
 
@@ -51,17 +51,18 @@ _FETCH_ERRORS = (requests.RequestException, json.JSONDecodeError, ValueError, Ty
 
 
 def _first_item_or_none(data: Any) -> Any:
-    return data[0] if isinstance(data, list) and data else None
+    return cast("list[Any]", data)[0] if isinstance(data, list) and data else None
 
 
 def _list_or_none(data: Any) -> Any:
-    return data if isinstance(data, list) else None
+    return cast("list[Any]", data) if isinstance(data, list) else None
 
 
 def _unwrap_dict(data: Any, *, unwrap_list: bool = True) -> dict[str, Any] | None:
     if unwrap_list and isinstance(data, list) and data:
-        return data[0] if isinstance(data[0], dict) else None
-    return data if isinstance(data, dict) else None
+        first: Any = cast("list[Any]", data)[0]
+        return cast("dict[str, Any]", first) if isinstance(first, dict) else None
+    return cast("dict[str, Any]", data) if isinstance(data, dict) else None
 
 
 class DokkanDBClient:
@@ -199,7 +200,7 @@ class DokkanDBClient:
                 return self._cache.read_json(cache_path, ignore_ttl=True)
             return None
         else:
-            return data
+            return cast("list[dict[str, Any]]", data)
 
     def get_zbattles(
         self, region: str = "glb", active_only: bool = False, force_refresh: bool = False
@@ -216,11 +217,16 @@ class DokkanDBClient:
             return []
         now = datetime.now(UTC)
         return [
-            {**raw, "is_currently_open": is_open}
+            {**cast("dict[str, Any]", raw), "is_currently_open": is_open}
             for raw in data
             if isinstance(raw, dict)
             and (
-                (is_open := _is_event_currently_open(raw, now, label="zbattle")) or not active_only
+                (
+                    is_open := _is_event_currently_open(
+                        cast("dict[str, Any]", raw), now, label="zbattle"
+                    )
+                )
+                or not active_only
             )
         ]
 
@@ -228,7 +234,7 @@ class DokkanDBClient:
         self, category: int | None = None, region: str = "glb", force_refresh: bool = False
     ) -> list[dict[str, Any]]:
         """Retrieves general events (Story, Growth, Challenge, etc.) from DokkanDB."""
-        data = (
+        data: list[dict[str, Any]] = (
             self._fetch_cached_json(
                 f"dokkandb_events_{region.lower()}.json",
                 "events-all",
@@ -276,7 +282,7 @@ class DokkanDBClient:
                 logger.warning(f"Failed to fetch chunk {chunk_id} from {url}: {e}")
             return None
         else:
-            return data
+            return cast("list[dict[str, Any]]", data)
 
     def fetch_all_catalog_chunks(
         self, region: str = "glb", max_chunks: int = 20, timeout: int = 25
@@ -432,16 +438,20 @@ class DokkanDBClient:
                     "挑戦",
                 ):
                     continue
-                raw = t.get("area_category_ids")
+                raw: Any = t.get("area_category_ids")
                 if isinstance(raw, str):
                     try:
                         raw = json.loads(raw)
                     except (json.JSONDecodeError, TypeError) as e:
                         logger.warning(f"Failed parsing challenge area_category_ids ({raw!r}): {e}")
                         continue
-                cats = raw.get("area_category_ids") if isinstance(raw, dict) else raw
+                cats: Any = (
+                    cast("dict[str, Any]", raw).get("area_category_ids")
+                    if isinstance(raw, dict)
+                    else raw
+                )
                 if isinstance(cats, list):
-                    challenge_cats.update(cats)
+                    challenge_cats.update(cast("list[Any]", cats))
         except _FETCH_ERRORS as e:
             logger.debug(f"Could not resolve area-tabs for challenge: {e}")
 
@@ -569,10 +579,10 @@ class DokkanDBClient:
         detail = self.get_event_details(event_id, region=region, force_refresh=force_refresh)
         return (
             [
-                m
-                for cat in detail.get("mission_categories", [])
+                cast("dict[str, Any]", m)
+                for cat in cast("list[Any]", detail.get("mission_categories", []))
                 if isinstance(cat, dict)
-                for m in cat.get("missions", [])
+                for m in cast("list[Any]", cast("dict[str, Any]", cat).get("missions", []))
                 if isinstance(m, dict)
             ]
             if detail
@@ -663,7 +673,7 @@ class DokkanDBClient:
                 resp.raise_for_status()
                 data = resp.json()
                 if isinstance(data, list):
-                    combined.extend(data)
+                    combined.extend(cast("list[dict[str, Any]]", data))
             except (requests.RequestException, json.JSONDecodeError, ValueError) as e:
                 logger.warning(f"Error fetching catalog chunk {chunk} from {url}: {e}")
 
@@ -672,7 +682,7 @@ class DokkanDBClient:
             return combined
 
         stale = self._cache.read_json(cache_file, ignore_ttl=True, label="cached catalog")
-        return stale if isinstance(stale, list) else []
+        return cast("list[dict[str, Any]]", stale) if isinstance(stale, list) else []
 
     def get_playable_catalog(
         self,
@@ -709,7 +719,7 @@ class DokkanDBClient:
         if not force_refresh:
             cached = self._cache.read_json(cache_file, ignore_ttl=True)
             if isinstance(cached, dict):
-                return cached
+                return cast("dict[str, Any]", cached)
         if cache_only:
             return None
 
@@ -749,7 +759,7 @@ class DokkanDBClient:
 
         stale = self._cache.read_json(cache_file, ignore_ttl=True)
         if isinstance(stale, dict):
-            return stale
+            return cast("dict[str, Any]", stale)
         if cache_prefix == "card" and self.last_http_status in (403, 429):
             from dokkan_scouter.integrations.dokkandb.dokkaninfo_fallback import (
                 fetch_dokkaninfo_card,
@@ -845,12 +855,14 @@ class DokkanDBClient:
                         )
                         break
                     resp.raise_for_status()
-                    items = resp.json()
+                    items: Any = resp.json()
                     if isinstance(items, list):
-                        for item in items:
-                            if isinstance(item, dict) and "id" in item:
-                                cached[str(item["id"])] = item
-                                updated = True
+                        for raw_item in cast("list[Any]", items):
+                            if isinstance(raw_item, dict):
+                                item = cast("dict[str, Any]", raw_item)
+                                if "id" in item:
+                                    cached[str(item["id"])] = item
+                                    updated = True
                 except _FETCH_ERRORS as e:
                     logger.warning(f"Error fetching link skills batch {ids_param}: {e}")
             if updated:

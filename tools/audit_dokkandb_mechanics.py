@@ -28,11 +28,11 @@ from dokkan_scouter.ai.combat.stats_engine import (
     PHASE_1_TIMINGS,
     PHASE_2_TIMINGS,
     StructuredDefenseProfile,
-    _is_phase2_attack_eligible,  # pyright: ignore[reportPrivateUsage]
-    _is_slot23_position_row,  # pyright: ignore[reportPrivateUsage]
-    _is_unconditional_or_entrance,  # pyright: ignore[reportPrivateUsage]
-    _select_active_variant,  # pyright: ignore[reportPrivateUsage]
     compute_defense_profile,
+    is_phase2_attack_eligible,
+    is_slot23_position_row,
+    is_unconditional_or_entrance,
+    select_active_variant,
 )
 from dokkan_scouter.ai.models.boss_models import BossPhase, BossStage
 from dokkan_scouter.ai.models.card_models import DokkanCard
@@ -516,7 +516,7 @@ def audit_section_a(
         variants = calc_passive.get("variants")
         if not isinstance(variants, list) or not variants:
             continue
-        active_var = _select_active_variant(variants)
+        active_var = select_active_variant(variants)
         if not active_var:
             continue
         rows = active_var.get("rows") or []
@@ -573,12 +573,12 @@ def audit_section_a(
                     )
 
             if eff in DEFENSIVE_EFFICACY_TYPES:
-                handled_p1 = timing in PHASE_1_TIMINGS and _is_unconditional_or_entrance(row)
-                handled_p2 = timing in PHASE_2_TIMINGS and _is_phase2_attack_eligible(row)
+                handled_p1 = timing in PHASE_1_TIMINGS and is_unconditional_or_entrance(row)
+                handled_p2 = timing in PHASE_2_TIMINGS and is_phase2_attack_eligible(row)
                 handled_t6 = (
                     timing == 6 and not c_rows and _to_int(row.get("probability"), 100) >= 100
                 )
-                handled_t11 = timing == 11 and _is_slot23_position_row(row)
+                handled_t11 = timing == 11 and is_slot23_position_row(row)
                 if not handled_p1 and not handled_p2 and not handled_t6 and not handled_t11:
                     key = (timing, eff, tuple(sorted(set(ctypes))))
                     sample = AuditSample(
@@ -878,7 +878,7 @@ def _has_hp_threshold_def(card: DokkanCard, calc_passive: dict[str, Any] | None)
     if calc_passive:
         variants = calc_passive.get("variants")
         if isinstance(variants, list) and variants:
-            active_var = _select_active_variant(variants)
+            active_var = select_active_variant(variants)
             for row in (active_var or {}).get("rows") or []:
                 if _to_int(row.get("efficacy_type")) in DEFENSIVE_EFFICACY_TYPES:
                     c_rows = row.get("causality_rows") or []

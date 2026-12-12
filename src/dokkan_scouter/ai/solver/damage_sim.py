@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from dokkan_scouter.ai.combat.card_heuristics import resolve_phase_timed_defenses
 from dokkan_scouter.ai.combat.damage_engine import calculate_damage_taken
 from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
+from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
 from dokkan_scouter.ai.solver.gimmicks import (
     PhaseSnapshot,
     StageContext,
@@ -280,8 +281,6 @@ def _resolve_phase_effective_stats(
         )
         b_dodge = max(p_dodge, int(b_pt.dodge_chance_percent), int(b_tdef.get("dodge", 0) or 0))
         if b_dr == p_dr and not b_guard and best_trans.passive_skill_text and not b_tdef:
-            from dokkan_scouter.ai.parsers.skill_parser import parse_passive_snapshot
-
             b_snap = parse_passive_snapshot(best_trans.passive_skill_text)
             b_guard = b_guard or bool(b_snap.pre_hit_guard or b_snap.is_guard_unconditional)
             b_dr = max(b_dr, int(b_snap.permanent_dr))

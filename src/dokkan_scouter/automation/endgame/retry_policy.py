@@ -6,6 +6,7 @@ synthesis, and session result formatting from the live orchestration loop in ``r
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,7 @@ class BoxSyncerProtocol(Protocol):
 
 
 type StageLoaderFn = Callable[[int | str], BossStage]
+type BoxDataLoaderFn = Callable[[str | None], dict[str, Any]]
 
 logger = logging.getLogger(__name__)
 
@@ -95,21 +97,24 @@ def load_user_box_cards(
     dokkandb: DokkanDBClient | None,
     log: Callable[[str], None],
     box_syncer: BoxSyncerProtocol | None = None,
+    box_data_loader: BoxDataLoaderFn | None = None,
 ) -> list[DokkanCard]:
     """Loads cards from schema v3 user_box.json, enriching or falling back to DokkanDB."""
-    from dokkan_scouter.automation.scanner.box_storage import (
-        load_user_box_data,
-        resolve_box_path,
-    )
+    from dokkan_scouter.core.system_tools import AppPaths
 
-    resolved = resolve_box_path(str(user_box_path) if user_box_path else None)
+    resolved = str(user_box_path) if user_box_path else AppPaths.get_user_box_path()
     resolved_path: Path | None = Path(resolved) if resolved and Path(resolved).exists() else None
 
     loaded_cards: list[DokkanCard] = []
 
     if resolved_path:
         try:
-            content = load_user_box_data(str(resolved_path))
+            if box_data_loader is not None:
+                content = box_data_loader(str(resolved_path))
+            else:
+                with open(resolved_path, encoding="utf-8") as f:
+                    raw = json.load(f)
+                content = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
             items = content.get("cards", [])
 
             needs_enrichment = any(

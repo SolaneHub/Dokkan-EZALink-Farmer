@@ -17,6 +17,10 @@ from dokkan_scouter.ai.parsers.passive_parser import (
     parse_sa_tags,
     parse_team_conditional_buffs,
 )
+from dokkan_scouter.core.storage.box_store import (
+    get_user_box_card_ids,
+    save_box_payload,
+)
 from dokkan_scouter.core.system_tools import (
     AppPaths,
     atomic_write_json,
@@ -459,11 +463,10 @@ class DokkanSyncer:
                 base_payload["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 output_payload = base_payload
 
-                atomic_write_json(target_path, output_payload)
+                save_box_payload(target_path, output_payload)
 
                 if os.path.abspath(target_path) != os.path.abspath(self.user_box_file):
-                    os.makedirs(os.path.dirname(self.user_box_file), exist_ok=True)
-                    atomic_write_json(self.user_box_file, output_payload)
+                    save_box_payload(self.user_box_file, output_payload)
 
                 logger.info(
                     f"Enriched and saved {len(cards)} cards to {target_path} and {self.user_box_file}."
@@ -476,27 +479,7 @@ class DokkanSyncer:
 
 def load_user_box_card_ids() -> list[int]:
     """Loads player-owned card IDs from user_box.json if available."""
-    box_path = AppPaths.get_user_box_path()
-    if os.path.exists(box_path):
-        try:
-            with open(box_path, encoding="utf-8") as f:
-                data = json.load(f)
-            if not isinstance(data, dict):
-                return []
-            data_dict = cast("dict[str, Any]", data)
-            cards = data_dict.get("cards")
-            if not isinstance(cards, list):
-                return []
-            ids = [
-                int(cast("dict[str, Any]", item)["id"])
-                for item in cast("list[Any]", cards)
-                if isinstance(item, dict) and "id" in item
-            ]
-            if ids:
-                return ids
-        except (OSError, ValueError, TypeError) as e:
-            logger.warning(f"Error reading user box file {box_path}: {e}")
-    return []
+    return get_user_box_card_ids()
 
 
 def find_best_linking_partners(

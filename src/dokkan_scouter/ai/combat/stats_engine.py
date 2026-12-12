@@ -92,7 +92,7 @@ class StructuredDefenseProfile:
     temp_pre_hit_guard: bool = False
 
 
-def _is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
+def is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
     """Return True if row is unconditional or an Entrance-turn (causality_type=34) buff."""
     causality_rows = cast("list[dict[str, Any]]", row.get("causality_rows") or [])
     if not causality_rows:
@@ -104,7 +104,7 @@ def _is_unconditional_or_entrance(row: dict[str, Any]) -> bool:
     return all(safe_int(c.get("causality_type"), -1) == 34 for c in causality_rows)
 
 
-def _is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
+def is_phase2_attack_eligible(row: dict[str, Any]) -> bool:
     """Return True if a Phase 2 row is unconditional, SA-triggered, or <=18 Ki on attack."""
     if safe_int(row.get("probability"), 100) < 100:
         return False
@@ -134,7 +134,7 @@ def _is_filtered_ally_support_row(row: dict[str, Any]) -> bool:
     )
 
 
-def _is_slot23_position_row(row: dict[str, Any]) -> bool:
+def is_slot23_position_row(row: dict[str, Any]) -> bool:
     """Return True if a timing=11 row targets Slot 2 or Slot 3 (causality_type=19, cau_val1 in {1, 2})."""
     if safe_int(row.get("probability"), 100) < 100:
         return False
@@ -359,7 +359,7 @@ def _extract_active_passive_text(card: dict[str, Any]) -> str:
     return base_text
 
 
-def _select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
+def select_active_variant(variants: list[dict[str, Any]]) -> dict[str, Any]:
     """Selects the most advanced passive variant (SEZA > EZA > Base > Pre-EZA)."""
     priority = {"seza": 3, "super-eza": 3, "eza": 2, "base": 1, "pre-eza": 0, "pre_eza": 0}
     return max(
@@ -469,7 +469,7 @@ def compute_defense_profile(
     variants: list[dict[str, Any]] = cast(
         "list[dict[str, Any]]", passive_data.get("variants") or []
     )
-    active_variant = _select_active_variant(variants) if variants else {}
+    active_variant = select_active_variant(variants) if variants else {}
     rows: list[dict[str, Any]] = active_variant.get("rows", []) if active_variant else []
     if not rows:
         empty_prof = StructuredDefenseProfile(
@@ -509,7 +509,7 @@ def compute_defense_profile(
         turn = safe_int(row.get("turn"), 1)
         is_once = safe_int(row.get("is_once"), 0)
 
-        if timing in PHASE_1_TIMINGS and _is_unconditional_or_entrance(row):
+        if timing in PHASE_1_TIMINGS and is_unconditional_or_entrance(row):
             raw_turn = row.get("turn")
             is_t1_only = is_once == 1 and raw_turn is not None and safe_int(raw_turn, 0) <= 1
             phase1_def_pct += _extract_def_pct(row)
@@ -534,7 +534,7 @@ def compute_defense_profile(
                     pre_hit_guard = True
             if timing == 1 and not is_t1_only:
                 dodge_chance += _extract_dodge_pct(row)
-        elif timing in PHASE_2_TIMINGS and _is_phase2_attack_eligible(row):
+        elif timing in PHASE_2_TIMINGS and is_phase2_attack_eligible(row):
             phase2_def_pct += _extract_def_pct(row)
             post_attack_dr_add += _extract_dr_pct(row)
             eff = safe_int(row.get("efficacy_type"), -1)
@@ -561,7 +561,7 @@ def compute_defense_profile(
             pre_hit_dr += _extract_dr_pct(row)
             if _is_guard_row(row):
                 pre_hit_guard = True
-        elif timing == 11 and _is_slot23_position_row(row):
+        elif timing == 11 and is_slot23_position_row(row):
             # Slot 2/3 position-restricted buffs: credit only to post-attack/floater stats, never Slot 1 pre-hit.
             phase2_def_pct += _extract_def_pct(row)
             post_attack_dr_add += _extract_dr_pct(row)

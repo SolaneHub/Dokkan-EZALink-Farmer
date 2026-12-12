@@ -16,8 +16,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.combat.card_heuristics import (
-    evaluate_leader_spec_coverage,
-    is_covered_by_leader,
     is_slot1_viable,
     resolve_phase_timed_defenses,
 )
@@ -26,6 +24,10 @@ from dokkan_scouter.ai.combat.damage_engine import (
     ELEMENT_DISADVANTAGE,
     calculate_damage_taken,
     check_type_matchup,
+)
+from dokkan_scouter.ai.combat.leader_coverage import (
+    evaluate_leader_spec_coverage,
+    is_covered_by_leader,
 )
 from dokkan_scouter.ai.parsers.passive_parser import (
     get_defense_profile,

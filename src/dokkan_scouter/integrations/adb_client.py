@@ -7,7 +7,10 @@ import shutil
 import subprocess
 import threading
 import time
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, runtime_checkable
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import cv2
 import numpy as np
@@ -104,8 +107,19 @@ class ADBClient:
         which = shutil.which(name)
         return which or name
 
-    def __init__(self, serial: str | None = None, adb_path: str = "adb") -> None:
-        self.adb_path = self.resolve_executable(adb_path)
+    def __init__(
+        self,
+        serial: str | None = None,
+        adb_path: str = "adb",
+        *,
+        run_fn: Callable[..., Any] | None = None,
+        popen_fn: Callable[..., Any] | None = None,
+        resolve_executable_fn: Callable[[str], str] | None = None,
+    ) -> None:
+        self._resolve_executable = resolve_executable_fn or self.resolve_executable
+        self._run_fn = run_fn
+        self._popen_fn = popen_fn
+        self.adb_path = self._resolve_executable(adb_path)
         self.serial = serial
         self.device_id: str | None = None
         self._screen_size: tuple[int, int] | None = None
@@ -141,7 +155,7 @@ class ADBClient:
         cmd = self._build_cmd(args)
         is_global = bool(args and args[0] in self.GLOBAL_ADB_COMMANDS)
         try:
-            res = subprocess.run(
+            res = (self._run_fn or subprocess.run)(
                 cmd,
                 capture_output=True,
                 text=True,
@@ -420,16 +434,20 @@ class ADBClient:
                 return self._shell_proc
 
             cmd = self._build_cmd(["shell"])
-            self._shell_proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
-                env=sanitize_process_env(),
+            proc = cast(
+                "subprocess.Popen[Any]",
+                (self._popen_fn or subprocess.Popen)(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                    env=sanitize_process_env(),
+                ),
             )
-            return self._shell_proc
+            self._shell_proc = proc
+            return proc
 
     def _close_shell(self) -> None:
         """Closes the persistent interactive shell process."""
@@ -540,7 +558,7 @@ class ADBClient:
         # Fast raw screencap (up to 3x faster than PNG compression on mobile CPU)
         try:
             cmd = self._build_cmd(["exec-out", "screencap"])
-            proc = subprocess.run(
+            proc = (self._run_fn or subprocess.run)(
                 cmd, capture_output=True, env=sanitize_process_env(), timeout=8, check=False
             )
             raw = proc.stdout
@@ -566,7 +584,9 @@ class ADBClient:
 
         # Fallback to standard PNG screencap
         cmd = self._build_cmd(["exec-out", "screencap", "-p"])
-        proc = subprocess.run(cmd, capture_output=True, env=sanitize_process_env(), check=False)
+        proc = (self._run_fn or subprocess.run)(
+            cmd, capture_output=True, env=sanitize_process_env(), check=False
+        )
         if proc.returncode != 0 or not proc.stdout:
             stderr = proc.stderr.decode("utf-8", errors="ignore")
             if (
@@ -602,10 +622,11 @@ class ADBClient:
         """Starts a scrcpy mirror window in background."""
         self._scrcpy_proc, started = adb_discovery.start_scrcpy(
             self._scrcpy_proc,
-            resolve_executable=self.resolve_executable,
+            resolve_executable=self._resolve_executable,
             serial=self.serial,
             scrcpy_path=scrcpy_path,
             extra_args=extra_args,
+            popen_fn=self._popen_fn,
         )
         return started
 

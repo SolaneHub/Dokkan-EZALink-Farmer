@@ -4,6 +4,8 @@ Auto-generated from DokkanDB data analysis (353 cards released >= 2025-01-28).
 Provides structured rules and prompt fragments for Qwen LLM advisor and rotation optimizer.
 """
 
+from __future__ import annotations
+
 TACTICAL_DAMAGE_FORMULA = (
     "{[(Enemy_ATK x Variance x Type_Modifier) x (1 - DR)] - Ally_DEF} x Guard_Reduction"
 )

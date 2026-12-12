@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.catalogs.tactical_dictionary import SLOT_2_3_LOCKED_IDS
 from dokkan_scouter.ai.combat.card_heuristics import (
-    compute_combined_lead_boost,
     evaluate_kit_power,
-    is_covered_by_leader,
     is_slot1_viable,
+)
+from dokkan_scouter.ai.combat.leader_coverage import (
+    compute_combined_lead_boost,
+    is_covered_by_leader,
 )
 from dokkan_scouter.ai.combat.synergy import (
     calculate_link_synergy,

@@ -1,5 +1,7 @@
 """Dokkan Battle automation tasks package."""
 
+from __future__ import annotations
+
 from dokkan_scouter.automation.tasks.base_task import BaseTask
 from dokkan_scouter.automation.tasks.box_scanner import (
     DEFAULT_BOX_SCAN_LOG_PATH,

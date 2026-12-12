@@ -200,20 +200,7 @@ def get_recommended_support_items(
         limit = 4
     if limit <= 0:
         return []
-    lang = language or "en"
-    if lang == "it":
-        return [
-            {
-                "rank": it["rank"],
-                "id": it["id"],
-                "name": it["name"],
-                "effect": it["effect"],
-                "rarity": it["rarity"],
-                "tactical_timing": it["tactical_timing"],
-                "usage": it["tactical_timing"],
-            }
-            for it in TIER_1_SUPPORT_ITEMS[:limit]
-        ]
+    _ = language
 
     # English descriptions
     en_desc = {
@@ -271,26 +258,16 @@ def get_recommended_support_memory(
     """
     if boss_stage is not None and getattr(boss_stage, "allow_support_memory", True) is False:
         return None
-    lang = language or "en"
+    _ = language
     if not team_cards:
         universal = CURATED_PERMANENT_MEMORIES[-1]
         return {
             "id": universal.get("id"),
             "name": universal.get("name"),
             "effect": universal.get("effect"),
-            "duration": (
-                "Tutta la durata della battaglia (Permanente)"
-                if lang == "it"
-                else "Entire battle duration (Permanent)"
-            ),
-            "matched_category": (
-                "Universale (Tutti gli alleati)" if lang == "it" else "Universal (All allies)"
-            ),
-            "tactical_rationale": (
-                "Garantisce un aumento statistico costante per tutta la durata della battaglia."
-                if lang == "it"
-                else "Provides a continuous stat increase for the entire battle."
-            ),
+            "duration": "Entire battle duration (Permanent)",
+            "matched_category": "Universal (All allies)",
+            "tactical_rationale": "Provides a continuous stat increase for the entire battle.",
         }
 
     # Gather category frequencies across all cards in the team
@@ -325,25 +302,13 @@ def get_recommended_support_memory(
 
     if best_memory:
         target_cats = best_memory.get("categories", [])
-        cat_str = (
-            ", ".join(target_cats)
-            if target_cats
-            else ("Tutte le categorie" if lang == "it" else "All categories")
-        )
-        rationale = (
-            f"Potenzia permanentemente ({cat_str}) per tutta la durata del combattimento."
-            if lang == "it"
-            else f"Permanently buffs ({cat_str}) for the entire fight."
-        )
+        cat_str = ", ".join(target_cats) if target_cats else "All categories"
+        rationale = f"Permanently buffs ({cat_str}) for the entire fight."
         return {
             "id": best_memory.get("id"),
             "name": best_memory.get("name"),
             "effect": best_memory.get("effect"),
-            "duration": (
-                "Tutta la durata della battaglia (Permanente)"
-                if lang == "it"
-                else "Entire battle duration (Permanent)"
-            ),
+            "duration": "Entire battle duration (Permanent)",
             "matched_category": cat_str,
             "tactical_rationale": rationale,
         }
@@ -354,17 +319,7 @@ def get_recommended_support_memory(
         "id": universal.get("id"),
         "name": universal.get("name"),
         "effect": universal.get("effect"),
-        "duration": (
-            "Tutta la durata della battaglia (Permanente)"
-            if lang == "it"
-            else "Entire battle duration (Permanente)"
-        ),
-        "matched_category": (
-            "Universale (Tutti gli alleati)" if lang == "it" else "Universal (All allies)"
-        ),
-        "tactical_rationale": (
-            "Garantisce un aumento statistico costante per tutta la durata della battaglia."
-            if lang == "it"
-            else "Provides a continuous stat increase for the entire battle."
-        ),
+        "duration": "Entire battle duration (Permanent)",
+        "matched_category": "Universal (All allies)",
+        "tactical_rationale": "Provides a continuous stat increase for the entire battle.",
     }

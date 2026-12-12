@@ -11,7 +11,7 @@ import html
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, cast
 
 import requests
 
@@ -30,21 +30,22 @@ def _extract_datajson(page_html: str) -> dict[str, Any] | None:
     if not match:
         return None
     try:
-        parsed = json.loads(html.unescape(match.group(1)))
+        parsed: Any = json.loads(html.unescape(match.group(1)))
     except (json.JSONDecodeError, ValueError):
         return None
-    return parsed if isinstance(parsed, dict) else None
+    return cast("dict[str, Any]", parsed) if isinstance(parsed, dict) else None
 
 
 def _extract_sa_descriptions(data: dict[str, Any]) -> list[str]:
     """Extracts Super Attack effect descriptions from ``super_attacks``."""
     out: list[str] = []
-    for sa in data.get("super_attacks") or []:
-        if not isinstance(sa, dict):
+    for raw_sa in cast("list[Any]", data.get("super_attacks") or []):
+        if not isinstance(raw_sa, dict):
             continue
-        atk = sa.get("attack")
+        sa = cast("dict[str, Any]", raw_sa)
+        atk: Any = sa.get("attack")
         if isinstance(atk, dict):
-            desc = str(atk.get("description") or "").strip()
+            desc = str(cast("dict[str, Any]", atk).get("description") or "").strip()
             if desc and desc not in out:
                 out.append(desc)
     return out
@@ -52,17 +53,18 @@ def _extract_sa_descriptions(data: dict[str, Any]) -> list[str]:
 
 def _extract_passive_text(data: dict[str, Any]) -> str:
     """Extracts itemized or plain passive skill description from a Dokkan Info payload."""
-    ps = data.get("passive_skill")
+    ps: Any = data.get("passive_skill")
     if isinstance(ps, dict):
-        return str(ps.get("itemized_description") or ps.get("description") or "").strip()
+        ps_dict = cast("dict[str, Any]", ps)
+        return str(ps_dict.get("itemized_description") or ps_dict.get("description") or "").strip()
     return str(ps or "").strip()
 
 
 def _extract_leader_text(data: dict[str, Any]) -> str:
     """Extracts Leader Skill description from a Dokkan Info payload."""
-    ls = data.get("leader_skill")
+    ls: Any = data.get("leader_skill")
     if isinstance(ls, dict):
-        return str(ls.get("description") or "").strip()
+        return str(cast("dict[str, Any]", ls).get("description") or "").strip()
     return str(ls or "").strip()
 
 
@@ -72,12 +74,14 @@ def parse_dokkaninfo_datajson(
     eza_data: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Converts Dokkan Info ``:datajson`` payload(s) into ``DokkanCard.from_dokkandb()`` schema."""
-    card_meta = base_data.get("card")
-    transforms_raw = base_data.get("transformations") or []
-    if not isinstance(card_meta, dict):
-        card_meta = (
-            transforms_raw[0] if transforms_raw and isinstance(transforms_raw[0], dict) else {}
-        )
+    card_meta_raw: Any = base_data.get("card")
+    transforms_raw = cast("list[Any]", base_data.get("transformations") or [])
+    if isinstance(card_meta_raw, dict):
+        card_meta = cast("dict[str, Any]", card_meta_raw)
+    elif transforms_raw and isinstance(transforms_raw[0], dict):
+        card_meta = cast("dict[str, Any]", transforms_raw[0])
+    else:
+        card_meta = {}
     if not card_meta and not base_data.get("passive_skill"):
         return None
 
@@ -95,11 +99,12 @@ def parse_dokkaninfo_datajson(
     has_eza = max_eza_step > 0 or eza_data is not None
     has_seza = max_eza_step >= 8
 
-    links_raw = base_data.get("links") or []
+    links_raw = cast("list[Any]", base_data.get("links") or [])
     link_names: list[str] = []
     link_ids: list[int] = []
-    for lk in links_raw:
-        if isinstance(lk, dict):
+    for raw_lk in links_raw:
+        if isinstance(raw_lk, dict):
+            lk = cast("dict[str, Any]", raw_lk)
             name = str(lk.get("name") or "").strip()
             if name:
                 link_names.append(name)
@@ -107,31 +112,33 @@ def parse_dokkaninfo_datajson(
                 with contextlib.suppress(TypeError, ValueError):
                     link_ids.append(int(lk["id"]))
 
-    cats_raw = base_data.get("categories") or []
+    cats_raw = cast("list[Any]", base_data.get("categories") or [])
     category_names: list[str] = []
     category_ids: list[int] = []
-    for cat in cats_raw:
-        if isinstance(cat, dict) and cat.get("name"):
-            cat_name = str(cat["name"]).strip()
-            category_names.append(cat_name)
-            cat_id_val = cat.get("id")
-            if cat_id_val is not None:
-                with contextlib.suppress(TypeError, ValueError):
-                    category_ids.append(int(cat_id_val))
+    for raw_cat in cats_raw:
+        if isinstance(raw_cat, dict):
+            cat = cast("dict[str, Any]", raw_cat)
+            if cat.get("name"):
+                cat_name = str(cat["name"]).strip()
+                category_names.append(cat_name)
+                cat_id_val = cat.get("id")
+                if cat_id_val is not None:
+                    with contextlib.suppress(TypeError, ValueError):
+                        category_ids.append(int(cat_id_val))
 
-    active_raw = base_data.get("active_skill")
+    active_raw: Any = base_data.get("active_skill")
     active_name = ""
     active_effect = ""
     active_cond = ""
     if isinstance(active_raw, dict):
-        active_name = str(active_raw.get("name") or "").strip()
-        active_effect = str(active_raw.get("effect_description") or "").strip()
-        active_cond = str(active_raw.get("condition_description") or "").strip()
+        active = cast("dict[str, Any]", active_raw)
+        active_name = str(active.get("name") or "").strip()
+        active_effect = str(active.get("effect_description") or "").strip()
+        active_cond = str(active.get("condition_description") or "").strip()
 
+    leader_raw: Any = base_data.get("leader_skill")
     subname = str(
-        (base_data.get("leader_skill") or {}).get("name")
-        if isinstance(base_data.get("leader_skill"), dict)
-        else ""
+        cast("dict[str, Any]", leader_raw).get("name") or "" if isinstance(leader_raw, dict) else ""
     ).strip()
 
     result: dict[str, Any] = {
@@ -170,8 +177,9 @@ def parse_dokkaninfo_datajson(
             result["eza_passive_skill_description"] = eza_ps
         if eza_sa:
             result["special_descriptions_eza"] = eza_sa
-        eza_card = eza_data.get("card")
-        if isinstance(eza_card, dict):
+        eza_card_raw: Any = eza_data.get("card")
+        if isinstance(eza_card_raw, dict):
+            eza_card = cast("dict[str, Any]", eza_card_raw)
             for stat_key in ("hp_max", "atk_max", "def_max"):
                 if int(eza_card.get(stat_key) or 0) > int(result.get(stat_key) or 0):
                     result[stat_key] = int(eza_card[stat_key])

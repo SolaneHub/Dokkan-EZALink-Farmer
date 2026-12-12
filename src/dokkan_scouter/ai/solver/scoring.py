@@ -7,12 +7,12 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.ai.combat.card_heuristics import (
-    compute_combined_lead_boost,
     estimate_sot_defense,
     get_phase_matchup_and_class,
     is_slot1_viable,
 )
 from dokkan_scouter.ai.combat.damage_engine import calculate_damage_taken
+from dokkan_scouter.ai.combat.leader_coverage import compute_combined_lead_boost
 from dokkan_scouter.ai.models.defense_profile import resolve_exchange_unlock_turn
 from dokkan_scouter.ai.parsers.passive_parser import (
     calculate_team_conditional_defense,

@@ -15,20 +15,18 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
-import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from dokkan_scouter.ai.combat.card_heuristics import (
     evaluate_kit_power,
-    is_covered_by_leader,
     is_slot1_viable,
 )
+from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.endgame.telemetry import PostDefeatDecision
 from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
-from dokkan_scouter.core.system_tools import AppPaths
+from dokkan_scouter.core.system_tools import AppPaths, atomic_write_json
 
 if TYPE_CHECKING:
     from dokkan_scouter.ai.endgame.telemetry import CulpritAttribution, TurnSnapshot
@@ -118,24 +116,10 @@ class EpisodicMemory:
         if self.ephemeral:
             return
         self._data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_file = None
         try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=self.cache_path.parent,
-                delete=False,
-                suffix=".tmp",
-            ) as tf:
-                temp_file = tf.name
-                json.dump(self._data, tf, indent=2)
-            os.replace(temp_file, self.cache_path)
+            atomic_write_json(self.cache_path, self._data)
         except Exception:
             logger.exception("Failed to atomically write episodic memory")
-            if temp_file and os.path.exists(temp_file):
-                with contextlib.suppress(OSError):
-                    os.remove(temp_file)
             raise
 
     def get_stage_data(self, stage_id: int) -> dict[str, Any]:

@@ -8,7 +8,6 @@ from typing import Any
 from rich.table import Table
 from rich.text import Text
 
-from dokkan_scouter.core.i18n import get_language
 from dokkan_scouter.ui.report_formatters import (
     _resolve_category_name,
     build_rotation_role_map,
@@ -85,14 +84,12 @@ def render_team_summary_table_rich(
 
     Columns: Ruolo | ID | Nome | Tipo | Lead% | Score | Worst SA (Fase) | S1
     """
-    from dokkan_scouter.ai.combat.card_heuristics import (
-        is_covered_by_leader,
-        is_slot1_viable,
-    )
+    from dokkan_scouter.ai.combat.card_heuristics import is_slot1_viable
+    from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
     from dokkan_scouter.ai.combat.rotations import optimize_rotations_for_team
     from dokkan_scouter.ai.solver.engine import DokkanConstraintSolver
 
-    lang = language or get_language()
+    _ = language
     lead = leader or (team_cards[0] if team_cards else None)
     t = Table(
         title="🛡️ Dokkan AI Optimal 6+1 Team Formation"
@@ -102,17 +99,14 @@ def render_team_summary_table_rich(
         padding=(0, 1),
         expand=True,
     )
-    is_it = lang == "it"
-    t.add_column(
-        "Ruolo" if is_it else "Role", style="bold cyan", justify="left", ratio=2, min_width=11
-    )
+    t.add_column("Role", style="bold cyan", justify="left", ratio=2, min_width=11)
     t.add_column("ID", style="dim", justify="right", min_width=7, no_wrap=True)
-    t.add_column("Nome" if is_it else "Name", ratio=4, min_width=18, no_wrap=False)
-    t.add_column("Tipo" if is_it else "Type", justify="center", min_width=7, no_wrap=False)
+    t.add_column("Name", ratio=4, min_width=18, no_wrap=False)
+    t.add_column("Type", justify="center", min_width=7, no_wrap=False)
     t.add_column("Lead%", justify="right", min_width=5, no_wrap=True)
     t.add_column("Score", justify="right", min_width=5, no_wrap=True)
     t.add_column(
-        "Worst SA (Fase)" if is_it else "Worst SA (Phase)",
+        "Worst SA (Phase)",
         justify="right",
         min_width=9,
         no_wrap=False,

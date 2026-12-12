@@ -18,7 +18,6 @@ from dokkan_scouter.ai.combat.card_heuristics import (
     estimate_sot_defense,
     evaluate_kit_power,
     get_phase_matchup_and_class,
-    is_covered_by_leader,
     is_slot1_viable,
     resolve_phase_timed_defenses,
 )
@@ -28,6 +27,7 @@ from dokkan_scouter.ai.combat.damage_engine import (
 from dokkan_scouter.ai.combat.damage_engine import (
     check_type_matchup as _engine_check_type_matchup,
 )
+from dokkan_scouter.ai.combat.leader_coverage import is_covered_by_leader
 from dokkan_scouter.ai.combat.stats_engine import sum_link_def_and_survival
 from dokkan_scouter.ai.parsers.card_mechanics_parser import unit_sa_partner_matches
 from dokkan_scouter.ai.parsers.passive_parser import (

@@ -1,13 +1,18 @@
-from collections.abc import Callable
-from typing import Any
+from __future__ import annotations
 
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from dokkan_scouter.automation.tasks.base_task import BaseTask
-from dokkan_scouter.automation.vision import VisionProtocol
 from dokkan_scouter.automation.vision.game_state import GameState
 from dokkan_scouter.core.i18n import t
-from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import numpy as np
+
+    from dokkan_scouter.automation.vision import VisionProtocol
+    from dokkan_scouter.integrations.adb_client import ADBProtocol
 
 
 class StageFarmTask(BaseTask):

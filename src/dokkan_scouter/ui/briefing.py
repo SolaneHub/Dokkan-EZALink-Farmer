@@ -8,7 +8,7 @@ from rich.table import Table
 from rich.text import Text
 
 from dokkan_scouter.ai.models.boss_models import DIFFICULTY_NAMES
-from dokkan_scouter.core.i18n import get_language, t
+from dokkan_scouter.core.i18n import t
 from dokkan_scouter.ui.formatters import (
     element_color,
     rich_formatted_name,
@@ -17,35 +17,25 @@ from dokkan_scouter.ui.formatters import (
 
 def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Panel:
     """Renders a rich panel of complete stage intelligence: Battles, HP, ATK, Actions, Immunities, and Stacking."""
-    lang = language or get_language()
-    is_it = lang == "it"
+    _ = language
     total_battles = getattr(boss_stage, "total_battles", 1)
     is_multi_battle = getattr(boss_stage, "is_multi_battle", False)
     phases = getattr(boss_stage, "phases", [])
 
-    if is_it:
-        battle_word = "Battaglie" if total_battles > 1 else "Battaglia"
-        title = (
-            f"🎯 Stage Intelligence: {boss_stage.event_name} - "
-            f"{boss_stage.stage_name} ({total_battles} {battle_word})"
-        )
-    else:
-        battle_word = "Battles" if total_battles > 1 else "Battle"
-        title = (
-            f"🎯 Stage Intelligence: {boss_stage.event_name} - "
-            f"{boss_stage.stage_name} ({total_battles} {battle_word})"
-        )
+    battle_word = "Battles" if total_battles > 1 else "Battle"
+    title = (
+        f"🎯 Stage Intelligence: {boss_stage.event_name} - "
+        f"{boss_stage.stage_name} ({total_battles} {battle_word})"
+    )
 
     table = Table(show_header=True, header_style="bold magenta", padding=(0, 1), expand=True)
-    table.add_column("Fase" if is_it else "Phase", style="bold cyan", min_width=10, no_wrap=True)
-    table.add_column(
-        "Boss Nemico" if is_it else "Boss Enemy", style="bold", ratio=3, min_width=14, no_wrap=False
-    )
+    table.add_column("Phase", style="bold cyan", min_width=10, no_wrap=True)
+    table.add_column("Boss Enemy", style="bold", ratio=3, min_width=14, no_wrap=False)
     table.add_column("HP", justify="right", style="green", min_width=5, no_wrap=True)
     table.add_column("ATK / Super", justify="right", style="yellow", min_width=11, no_wrap=False)
-    table.add_column("Azioni" if is_it else "Actions", justify="center", min_width=5, no_wrap=True)
+    table.add_column("Actions", justify="center", min_width=5, no_wrap=True)
     table.add_column(
-        "Gimmick & Immunità" if is_it else "Gimmicks & Immunities",
+        "Gimmicks & Immunities",
         style="white",
         ratio=3,
         min_width=14,
@@ -64,7 +54,7 @@ def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Pan
         if getattr(p, "is_multi_enemy", False):
             e_cnt = getattr(p, "enemy_count", len(getattr(p, "bosses", [])))
             boss_text = Text()
-            enemies_label = "Nemici" if is_it else "Enemies"
+            enemies_label = "Enemies"
             boss_text.append(f"👥 {e_cnt} {enemies_label} ({elem_name})\n", style="bold cyan")
             bosses = getattr(p, "bosses", [])
             for idx, b in enumerate(bosses):
@@ -90,16 +80,16 @@ def render_stage_intel_rich(boss_stage: Any, language: str | None = None) -> Pan
         )
         atk_str = f"{atk_val / 1_000:.0f}k / ~{sa_val / 1_000_000:.1f}M" if atk_val else "-"
         act_str = f"{act_val}/t" if act_val else "-"
-        gimmicks_str = ", ".join(skills) if skills else ("Nessuna" if is_it else "None")
+        gimmicks_str = ", ".join(skills) if skills else "None"
 
         p_idx = getattr(p, "phase_index", 1)
         is_new = getattr(p, "is_new_battle", False)
         if p_idx == 1:
-            stack_text = Text("Inizio (0)" if is_it else "Start (0)", style="dim")
+            stack_text = Text("Start (0)", style="dim")
         elif is_new:
-            stack_text = Text("⚠️ Reset a 0!" if is_it else "⚠️ Reset to 0!", style="bold red")
+            stack_text = Text("⚠️ Reset to 0!", style="bold red")
         else:
-            stack_text = Text("Mantiene" if is_it else "Keeps", style="bold green")
+            stack_text = Text("Keeps", style="bold green")
 
         table.add_row(
             phase_label,
@@ -319,11 +309,7 @@ def render_ai_stage_synthesis_header(stage: Any, console: Console | None = None)
     gimmicks_str = f" [{', '.join(gimmicks)}]" if gimmicks else ""
 
     total_battles = getattr(stage, "total_battles", 1)
-    s_suffix = (
-        ("e" if total_battles > 1 else "a")
-        if get_language() == "it"
-        else ("s" if total_battles != 1 else "")
-    )
+    s_suffix = "s" if total_battles != 1 else ""
     battles_str = t("cli.briefing.battles_count", count=total_battles, s=s_suffix)
     stack_warn = t("cli.briefing.stack_warn") if getattr(stage, "is_multi_battle", False) else ""
     phases_text = t("cli.briefing.phases_count", count=len(raw_phases), phases=phases_str)

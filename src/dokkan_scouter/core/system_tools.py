@@ -456,7 +456,7 @@ class ToolLocator:
             search_roots.append(r"C:\Program Files (x86)")
             search_roots.append("C:\\")
 
-        patterns = []
+        patterns: list[str] = []
         if tool_name == "scrcpy":
             for root in search_roots:
                 if not os.path.isdir(root):
@@ -598,6 +598,30 @@ def _atomic_write_text(
         ) as tmp_file:
             tmp_path = tmp_file.name
             writer(tmp_file)
+        os.replace(tmp_path, target)
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+        raise
+
+
+def atomic_write_bytes(path: str | os.PathLike[str], content: bytes) -> None:
+    """Atomically writes raw bytes to ``path`` using a same-directory temporary file."""
+    target = Path(path)
+    parent = target.parent if str(target.parent) else Path(".")
+    parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = tmp_file.name
+            tmp_file.write(content)
         os.replace(tmp_path, target)
     except BaseException:
         if tmp_path is not None:

@@ -18,11 +18,9 @@ from dokkan_scouter.automation.scanner import (
     extract_level_and_sa,
     extract_potential_and_rainbow,
     is_card_details_screen,
-    load_existing_box,
     match_card_candidate,
     read_counter_total_cards,
     register_card,
-    save_box,
     scan_detail_screen,
     scroll_to_top,
     stitch_marquee_text,
@@ -39,9 +37,24 @@ if TYPE_CHECKING:
 
     import numpy as np
 
-    from dokkan_scouter.automation.scanner.box_storage import BoxEnrichFn
     from dokkan_scouter.automation.vision import VisionProtocol
     from dokkan_scouter.integrations.adb_client import ADBProtocol
+
+type BoxEnrichFn = Callable[[Any, list[dict[str, Any]]], list[dict[str, Any]]]
+type LoadBoxFn = Callable[[str | None], dict[int, dict[str, Any]]]
+
+
+class SaveBoxProtocol(Protocol):
+    """Minimal callback protocol for persisting scanned box cards."""
+
+    def __call__(
+        self,
+        output_file: str,
+        scanned_cards: dict[int, dict[str, Any]],
+        dokkandb: Any = None,
+        enrich: bool = True,
+        enrich_fn: BoxEnrichFn | None = None,
+    ) -> None: ...
 
 
 class CatalogSyncerProtocol(Protocol):
@@ -90,6 +103,8 @@ class BoxScannerTask(BaseTask):
         dokkandb: DokkanDBClient | None = None,
         syncer: CatalogSyncerProtocol | None = None,
         enrich_fn: BoxEnrichFn | None = None,
+        load_box_fn: LoadBoxFn | None = None,
+        save_box_fn: SaveBoxProtocol | None = None,
         on_status: Callable[[str], None] | None = None,
         on_run_complete: Callable[[int, int], None] | None = None,
         output_file: str | None = None,
@@ -103,6 +118,8 @@ class BoxScannerTask(BaseTask):
         self.dokkandb = dokkandb or DokkanDBClient()
         self.syncer: CatalogSyncerProtocol | None = syncer
         self.enrich_fn: BoxEnrichFn | None = enrich_fn
+        self._load_box_fn: LoadBoxFn | None = load_box_fn
+        self._save_box_fn: SaveBoxProtocol | None = save_box_fn
         self.output_file = output_file if output_file is not None else AppPaths.get_user_box_path()
         self.max_cards_to_scan = max_cards_to_scan
         self.pure_grid_mode = config.get("pure_grid_mode", False)
@@ -228,16 +245,20 @@ class BoxScannerTask(BaseTask):
 
     # Delegated scanner sub-components
     def _load_existing_box(self) -> None:
-        self.scanned_cards = load_existing_box(self.output_file)
+        if self._load_box_fn is not None:
+            self.scanned_cards = self._load_box_fn(self.output_file)
+        else:
+            self.scanned_cards = {}
 
     def _save_box(self, enrich: bool = True) -> None:
-        save_box(
-            self.output_file,
-            self.scanned_cards,
-            dokkandb=self.dokkandb,
-            enrich=enrich,
-            enrich_fn=self.enrich_fn,
-        )
+        if self._save_box_fn is not None:
+            self._save_box_fn(
+                self.output_file,
+                self.scanned_cards,
+                dokkandb=self.dokkandb,
+                enrich=enrich,
+                enrich_fn=self.enrich_fn,
+            )
 
     def ensure_box_filters(self) -> bool:
         return verify_and_enforce_filters(self)
@@ -484,7 +505,10 @@ class BoxScannerTask(BaseTask):
 
 __all__ = [
     "DEFAULT_BOX_SCAN_LOG_PATH",
+    "BoxEnrichFn",
     "BoxScannerTask",
     "CatalogSyncerProtocol",
+    "LoadBoxFn",
+    "SaveBoxProtocol",
     "get_shared_ocr",
 ]
