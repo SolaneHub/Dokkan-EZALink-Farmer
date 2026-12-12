@@ -714,7 +714,7 @@ class TestMultiEnemyAdvisorAndBriefing:
         from dokkan_scouter.ui.report_formatters import format_stage_tactical_briefing
 
         # English briefing
-        briefing_en = format_stage_tactical_briefing(multi_enemy_boss_stage, language="en")
+        briefing_en = format_stage_tactical_briefing(multi_enemy_boss_stage)
         assert "👥 5 Enemies [Rainbow (5 Enemies: All 5 Types)]" in briefing_en
         assert "**Cell Jr. (AGL)** [AGL]: HP 31M, ATK 400k" in briefing_en
         assert "💡 TACTICAL ADVICE: Phase contains 5 simultaneous enemies." in briefing_en

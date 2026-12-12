@@ -96,11 +96,11 @@ def test_ai_memory_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
 def test_settings_yaml_roundtrip_and_invalid_inputs(tmp_path: Path) -> None:
     settings_path = tmp_path / "settings.yaml"
     settings_path.write_text(
-        yaml.safe_dump({"language": "en"}),
+        yaml.safe_dump({"bot": {"loop_delay": 0.5}}),
         encoding="utf-8",
     )
     cfg = BotEngine(config_path=str(settings_path))
-    assert cfg.config["language"] == "en"
+    assert cfg.config["bot"]["loop_delay"] == 0.5
 
     settings_path.write_text(
         yaml.safe_dump(["not", "a", "mapping"]),

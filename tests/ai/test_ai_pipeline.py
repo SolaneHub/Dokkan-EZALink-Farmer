@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, patch
+from typing import TYPE_CHECKING, Any, cast
+
+import questionary
+import requests
+from tests.harness.fake_adb import FakeADBClient
+from tests.harness.fake_dokkandb import FakeDokkanDBClient, FakeHTTPResponse
+from tests.harness.scenario_runner import FakeVision
 
 from dokkan_scouter.ai.catalogs.support_catalog import (
     get_recommended_support_items,
@@ -31,9 +36,50 @@ from dokkan_scouter.ai.solver.team_builder import TeamBuilder
 from dokkan_scouter.integrations.dokkandb.client import DokkanDBClient
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from tests.harness.fake_dokkandb import FakeDokkanDBClient
+    import pytest
+
+    from dokkan_scouter.core.bot_engine import BotEngineProtocol
+
+
+class _FakeCLIBotEngine:
+    """Typed in-memory BotEngine double for TerminalCLI behavioral tests."""
+
+    def __init__(self, dokkandb: FakeDokkanDBClient | None = None) -> None:
+        self.adb: Any = FakeADBClient()
+        self.dokkandb: Any = dokkandb or FakeDokkanDBClient()
+        self.config: dict[str, Any] = {}
+        self.vision: Any = FakeVision()
+        self.team_builder: Any = None
+        self.current_task: Any = None
+        self.start_calls: list[dict[str, Any]] = []
+        self.sync_calls: list[dict[str, Any]] = []
+
+    def register_log_callback(self, cb: Callable[[str], None]) -> None:
+        _ = cb
+
+    def register_run_callback(self, cb: Callable[[int, int], None]) -> None:
+        _ = cb
+
+    def start_ai_endgame(self, **kwargs: Any) -> bool:
+        self.start_calls.append(kwargs)
+        return True
+
+    def run_ai_endgame_sync(self, **kwargs: Any) -> Any:
+        from dokkan_scouter.automation.endgame.runner import EndgameResult
+
+        self.sync_calls.append(kwargs)
+        stage = kwargs.get("stage_identifier")
+        return EndgameResult(
+            success=True,
+            attempts=1,
+            stage=stage if isinstance(stage, BossStage) else None,
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(name)
 
 
 class TestDokkanAI:
@@ -360,27 +406,33 @@ class TestDokkanAI:
     def test_endgame_runner_initialization_and_bundling(self) -> None:
         from dokkan_scouter.automation.endgame import EndgameRunner
 
-        mock_adb = MagicMock()
-        mock_vision = MagicMock()
-        mock_dokkandb = MagicMock()
-
-        mock_dokkandb.get_challenge_missions.return_value = [
-            {
-                "id": 101,
-                "name": "Mission 1",
-                "description": "Clear Stage 1 with 6 'Pure Saiyans' Category characters!",
-            },
-            {
-                "id": 102,
-                "name": "Mission 2",
-                "description": "Clear Stage 1 with 5 Types (Rainbow Team)!",
-            },
-        ]
+        class _MissionDokkanDBClient(FakeDokkanDBClient):
+            def get_challenge_missions(
+                self,
+                event_name: str | int,
+                region: str = "glb",
+                force_refresh: bool = False,
+                stage_num: int | None = None,
+                event_id: int | None = None,
+            ) -> list[dict[str, Any]]:
+                _ = (event_name, region, force_refresh, stage_num, event_id)
+                return [
+                    {
+                        "id": 101,
+                        "name": "Mission 1",
+                        "description": "Clear Stage 1 with 6 'Pure Saiyans' Category characters!",
+                    },
+                    {
+                        "id": 102,
+                        "name": "Mission 2",
+                        "description": "Clear Stage 1 with 5 Types (Rainbow Team)!",
+                    },
+                ]
 
         runner = EndgameRunner(
-            adb=mock_adb,
-            vision=mock_vision,
-            dokkandb=mock_dokkandb,
+            adb=FakeADBClient(),
+            vision=FakeVision(),
+            dokkandb=_MissionDokkanDBClient(),
             target_event={"name": "Ultimate Red Zone [Movie Bosses]"},
             stage_num=1,
         )
@@ -537,12 +589,14 @@ class TestDokkanAI:
             }
         ]
 
-        with patch.object(client, "get_events", return_value=mock_events):
-            challenges = client.get_challenge_events(active_only=True)
-            # Medals (cat 5), dummy image and category 1 are filtered out; 1728 sorted before 1775 by priority
-            assert len(challenges) == 2
-            assert challenges[0]["id"] == 1728
-            assert challenges[1]["id"] == 1775
+        (tmp_path / "dokkandb_events_glb.json").write_text(
+            json.dumps(mock_events), encoding="utf-8"
+        )
+        challenges = client.get_challenge_events(active_only=True)
+        # Medals (cat 5), dummy image and category 1 are filtered out; 1728 sorted before 1775 by priority
+        assert len(challenges) == 2
+        assert challenges[0]["id"] == 1728
+        assert challenges[1]["id"] == 1775
 
         (tmp_path / "dokkandb_event_details_1775_glb.json").write_text(
             json.dumps(mock_details[0]), encoding="utf-8"
@@ -564,9 +618,8 @@ class TestDokkanAI:
     def test_dokkandb_stage_boss_info_parsing(
         self,
         tmp_path: Path,
-        mock_dokkandb_requests: None,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        _ = mock_dokkandb_requests
         client = DokkanDBClient(cache_dir=str(tmp_path))
 
         mock_stage_stats = [
@@ -597,25 +650,29 @@ class TestDokkanAI:
             {"id": 600104, "name": "Stun Immunity", "description": "Immune to stun"},
         ]
 
+        def fake_http_get(url: str, *_args: Any, **_kwargs: Any) -> FakeHTTPResponse:
+            if "cards-by-ids" in str(url):
+                return FakeHTTPResponse(mock_cards)
+            if "enemy-skills-by-ids" in str(url):
+                return FakeHTTPResponse(mock_skills)
+            return FakeHTTPResponse([])
+
+        monkeypatch.setattr(requests, "get", fake_http_get)
         (tmp_path / "dokkandb_stage_stats_17750035_glb.json").write_text(
             json.dumps(mock_stage_stats), encoding="utf-8"
         )
-        with (
-            patch.object(client, "get_cards_by_ids", return_value=mock_cards),
-            patch.object(client, "get_enemy_skills_by_ids", return_value=mock_skills),
-        ):
-            boss_info = client.get_stage_boss_info(1775, 17750035, force_refresh=False)
-            assert boss_info is not None
-            assert boss_info["stage_name"] == "Vs. Gohan"
-            assert len(boss_info["phases"]) == 1
-            phase1 = boss_info["phases"][0]
-            assert phase1["phase"] == 1
-            boss = phase1["bosses"][0]
-            assert boss["name"] == "Super Saiyan Gohan"
-            assert boss["type_name"] == "Super TEQ"
-            assert len(boss["mechanics"]) == 2
-            assert boss["mechanics"][0]["name"] == "Damage Reduction"
-            assert boss["mechanics"][1]["name"] == "Stun Immunity"
+        boss_info = client.get_stage_boss_info(1775, 17750035, force_refresh=False)
+        assert boss_info is not None
+        assert boss_info["stage_name"] == "Vs. Gohan"
+        assert len(boss_info["phases"]) == 1
+        phase1 = boss_info["phases"][0]
+        assert phase1["phase"] == 1
+        boss = phase1["bosses"][0]
+        assert boss["name"] == "Super Saiyan Gohan"
+        assert boss["type_name"] == "Super TEQ"
+        assert len(boss["mechanics"]) == 2
+        assert boss["mechanics"][0]["name"] == "Damage Reduction"
+        assert boss["mechanics"][1]["name"] == "Stun Immunity"
 
     def test_dokkan_card_kit_evaluation_and_properties(self) -> None:
         # 1. Top Tier Modern LR with Guard, 50% DR, DEF Stacking, Revive and Standby
@@ -860,13 +917,7 @@ class TestDokkanAI:
 
     def test_cli_challenge_interactive_stage_selection(self) -> None:
         """Verifies that CLI handle_challenge_interactive queries stages and starts EndgameRunner with correct stage."""
-        from dokkan_scouter.core.bot_engine import BotEngine
         from dokkan_scouter.ui.cli import TerminalCLI
-
-        engine = MagicMock(spec=BotEngine)
-        engine.dokkandb = MagicMock()
-        engine.adb = MagicMock()
-        engine.adb.is_connected.return_value = True
 
         mock_event = {
             "id": 795,
@@ -874,55 +925,89 @@ class TestDokkanAI:
             "category": 20,
             "is_currently_open": True,
         }
-        engine.dokkandb.get_challenge_events.return_value = [mock_event]
-        engine.dokkandb.get_event_details.return_value = {
-            "id": 795,
-            "quests": [
-                {
-                    "quest_id": 795001,
-                    "quest_name": "Vs. Master Roshi",
-                    "stages": [{"stage_id": 7950015}],
-                },
-                {
-                    "quest_id": 795002,
-                    "quest_name": "Vs. Androids #17 & #18",
-                    "stages": [{"stage_id": 7950025}],
-                },
-                {
-                    "quest_id": 795003,
-                    "quest_name": "Vs. Gohan & Piccolo",
-                    "stages": [{"stage_id": 7950035}],
-                },
-            ],
-        }
-        engine.dokkandb.get_stage_boss_info.return_value = {
-            "phases": [
-                {
-                    "phase": 1,
-                    "bosses": [
+
+        class _ChallengeDokkanDB(FakeDokkanDBClient):
+            def get_challenge_events(
+                self,
+                region: str = "glb",
+                active_only: bool = False,
+                force_refresh: bool = False,
+            ) -> list[dict[str, Any]]:
+                _ = (region, active_only, force_refresh)
+                return [mock_event]
+
+            def get_event_details(
+                self, event_id: int, region: str = "glb", force_refresh: bool = False
+            ) -> dict[str, Any] | None:
+                _ = (event_id, region, force_refresh)
+                return {
+                    "id": 795,
+                    "quests": [
                         {
-                            "name": "Gohan",
-                            "type_name": "Super TEQ",
-                            "mechanics": [{"name": "Stun Immunity"}],
-                        }
+                            "quest_id": 795001,
+                            "quest_name": "Vs. Master Roshi",
+                            "stages": [{"stage_id": 7950015}],
+                        },
+                        {
+                            "quest_id": 795002,
+                            "quest_name": "Vs. Androids #17 & #18",
+                            "stages": [{"stage_id": 7950025}],
+                        },
+                        {
+                            "quest_id": 795003,
+                            "quest_name": "Vs. Gohan & Piccolo",
+                            "stages": [{"stage_id": 7950035}],
+                        },
                     ],
                 }
-            ]
-        }
-        engine.dokkandb.get_challenge_missions.return_value = [
-            {
-                "id": 33795,
-                "name": "Stage 3 RoU7",
-                "description": "Clear Stage 3 with 6 Representatives of Universe 7",
-            }
-        ]
 
-        cli = TerminalCLI(engine)
+            def get_stage_boss_info(
+                self,
+                event_id: int,
+                stage_id: int,
+                region: str = "glb",
+                force_refresh: bool = False,
+            ) -> dict[str, Any] | None:
+                _ = (event_id, stage_id, region, force_refresh)
+                return {
+                    "phases": [
+                        {
+                            "phase": 1,
+                            "bosses": [
+                                {
+                                    "name": "Gohan",
+                                    "type_name": "Super TEQ",
+                                    "mechanics": [{"name": "Stun Immunity"}],
+                                }
+                            ],
+                        }
+                    ]
+                }
+
+            def get_challenge_missions(
+                self,
+                event_name: str | int,
+                region: str = "glb",
+                force_refresh: bool = False,
+                stage_num: int | None = None,
+                event_id: int | None = None,
+            ) -> list[dict[str, Any]]:
+                _ = (event_name, region, force_refresh, stage_num, event_id)
+                return [
+                    {
+                        "id": 33795,
+                        "name": "Stage 3 RoU7",
+                        "description": "Clear Stage 3 with 6 Representatives of Universe 7",
+                    }
+                ]
+
+        engine = _FakeCLIBotEngine(dokkandb=_ChallengeDokkanDB())
+        cli = TerminalCLI(cast("BotEngineProtocol", engine))
 
         # Test direct CLI args: challenge 795 3 -y
         cli.handle_challenge_interactive(args=["795", "3", "-y"])
-        engine.start_ai_endgame.assert_called_once()
-        kw = engine.start_ai_endgame.call_args[1]
+        assert len(engine.start_calls) == 1
+        kw = engine.start_calls[0]
         assert kw["target_event"] == mock_event
         assert kw["stage_num"] == 3
         assert kw["preferred_difficulty"] == "super3"
@@ -931,11 +1016,10 @@ class TestDokkanAI:
         assert kw["stage_identifier"].stage_id == 7950035
         assert kw["stage_identifier"].stage_name == "Vs. Gohan & Piccolo"
 
-    def test_cli_ai_interactive_challenge_event_selection(self) -> None:
+    def test_cli_ai_interactive_challenge_event_selection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from dokkan_scouter.ui.cli import TerminalCLI
-
-        engine = MagicMock()
-        engine.adb.is_connected.return_value = True
 
         mock_event = {
             "id": 1728,
@@ -944,63 +1028,103 @@ class TestDokkanAI:
             "event_priority": 2610203,
             "is_currently_open": True,
         }
-        engine.dokkandb.get_challenge_events.return_value = [mock_event]
-        engine.dokkandb.get_event_details.return_value = {
-            "id": 1728,
-            "quests": [
-                {
-                    "quest_id": 1728024,
-                    "quest_name": "Joined Forces [5 Required]",
-                    "stages": [{"stage_id": 17280244}],
-                }
-            ],
-        }
-        engine.dokkandb.get_stage_boss_info.return_value = {
-            "event_id": 1728,
-            "stage_id": 17280244,
-            "event_name": "Union Master",
-            "stage_name": "Joined Forces [5 Required]",
-            "difficulty": 4,
-            "phases": [
-                {
-                    "phase": 1,
-                    "bosses": [
-                        {"name": "Super Garlic Jr.", "type_name": "Extreme AGL", "mechanics": []}
+
+        class _UnionMasterDokkanDB(FakeDokkanDBClient):
+            def get_challenge_events(
+                self,
+                region: str = "glb",
+                active_only: bool = False,
+                force_refresh: bool = False,
+            ) -> list[dict[str, Any]]:
+                _ = (region, active_only, force_refresh)
+                return [mock_event]
+
+            def get_event_details(
+                self, event_id: int, region: str = "glb", force_refresh: bool = False
+            ) -> dict[str, Any] | None:
+                _ = (event_id, region, force_refresh)
+                return {
+                    "id": 1728,
+                    "quests": [
+                        {
+                            "quest_id": 1728024,
+                            "quest_name": "Joined Forces [5 Required]",
+                            "stages": [{"stage_id": 17280244}],
+                        }
                     ],
                 }
-            ],
-        }
 
-        cli = TerminalCLI(engine)
-
-        with patch("questionary.select") as mock_select:
-            # 1st select: choose mock_event, 2nd select: choose stage dict
-            mock_select.side_effect = [
-                MagicMock(ask=MagicMock(return_value=mock_event)),
-                MagicMock(
-                    ask=MagicMock(
-                        return_value={
-                            "stage_num": 1,
-                            "stage_id": 17280244,
-                            "stage_name": "Joined Forces [5 Required]",
+            def get_stage_boss_info(
+                self,
+                event_id: int,
+                stage_id: int,
+                region: str = "glb",
+                force_refresh: bool = False,
+            ) -> dict[str, Any] | None:
+                _ = (event_id, stage_id, region, force_refresh)
+                return {
+                    "event_id": 1728,
+                    "stage_id": 17280244,
+                    "event_name": "Union Master",
+                    "stage_name": "Joined Forces [5 Required]",
+                    "difficulty": 4,
+                    "phases": [
+                        {
+                            "phase": 1,
+                            "bosses": [
+                                {
+                                    "name": "Super Garlic Jr.",
+                                    "type_name": "Extreme AGL",
+                                    "mechanics": [],
+                                }
+                            ],
                         }
-                    )
-                ),
+                    ],
+                }
+
+        engine = _FakeCLIBotEngine(dokkandb=_UnionMasterDokkanDB())
+        cli = TerminalCLI(cast("BotEngineProtocol", engine), args=["-y"])
+
+        answers = iter(
+            [
+                mock_event,
+                {
+                    "stage_num": 1,
+                    "stage_id": 17280244,
+                    "stage_name": "Joined Forces [5 Required]",
+                },
+                mock_event,
+                {
+                    "stage_num": 1,
+                    "stage_id": 17280244,
+                    "stage_name": "Joined Forces [5 Required]",
+                },
             ]
-            boss_stage = cli.select_challenge_boss_stage()
+        )
 
-            assert isinstance(boss_stage, BossStage)
-            assert boss_stage.stage_id == 17280244
-            assert boss_stage.event_name == "Union Master"
+        class _SelectStub:
+            def __init__(self, value: Any) -> None:
+                self.value = value
 
-        with (
-            patch.object(cli, "_select_challenge_boss_stage", return_value=boss_stage),
-            patch.object(cli, "handle_ai_endgame_run") as mock_run,
-        ):
-            cli.handle_ai_interactive(["run"])
-            mock_run.assert_called_once_with(boss_stage)
+            def ask(self) -> Any:
+                return self.value
 
-    def test_render_team_presentation_rotations_table_and_markdown_panel(self) -> None:
+        def _fake_select(*_args: Any, **_kwargs: Any) -> _SelectStub:
+            return _SelectStub(next(answers))
+
+        monkeypatch.setattr(questionary, "select", _fake_select)
+        boss_stage = cli.select_challenge_boss_stage()
+        assert isinstance(boss_stage, BossStage)
+        assert boss_stage.stage_id == 17280244
+        assert boss_stage.event_name == "Union Master"
+
+        cli.handle_ai_interactive(["run"])
+        assert len(engine.sync_calls) == 1
+        assert engine.sync_calls[0]["stage_identifier"].stage_id == 17280244
+
+    def test_render_team_presentation_rotations_table_and_markdown_panel(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Verifies CLI rendering of rotations table with proper badge labeling and markdown tactical panel."""
         import copy
 
@@ -1010,8 +1134,7 @@ class TestDokkanAI:
         from dokkan_scouter.ai.models.team_models import RotationPair, TeamRecommendation
         from dokkan_scouter.ui.cli import TerminalCLI
 
-        engine = MagicMock()
-        cli = TerminalCLI(engine)
+        cli = TerminalCLI(cast("BotEngineProtocol", _FakeCLIBotEngine()))
 
         lead = DokkanCard(id=1029191, name="Goku & Vegeta", subname="Strongest", element=44)
         friend = copy.copy(lead)
@@ -1045,9 +1168,9 @@ class TestDokkanAI:
             tactical_analysis="### 🛡️ Rotazioni\n- **Rotazione A**: Mantieni Beerus & Whis in Slot 1.",
         )
 
-        printed_objects = []
-        with patch.object(cli.console, "print", side_effect=printed_objects.append):
-            cli.render_team_presentation(rec)
+        printed_objects: list[Any] = []
+        monkeypatch.setattr(cli.console, "print", printed_objects.append)
+        cli.render_team_presentation(rec)
 
         # 1. Find the rotations table
         rot_tables = [

@@ -199,10 +199,11 @@ def test_ui_layer_does_not_import_ai_parsers_and_no_ai_formatters() -> None:
         assert not forbidden, f"{rel} imports forbidden AI parser modules: {forbidden}"
 
 
-def test_pure_ai_does_not_import_i18n() -> None:
-    """Verify ai/ never imports dokkan_scouter.core.i18n."""
-    ai_dir = SRC_DIR / "ai"
-    for py_file in ai_dir.rglob("*.py"):
+def test_no_i18n_layer_or_locales() -> None:
+    """Verify core/i18n.py, assets/locales/, and any dokkan_scouter.core.i18n imports are absent."""
+    assert not (SRC_DIR / "core" / "i18n.py").exists(), "core/i18n.py must be removed"
+    assert not (SRC_DIR / "assets" / "locales").exists(), "assets/locales/ must be removed"
+    for py_file in SRC_DIR.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
         forbidden = [
             mod
@@ -250,15 +251,6 @@ def _flatten_yaml_keys(data: dict[str, Any], prefix: str = "") -> set[str]:
         else:
             keys.add(full_key)
     return keys
-
-
-def test_locale_en_only() -> None:
-    """Verify en.yaml is a non-empty valid mapping and it.yaml does not exist."""
-    locales_dir = SRC_DIR / "assets" / "locales"
-    en_data = yaml.safe_load((locales_dir / "en.yaml").read_text(encoding="utf-8"))
-    assert isinstance(en_data, dict), "en.yaml must be a mapping"
-    assert en_data, "en.yaml must be non-empty"
-    assert not (locales_dir / "it.yaml").exists(), "it.yaml must be removed"
 
 
 def test_settings_yaml_contract() -> None:
@@ -467,9 +459,9 @@ def test_no_legacy_stage_aliases_in_src() -> None:
 
 
 def test_automation_only_imports_leaf_core_primitives() -> None:
-    """Verify automation/ only imports core.system_tools and core.i18n from core/."""
+    """Verify automation/ only imports core.system_tools from core/."""
     automation_dir = SRC_DIR / "automation"
-    allowed_core = ("dokkan_scouter.core.system_tools", "dokkan_scouter.core.i18n")
+    allowed_core = ("dokkan_scouter.core.system_tools",)
     violations: list[str] = []
     for py_file in automation_dir.rglob("*.py"):
         imported = _extract_imported_modules(py_file)
@@ -485,8 +477,8 @@ def test_automation_only_imports_leaf_core_primitives() -> None:
 
 
 def test_core_leaf_primitives_have_zero_upward_imports() -> None:
-    """Verify core/system_tools.py and core/i18n.py have zero upward or sibling core imports."""
-    leaf_files = (SRC_DIR / "core" / "system_tools.py", SRC_DIR / "core" / "i18n.py")
+    """Verify core/system_tools.py has zero upward or sibling core imports."""
+    leaf_files = (SRC_DIR / "core" / "system_tools.py",)
     forbidden_prefixes = (
         "dokkan_scouter.automation",
         "dokkan_scouter.ai",
@@ -511,15 +503,45 @@ def test_core_leaf_primitives_have_zero_upward_imports() -> None:
 
 
 def test_ai_internal_sublayer_acyclic() -> None:
-    """Verify ai/models/ does not import ai/combat or ai/solver, and ai/combat/ does not import ai/solver."""
+    """Verify ai/ subpackages form a strict DAG: models -> parsers -> catalogs -> combat -> solver -> endgame."""
     rules: tuple[tuple[Path, tuple[str, ...]], ...] = (
         (
             SRC_DIR / "ai" / "models",
-            ("dokkan_scouter.ai.combat", "dokkan_scouter.ai.solver"),
+            (
+                "dokkan_scouter.ai.parsers",
+                "dokkan_scouter.ai.catalogs",
+                "dokkan_scouter.ai.combat",
+                "dokkan_scouter.ai.solver",
+                "dokkan_scouter.ai.endgame",
+            ),
+        ),
+        (
+            SRC_DIR / "ai" / "parsers",
+            (
+                "dokkan_scouter.ai.catalogs",
+                "dokkan_scouter.ai.combat",
+                "dokkan_scouter.ai.solver",
+                "dokkan_scouter.ai.endgame",
+            ),
+        ),
+        (
+            SRC_DIR / "ai" / "catalogs",
+            (
+                "dokkan_scouter.ai.combat",
+                "dokkan_scouter.ai.solver",
+                "dokkan_scouter.ai.endgame",
+            ),
         ),
         (
             SRC_DIR / "ai" / "combat",
-            ("dokkan_scouter.ai.solver",),
+            (
+                "dokkan_scouter.ai.solver",
+                "dokkan_scouter.ai.endgame",
+            ),
+        ),
+        (
+            SRC_DIR / "ai" / "solver",
+            ("dokkan_scouter.ai.endgame",),
         ),
     )
     violations: list[str] = []

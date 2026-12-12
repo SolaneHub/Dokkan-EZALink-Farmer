@@ -368,9 +368,11 @@ class TestSchemaSerializationImmutability:
             "Movie Bosses",
             "Pure Saiyans",
         ]
-        assert card_models.parse_dodge_percentage_from_text("") == 0
-        assert card_models.parse_dodge_percentage_from_text("high chance of evading") == 50
-        assert card_models.parse_dodge_percentage_from_text("great chance to dodge") == 70
+        from dokkan_scouter.ai.parsers.skill_parser import parse_dodge_percentage_from_text
+
+        assert parse_dodge_percentage_from_text("") == 0
+        assert parse_dodge_percentage_from_text("high chance of evading") == 50
+        assert parse_dodge_percentage_from_text("great chance to dodge") == 70
 
     def test_domain_models_idempotent_from_dict(self) -> None:
         """Calling from_dict on an already instantiated object returns itself."""

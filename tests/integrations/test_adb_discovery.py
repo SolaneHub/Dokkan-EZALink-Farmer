@@ -5,11 +5,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from dokkan_scouter.core.system_tools import AppPaths
 from dokkan_scouter.integrations import adb_discovery
 from dokkan_scouter.integrations.adb_client import ADBClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
 class _FakeScrcpyProc:
@@ -35,12 +37,12 @@ class _FakeADBRunner:
     def __init__(self) -> None:
         self.run_cmds: list[list[str]] = []
         self.popen_procs: list[_FakeScrcpyProc] = []
-        self._run_handler: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
-        self._popen_handler: Callable[[list[str]], _FakeScrcpyProc] | None = None
+        self.run_handler: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
+        self.popen_handler: Callable[[list[str]], _FakeScrcpyProc] | None = None
 
     def set_run_outputs(self, *outputs: str) -> None:
         it = iter(outputs)
-        self._run_handler = lambda cmd: subprocess.CompletedProcess(
+        self.run_handler = lambda cmd: subprocess.CompletedProcess(
             cmd, 0, stdout=next(it), stderr=""
         )
 
@@ -49,17 +51,17 @@ class _FakeADBRunner:
             _ = cmd
             raise exc
 
-        self._popen_handler = _raise
+        self.popen_handler = _raise
 
     def run(self, cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.run_cmds.append(cmd)
-        if self._run_handler is not None:
-            return self._run_handler(cmd)
+        if self.run_handler is not None:
+            return self.run_handler(cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     def popen(self, cmd: list[str], **_kwargs: Any) -> _FakeScrcpyProc:
-        if self._popen_handler is not None:
-            return self._popen_handler(cmd)
+        if self.popen_handler is not None:
+            return self.popen_handler(cmd)
         proc = _FakeScrcpyProc(cmd)
         self.popen_procs.append(proc)
         return proc
@@ -77,6 +79,12 @@ class _FakeADBRunner:
 @pytest.fixture
 def adb_runner() -> _FakeADBRunner:
     return _FakeADBRunner()
+
+
+@pytest.fixture(autouse=True)
+def isolated_app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(AppPaths, "get_base_dir", lambda: str(tmp_path))
+    return tmp_path
 
 
 class TestADBDevicesParsing:

@@ -5,64 +5,22 @@ import stat
 import sys
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
+
+    import pytest
 from tests.harness.fake_adb import FakeADBClient
 from tests.harness.fake_dokkandb import (
     FakeDokkanDBClient,
     fake_dokkandb_requests_get,
 )
 
-from dokkan_scouter.core.i18n import get_available_languages, get_language, set_language, t
 from dokkan_scouter.core.system_tools import (
     AppPaths,
     ToolLocator,
     get_config_path,
     get_resource_path,
 )
-
-
-class TestI18n:
-    @pytest.fixture(autouse=True)
-    def reset_language(self) -> Iterator[None]:
-        set_language("en")
-        yield
-        set_language("en")
-
-    def test_available_languages(self) -> None:
-        langs = get_available_languages()
-        assert langs == ["en"]
-
-    def test_set_and_get_language(self) -> None:
-        assert set_language("en")
-        assert get_language() == "en"
-        assert not set_language("it")
-        assert get_language() == "en"
-
-    def test_invalid_language_fallback(self) -> None:
-        res = set_language("nonexistent_lang_code")
-        assert not res
-        assert get_language() == "en"
-
-    def test_translation_lookup(self) -> None:
-        set_language("en")
-        en_val = t("cli.banner_subtitle")
-        assert "CLI & Discord" in en_val
-        assert "Chamber of Spirit and Time" in en_val
-
-    def test_parameter_interpolation(self) -> None:
-        set_language("en")
-        interpolated = t("tasks.device_connected", serial="TEST_DEVICE", res="1080x1920")
-        assert "TEST_DEVICE" in interpolated
-        assert "1080x1920" in interpolated
-
-    def test_missing_key_fallback_to_raw_key(self) -> None:
-        unknown_key = "some.completely.unknown.nested.key"
-        result = t(unknown_key)
-        assert result == unknown_key
 
 
 class TestFakeDokkanDBHarness:
@@ -156,11 +114,6 @@ class TestSystemTools:
         res_path = get_resource_path("templates")
         assert os.path.isdir(res_path), (
             f"Resource path '{res_path}' should be an existing directory"
-        )
-
-        locales_path = get_resource_path("locales")
-        assert os.path.isdir(locales_path), (
-            f"Locales path '{locales_path}' should be an existing directory"
         )
 
     def test_get_config_path(self) -> None:
@@ -402,7 +355,7 @@ class TestAppPaths:
         from dokkan_scouter.core.bot_engine import BotEngine
 
         cfg_path = tmp_path / "settings.yaml"
-        cfg_path.write_text("language: en\n", encoding="utf-8")
+        cfg_path.write_text("bot:\n  loop_delay: 0.5\n", encoding="utf-8")
         engine = BotEngine(config_path=str(cfg_path))
         fake_adb = FakeADBClient(screen_size=(10, 10))
         sample_frame = np.zeros((10, 10, 3), dtype=np.uint8)
@@ -439,9 +392,9 @@ class TestAppPaths:
         assert list(tmp_path.glob("*.tmp")) == []
 
         yaml_target = tmp_path / "settings.yaml"
-        atomic_write_yaml(yaml_target, {"language": "en"})
+        atomic_write_yaml(yaml_target, {"bot": {"loop_delay": 0.5}})
         assert yaml.safe_load(yaml_target.read_text(encoding="utf-8")) == {
-            "language": "en",
+            "bot": {"loop_delay": 0.5},
         }
         assert list(tmp_path.glob("*.tmp")) == []
 

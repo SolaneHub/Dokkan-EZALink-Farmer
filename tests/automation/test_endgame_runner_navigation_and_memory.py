@@ -182,7 +182,7 @@ class TestSubsystemIsolation:
         class _BannerFakeVision(FakeVision):
             def __init__(self) -> None:
                 super().__init__()
-                self._calls = 0
+                self.calls = 0
 
             def find_banner_on_screen(
                 self,
@@ -192,8 +192,8 @@ class TestSubsystemIsolation:
                 scales: list[float] | None = None,
             ) -> tuple[int, int, float] | None:
                 _ = (screen, banner_img, threshold, scales)
-                self._calls += 1
-                if self._calls == 1:
+                self.calls += 1
+                if self.calls == 1:
                     return None
                 return (540, 800, 0.92)
 
